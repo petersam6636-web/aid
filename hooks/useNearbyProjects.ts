@@ -11,7 +11,7 @@ import type {
 } from "@/types";
 
 export const NEARBY_PROJECTS_PAGE_SIZE = 5;
-export const ALL_PROJECTS_RADIUS_METERS = 20_100_000;
+export const DEFAULT_NEARBY_RADIUS = 25_000;
 
 type UseNearbyProjectsOptions = {
   latitude: number | null;
@@ -154,6 +154,14 @@ function parseNearbyProjects(data: Json): NearbyProject[] {
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
   return "Businesses could not be loaded. Please try again.";
 }
 
@@ -176,7 +184,7 @@ function validCoordinates(
 export function useNearbyProjects({
   latitude,
   longitude,
-  radiusMeters = ALL_PROJECTS_RADIUS_METERS,
+  radiusMeters = DEFAULT_NEARBY_RADIUS,
   enabled = true,
 }: UseNearbyProjectsOptions) {
   const supabase = useMemo(() => createClient(), []);
@@ -186,6 +194,7 @@ export function useNearbyProjects({
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [queueWarning, setQueueWarning] = useState(false);
+  const [nearbyWarning, setNearbyWarning] = useState<string | null>(null);
   const [nextOffset, setNextOffset] = useState(0);
 
   const requestVersionRef = useRef(0);
@@ -353,28 +362,38 @@ export function useNearbyProjects({
       append: boolean,
     ): Promise<void> => {
       let page: FetchedPage;
+      let nearbyPageError: unknown = null;
 
       if (locationReady) {
         if (latitude === null || longitude === null) {
           throw new Error("Customer location is unavailable.");
         }
-        const [nearbyResult, directoryPage] = await Promise.all([
-          supabase.rpc("get_nearby_projects", {
-            p_latitude: latitude,
-            p_longitude: longitude,
-            p_radius_meters: radiusMeters,
-            p_limit: NEARBY_PROJECTS_PAGE_SIZE,
-            p_offset: offset,
-          }),
+        const [directoryPage, nearbyPage] = await Promise.all([
           fetchFallbackPage(offset),
+          (async () => {
+            try {
+              const { data, error: rpcError } = await supabase.rpc(
+                "get_nearby_projects",
+                {
+                  p_latitude: latitude,
+                  p_longitude: longitude,
+                  p_radius_meters: radiusMeters,
+                  p_limit: NEARBY_PROJECTS_PAGE_SIZE,
+                  p_offset: offset,
+                },
+              );
+              if (rpcError) throw rpcError;
+              return { projects: parseNearbyProjects(data), error: null };
+            } catch (error) {
+              console.error("Could not load nearby business ordering:", error);
+              return { projects: [], error };
+            }
+          })(),
         ]);
-        if (nearbyResult.error) throw nearbyResult.error;
+        nearbyPageError = nearbyPage.error;
 
         const projectsById = new Map(
-          parseNearbyProjects(nearbyResult.data).map((project) => [
-            project.id,
-            project,
-          ]),
+          nearbyPage.projects.map((project) => [project.id, project]),
         );
         directoryPage.projects.forEach((project) => {
           if (!projectsById.has(project.id)) {
@@ -391,6 +410,13 @@ export function useNearbyProjects({
       }
 
       if (requestVersion !== requestVersionRef.current) return;
+      if (locationReady) {
+        setNearbyWarning(
+          nearbyPageError
+            ? getErrorMessage(nearbyPageError)
+            : null,
+        );
+      }
 
       if (append) {
         setProjects((previous) => {
@@ -433,6 +459,7 @@ export function useNearbyProjects({
     setHasMore(false);
     setLoadingMore(false);
     setQueueWarning(false);
+    setNearbyWarning(null);
     setError(null);
   }, []);
 
@@ -545,6 +572,7 @@ export function useNearbyProjects({
     hasMore,
     error,
     queueWarning,
+    nearbyWarning,
     loadMore,
     refresh,
     pageSize: NEARBY_PROJECTS_PAGE_SIZE,

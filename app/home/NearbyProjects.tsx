@@ -359,6 +359,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     hasMore,
     error: loadError,
     queueWarning,
+    nearbyWarning,
     loadMore,
     refresh,
   } = useNearbyProjects({
@@ -516,6 +517,12 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
       {queueWarning && (
         <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           Queue counts could not be loaded. Business listings are still available.
+        </p>
+      )}
+      {nearbyWarning && (
+        <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          Nearby ordering is unavailable: {nearbyWarning}. All businesses are
+          still shown.
         </p>
       )}
       {loadError && (
