@@ -414,7 +414,7 @@ export default function HeroSection({
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:min-h-[560px] sm:rounded-[36px] lg:min-h-[580px]"
+        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:rounded-[36px]"
       >
         {/* Background image */}
         <div
@@ -443,7 +443,7 @@ export default function HeroSection({
         <div className="pointer-events-none absolute -right-20 -top-24 h-96 w-96 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
         <div className="pointer-events-none absolute -right-5 -top-9 h-80 w-80 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
 
-        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:min-h-[560px] sm:p-10 lg:min-h-[580px] lg:p-12 xl:p-14">
+        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:p-8 lg:p-10">
 
           {/* Top information */}
           <div className="flex items-center justify-between gap-4">

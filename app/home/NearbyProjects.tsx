@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Database, Json, ProjectRow, ServicesRow } from "@/types";
+import type { Database, ProjectRow, ServicesRow } from "@/types";
 
 type Coordinates = { latitude: number; longitude: number };
 
@@ -449,10 +449,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         return;
       }
 
-      const rpcRows = Array.isArray(rpcData)
-        ? rpcData.filter(isRecord)
-        : [];
-      const rpcListings = rpcRows.flatMap((row): ProjectListing[] => {
+      const rpcRows = Array.isArray(rpcData) ? rpcData : [];
+      const rpcListings = rpcRows.flatMap((value): ProjectListing[] => {
+        if (!isRecord(value)) return [];
+        const row = value;
         const id = readString(row.id);
         if (!id) return [];
         const project = projectMap.get(id);
@@ -517,6 +517,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         "This browser does not support location. You can still browse all businesses.",
       );
       setLocationLoading(false);
+      void loadProjects(null);
       return;
     }
 
