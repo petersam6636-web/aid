@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { Compass, Home, Inbox, ListChecks, UserRound } from "lucide-react";
 
 const navigationItems = [
-  { name: "Home", href: "/", icon: Home },
+  { name: "Home", href: "/home", icon: Home },
   { name: "Explore", href: "/explore", icon: Compass },
   { name: "Queue", href: "/queue", icon: ListChecks },
   { name: "Inbox", href: "/indox", icon: Inbox },
@@ -16,6 +16,14 @@ const navigationItems = [
 const hiddenRouteRoots = ["/register", "/forget", "/auth", "/admin", "/user"];
 
 function isRouteOrChild(pathname: string, route: string) {
+  if (route === "/home") {
+    return (
+      pathname === "/" ||
+      pathname === "/home" ||
+      pathname.startsWith("/home/")
+    );
+  }
+
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 

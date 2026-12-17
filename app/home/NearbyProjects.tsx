@@ -53,7 +53,7 @@ type NearbyProjectsProps = {
 };
 
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
-const PROJECT_LIMIT = 30;
+const PROJECT_LIMIT = 50;
 const RADIUS_METERS = 50_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -193,25 +193,6 @@ function matchesFilters(
   ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
 }
 
-function getSuggestions(projects: ProjectListing[]): ProjectListing[] {
-  const suggestions: ProjectListing[] = [];
-  const categories = new Set<string>();
-
-  projects.forEach((project) => {
-    if (!categories.has(project.category)) {
-      categories.add(project.category);
-      suggestions.push(project);
-    }
-  });
-  projects.forEach((project) => {
-    if (suggestions.length < PROJECT_LIMIT &&
-        !suggestions.some((suggestion) => suggestion.id === project.id)) {
-      suggestions.push(project);
-    }
-  });
-  return suggestions.slice(0, PROJECT_LIMIT);
-}
-
 function ProjectCard({ project }: { project: ProjectListing }) {
   return (
     <Link
@@ -318,6 +299,40 @@ function ProjectCarousel({
   );
 }
 
+function DiscoverySkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading businesses"
+      aria-busy="true"
+      className="mt-9 space-y-9"
+    >
+      <span className="sr-only">Finding nearby businesses and loading services...</span>
+      {["Recommended", "Suggestions", "Popular"].map((section) => (
+        <section key={section} aria-hidden="true">
+          <div className="h-6 w-40 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+          <div className="mt-2 h-4 w-64 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+          <div className="scrollbar-hide mt-4 flex gap-4 overflow-hidden">
+            {[0, 1, 2, 3].map((card) => (
+              <div
+                key={card}
+                className="w-[245px] shrink-0 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 sm:w-[275px]"
+              >
+                <div className="h-36 animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="space-y-3 p-4">
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+                  <div className="h-3 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function geolocationMessage(error: GeolocationPositionError): string {
   if (error.code === error.PERMISSION_DENIED) {
     return "Location permission was denied. You can still browse all businesses.";
@@ -325,7 +340,7 @@ function geolocationMessage(error: GeolocationPositionError): string {
   if (error.code === error.POSITION_UNAVAILABLE) {
     return "Your location is unavailable right now. You can still browse all businesses.";
   }
-  return "Finding your location timed out. You can still browse all businesses.";
+  return "Your location could not be determined. You can still browse all businesses.";
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
@@ -349,15 +364,27 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     setRpcFallback(false);
 
     try {
-      const { data: projectData, error: projectError } = await supabase
-        .from("project")
-        .select(
-          "id,business_name,business_logo,category,description,latitude,longitude,country,city,town,village,suburb,created_at,updated_at,working_hours,user_id",
-        )
-        .order("created_at", { ascending: false })
-        .limit(100);
-      if (projectError) throw projectError;
-      const projectRows = (projectData ?? []) as unknown as ProjectRow[];
+      const projectRows: ProjectRow[] = [];
+      const projectPageSize = 1000;
+      let projectOffset = 0;
+
+      while (true) {
+        const { data: projectData, error: projectError } = await supabase
+          .from("project")
+          .select(
+            "id,business_name,business_logo,category,description,latitude,longitude,country,city,town,village,suburb,created_at,updated_at,working_hours,user_id",
+          )
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(projectOffset, projectOffset + projectPageSize - 1);
+        if (projectError) throw projectError;
+
+        const page = (projectData ?? []) as unknown as ProjectRow[];
+        projectRows.push(...page);
+        if (page.length < projectPageSize) break;
+        projectOffset += projectPageSize;
+      }
+
       const projectIds = projectRows.map((project) => project.id);
 
       if (projectIds.length === 0) {
@@ -366,30 +393,50 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         return;
       }
 
-      const { data: serviceData, error: serviceError } = await supabase
-        .from("services")
-        .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
-        .in("project_id", projectIds)
-        .order("created_at", { ascending: false })
-        .limit(1000);
-      if (serviceError) throw serviceError;
-      const serviceRows = (serviceData ?? []) as unknown as ServicesRow[];
+      const projectIdBatches: string[][] = [];
+      for (let index = 0; index < projectIds.length; index += 100) {
+        projectIdBatches.push(projectIds.slice(index, index + 100));
+      }
 
-      const { data: queueData, error: queueError } = await supabase
-        .from("service_queues")
-        .select("project_id,service_id,served,cancelled")
-        .in("project_id", projectIds)
-        .eq("cancelled", false)
-        .limit(5000);
+      const [serviceResults, queueResults] = await Promise.all([
+        Promise.all(
+          projectIdBatches.map((batch) =>
+            supabase
+              .from("services")
+              .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
+              .in("project_id", batch)
+              .order("created_at", { ascending: false })
+              .limit(1000),
+          ),
+        ),
+        Promise.all(
+          projectIdBatches.map((batch) =>
+            supabase
+              .from("service_queues")
+              .select("project_id,service_id,served,cancelled")
+              .in("project_id", batch)
+              .eq("cancelled", false)
+              .limit(5000),
+          ),
+        ),
+      ]);
+
+      const serviceError = serviceResults.find((result) => result.error)?.error;
+      if (serviceError) throw serviceError;
+      const serviceRows = serviceResults.flatMap(
+        (result) => (result.data ?? []) as unknown as ServicesRow[],
+      );
+
+      const queueError = queueResults.find((result) => result.error)?.error;
       if (queueError) {
         console.error("Could not load business queue counts:", queueError.message);
         setQueueWarning(true);
       }
-
-      const servicesByProject = createServiceMap(
-        serviceRows,
-        (queueData ?? []) as QueueRecord[],
+      const queueRows = queueResults.flatMap(
+        (result) => (result.data ?? []) as QueueRecord[],
       );
+
+      const servicesByProject = createServiceMap(serviceRows, queueRows);
       const projectMap = new Map(projectRows.map((project) => [project.id, project]));
       const catalog = projectRows.map((project) => {
         const services = servicesByProject.get(project.id) ?? [];
@@ -422,15 +469,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           )
         : catalog;
       setProjects(orderedCatalog);
-      setNearbyProjects(location
-        ? orderedCatalog
-            .filter(
-              (project) =>
-                project.distanceMeters !== null &&
-                project.distanceMeters <= RADIUS_METERS,
-            )
-            .slice(0, PROJECT_LIMIT)
-        : null);
+      setNearbyProjects(location ? orderedCatalog : null);
 
       if (!location) return;
 
@@ -494,7 +533,15 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
           (right.distanceMeters ?? Number.POSITIVE_INFINITY),
       );
-      setNearbyProjects(rpcListings.slice(0, PROJECT_LIMIT));
+      const rpcProjectIds = new Set(
+        rpcListings.slice(0, PROJECT_LIMIT).map((project) => project.id),
+      );
+      const orderedProjects = [
+        ...rpcListings.slice(0, PROJECT_LIMIT),
+        ...orderedCatalog.filter((project) => !rpcProjectIds.has(project.id)),
+      ];
+      setProjects(orderedProjects);
+      setNearbyProjects(orderedProjects);
     } catch (error) {
       console.error("Business discovery loading error:", error);
       setLoadError(
@@ -528,16 +575,14 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           longitude: position.coords.longitude,
         };
         setCoordinates(nextCoordinates);
-        setLocationLoading(false);
-        void loadProjects(nextCoordinates);
+        void loadProjects(nextCoordinates).finally(() => setLocationLoading(false));
       },
       (error) => {
         setLocationError(geolocationMessage(error));
         setCoordinates(null);
-        setLocationLoading(false);
-        void loadProjects(null);
+        void loadProjects(null).finally(() => setLocationLoading(false));
       },
-      { enableHighAccuracy: false, timeout: 12_000, maximumAge: 300_000 },
+      { enableHighAccuracy: false, maximumAge: 300_000 },
     );
   }, [loadProjects]);
 
@@ -569,12 +614,12 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     () => projects.filter((project) => matchesFilters(project, search, category)),
     [projects, search, category],
   );
-  const filteredNearby = useMemo(
+  const discoveryProjects = useMemo(
     () =>
-      (nearbyProjects ?? filteredProjects).filter((project) =>
+      (nearbyProjects ?? projects).filter((project) =>
         matchesFilters(project, search, category),
       ),
-    [filteredProjects, nearbyProjects, search, category],
+    [projects, nearbyProjects, search, category],
   );
   const categories = useMemo(
     () => [
@@ -583,32 +628,9 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     ],
     [projects],
   );
-  const suggestions = useMemo(
-    () => getSuggestions(filteredProjects),
-    [filteredProjects],
-  );
-  const popular = useMemo(
-    () =>
-      [...filteredProjects]
-        .sort(
-          (left, right) =>
-            right.peopleServed + right.peopleInQueue -
-            (left.peopleServed + left.peopleInQueue),
-        )
-        .slice(0, PROJECT_LIMIT),
-    [filteredProjects],
-  );
-  const newest = useMemo(
-    () =>
-      [...filteredProjects]
-        .sort(
-          (left, right) =>
-            new Date(right.createdAt ?? 0).getTime() -
-            new Date(left.createdAt ?? 0).getTime(),
-        )
-        .slice(0, PROJECT_LIMIT),
-    [filteredProjects],
-  );
+  const recommendedProjects = discoveryProjects.slice(0, 6);
+  const suggestedProjects = discoveryProjects.slice(6, 13);
+  const remainingProjects = discoveryProjects.slice(13);
 
   const declineLocation = () => {
     savePreference("declined");
@@ -622,30 +644,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
 
   return (
     <section className="mx-auto w-full max-w-7xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8">
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 dark:text-blue-300">
-            <Sparkles size={16} aria-hidden="true" />
-            Discover on Buzaid
-          </div>
-          <h1 className="text-2xl font-black tracking-tight text-slate-950 dark:text-white sm:text-3xl">
-            Find a service near you
-          </h1>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
-            Explore local businesses, compare services and see how many people are waiting.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowLocationDialog(true)}
-          disabled={locationLoading}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500/20 sm:self-auto"
-        >
-          <LocateFixed size={17} aria-hidden="true" />
-          {locationLoading ? "Finding you..." : coordinates ? "Update location" : "Use my location"}
-        </button>
-      </div>
-
+ 
       <div className="mt-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_230px]">
         <label className="relative block">
           <Search
@@ -679,7 +678,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
       {coordinates && (
         <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <MapPin size={14} className="text-blue-600 dark:text-blue-400" />
-          Sorted by distance within {RADIUS_METERS / 1000} km of your location
+          Up to {PROJECT_LIMIT} nearby businesses are prioritized, followed by the rest from closest to farthest
         </p>
       )}
       {locationError && (
@@ -710,10 +709,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </div>
       )}
 
-      {loading && projects.length === 0 ? (
-        <div role="status" className="mt-10 text-sm text-slate-500 dark:text-slate-400">
-          Loading businesses and services...
-        </div>
+      {loading || locationLoading ? (
+        <DiscoverySkeleton />
       ) : projects.length === 0 && !loadError ? (
         <div className="mt-10 rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center dark:border-slate-700">
           <Store size={28} className="mx-auto text-slate-400" aria-hidden="true" />
@@ -736,25 +733,20 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             title={coordinates ? "Recommended near you" : "Recommended"}
             description={
               coordinates
-                ? "The closest businesses, ordered from nearest to farthest"
-                : "Turn on location to sort these businesses by distance"
+                ? "The 6 closest businesses"
+                : "The first 6 businesses in the directory"
             }
-            projects={filteredNearby.slice(0, PROJECT_LIMIT)}
+            projects={recommendedProjects}
           />
           <ProjectCarousel
             title="Suggestions"
-            description="A mix of local businesses and services to explore"
-            projects={suggestions}
+            description="The next 7 businesses in the distance order"
+            projects={suggestedProjects}
           />
           <ProjectCarousel
             title="Popular"
-            description="Businesses with the most queue activity"
-            projects={popular}
-          />
-          <ProjectCarousel
-            title="New"
-            description="Recently added businesses"
-            projects={newest}
+            description="All remaining businesses, ordered from closest to farthest"
+            projects={remainingProjects}
           />
         </>
       )}

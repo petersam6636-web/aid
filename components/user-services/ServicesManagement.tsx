@@ -62,6 +62,28 @@ const primaryButtonClass =
 const secondaryButtonClass =
   "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/10 dark:hover:text-blue-200";
 
+const serviceCategories = [
+  "Auto repair & maintenance",
+  "Beauty & skincare",
+  "Dental care",
+  "Education & tutoring",
+  "Electronics & phone repair",
+  "Fitness & personal training",
+  "Food & catering",
+  "Haircare & barbering",
+  "Healthcare & consultation",
+  "Home maintenance",
+  "Laundry & cleaning",
+  "Manicure & pedicure",
+  "Massage & wellness",
+  "Pet care",
+  "Pharmacy",
+  "Photography & events",
+  "Plumbing & electrical",
+  "Professional services",
+  "Restaurant & beverages",
+];
+
 function createEmptyDraft(): ServiceDraft {
   return {
     name: "",
@@ -93,6 +115,68 @@ function formatPrice(price: number | null): string | null {
     currency: "GHS",
     maximumFractionDigits: 2,
   }).format(price);
+}
+
+function ServiceCategoryField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [isOtherCategory, setIsOtherCategory] = useState(
+    Boolean(value) && !serviceCategories.includes(value),
+  );
+  const selectValue = isOtherCategory ? "Other" : value;
+
+  return (
+    <div>
+      <label
+        htmlFor="service-category"
+        className="text-sm font-medium text-slate-700 dark:text-slate-200"
+      >
+        Category <span className="text-rose-600">*</span>
+      </label>
+      <select
+        id="service-category"
+        value={selectValue}
+        onChange={(event) => {
+          if (event.target.value === "Other") {
+            setIsOtherCategory(true);
+            onChange("");
+            return;
+          }
+
+          setIsOtherCategory(false);
+          onChange(event.target.value);
+        }}
+        className={`${inputClass} h-11 py-0`}
+        required
+      >
+        <option value="" disabled>
+          Choose a service category
+        </option>
+        {serviceCategories.map((category) => (
+          <option key={category} value={category}>
+            {category}
+          </option>
+        ))}
+        <option value="Other">Other</option>
+      </select>
+      {isOtherCategory && (
+        <input
+          type="text"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="Enter a service category"
+          maxLength={100}
+          className={inputClass}
+          aria-label="Custom service category"
+          required
+        />
+      )}
+    </div>
+  );
 }
 
 function ServiceImageField({
@@ -984,12 +1068,9 @@ export default function ServicesManagement() {
                   placeholder="e.g. Phone repairs"
                   required
                 />
-                <FormField
-                  label="Category"
+                <ServiceCategoryField
                   value={draft.category}
                   onChange={(value) => updateDraft("category", value)}
-                  placeholder="e.g. Repairs, Hair, Health"
-                  required
                 />
               </div>
               <FormField

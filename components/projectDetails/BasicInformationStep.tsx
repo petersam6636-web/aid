@@ -22,6 +22,24 @@ interface Props {
 const inputClass =
   "h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-blue-500/20";
 
+const businessCategories = [
+  "Automotive & transport",
+  "Beauty & wellness",
+  "Education & training",
+  "Electronics & device repair",
+  "Fitness & sports",
+  "Food, restaurants & cafes",
+  "Healthcare & clinics",
+  "Home services & repairs",
+  "Hotels & accommodation",
+  "Laundry & cleaning",
+  "Pharmacy & medical supplies",
+  "Professional services",
+  "Retail & groceries",
+  "Salons & barbershops",
+  "Pet & veterinary services",
+];
+
 export default function BasicInformationStep({
   data,
   onChange,
@@ -29,6 +47,9 @@ export default function BasicInformationStep({
 }: Props) {
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [isOtherCategory, setIsOtherCategory] = useState(
+    Boolean(data.category) && !businessCategories.includes(data.category),
+  );
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(
@@ -92,17 +113,43 @@ export default function BasicInformationStep({
           Category <span className="text-red-500">*</span>
         </label>
 
-        <input
+        <select
           id="business_category"
-          type="text"
-          value={data.category}
-          onChange={(e) =>
-            onChange("category", e.target.value)
-          }
-          placeholder="Enter business category"
-          maxLength={100}
+          value={isOtherCategory ? "Other" : data.category}
+          onChange={(event) => {
+            if (event.target.value === "Other") {
+              setIsOtherCategory(true);
+              onChange("category", "");
+              return;
+            }
+
+            setIsOtherCategory(false);
+            onChange("category", event.target.value);
+          }}
           className={inputClass}
-        />
+        >
+          <option value="" disabled>
+            Choose a business category
+          </option>
+          {businessCategories.map((businessCategory) => (
+            <option key={businessCategory} value={businessCategory}>
+              {businessCategory}
+            </option>
+          ))}
+          <option value="Other">Other</option>
+        </select>
+
+        {isOtherCategory && (
+          <input
+            type="text"
+            value={data.category}
+            onChange={(event) => onChange("category", event.target.value)}
+            placeholder="Enter your business category"
+            maxLength={100}
+            className={`${inputClass} mt-3`}
+            aria-label="Custom business category"
+          />
+        )}
 
       </div>
 
