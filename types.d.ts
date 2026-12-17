@@ -55,6 +55,57 @@ export type GetOrCreateChatParams = {
   p_project_id: string;
 };
 
+export type NearbyServiceSub = {
+  id: string;
+  service_id: string;
+  name: string;
+  description: string | null;
+  price: number | null;
+  image_url: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type NearbyService = {
+  id: string;
+  project_id: string;
+  service_name: string;
+  category: string;
+  description: string | null;
+  price: number | null;
+  image_url: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  people_in_queue: number;
+  people_served: number;
+  service_sub: NearbyServiceSub[];
+};
+
+export type NearbyProject = {
+  id: string;
+  user_id: string | null;
+  business_name: string;
+  business_logo: string | null;
+  category: string;
+  description: string | null;
+  working_hours: Json | null;
+  latitude: number | null;
+  longitude: number | null;
+  country: string | null;
+  city: string | null;
+  town: string | null;
+  village: string | null;
+  suburb: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  distance_meters: number | null;
+  distance_km: number | null;
+  people_in_queue: number;
+  people_served: number;
+  people_saved: number;
+  services: NearbyService[];
+};
+
 /* =========================
    COMMON DATABASE TYPES
 ========================= */
@@ -618,6 +669,7 @@ export type Database = {
           p_longitude: number;
           p_radius_meters?: number;
           p_limit?: number;
+          p_offset?: number;
         };
         Returns: Json;
       };

@@ -10,17 +10,12 @@ import {
   LocateFixed,
   MapPin,
   Search,
-  Sparkles,
   Store,
   Users,
   X,
 } from "lucide-react";
-import type {
-  Database,
-  ProjectRow,
-  ServicesRow,
-  ServiceSubRow,
-} from "@/types";
+import { useNearbyProjects } from "@/hooks/useNearbyProjects";
+import type { Database, NearbyProject } from "@/types";
 
 type Coordinates = { latitude: number; longitude: number };
 
@@ -49,86 +44,17 @@ type ProjectListing = {
   createdAt: string | null;
 };
 
-type QueueRecord = {
-  project_id: string;
-  service_id: string;
-  served: boolean;
-  cancelled: boolean;
-};
-
 type NearbyProjectsProps = {
   supabase: SupabaseClient<Database>;
 };
 
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
-const PROJECT_LIMIT = 50;
-const RADIUS_METERS = 50_000;
-const PROJECT_CATALOG_CACHE_TTL_MS = 30_000;
-let projectCatalogCache: {
-  projects: ProjectListing[];
-  cachedAt: number;
-} | null = null;
-
-function orderProjects(
-  projects: ProjectListing[],
-  location: Coordinates | null,
-): ProjectListing[] {
-  const withDistances = projects.map((project) => ({
-    ...project,
-    distanceMeters:
-      location && project.latitude !== null && project.longitude !== null
-        ? distanceBetween(location, project.latitude, project.longitude)
-        : null,
-  }));
-
-  return location
-    ? withDistances.sort(
-        (left, right) =>
-          (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
-          (right.distanceMeters ?? Number.POSITIVE_INFINITY),
-      )
-    : withDistances;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value : null;
-}
-
-function readNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function distanceBetween(
-  origin: Coordinates,
-  latitude: number,
-  longitude: number,
-): number {
-  const radians = (degrees: number) => (degrees * Math.PI) / 180;
-  const latitudeDelta = radians(latitude - origin.latitude);
-  const longitudeDelta = radians(longitude - origin.longitude);
-  const a =
-    Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(radians(origin.latitude)) *
-      Math.cos(radians(latitude)) *
-      Math.sin(longitudeDelta / 2) ** 2;
-
-  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+const RADIUS_METERS = 25_000;
 
 function formatDistance(distanceMeters: number): string {
   return distanceMeters < 1000
     ? `${Math.round(distanceMeters)} m away`
     : `${(distanceMeters / 1000).toFixed(1)} km away`;
-}
-
-function getLocation(project: ProjectRow): string {
-  return [project.suburb, project.town, project.city, project.country]
-    .filter(Boolean)
-    .join(", ") || "Location not provided";
 }
 
 function getLogoUrl(
@@ -139,150 +65,41 @@ function getLogoUrl(
   return supabase.storage.from("attachments").getPublicUrl(logoPath).data.publicUrl;
 }
 
-function readRpcServices(value: unknown): ServicePreview[] {
-  if (!Array.isArray(value)) return [];
-
-  return value.flatMap((service): ServicePreview[] => {
-    if (!isRecord(service)) return [];
-    const id = readString(service.id);
-    const name = readString(service.service_name) ?? readString(service.name);
-    if (!id || !name) return [];
-
-    const subServices = Array.isArray(service.service_sub)
-      ? service.service_sub.flatMap((sub): ServicePreview["subServices"] => {
-          if (!isRecord(sub)) return [];
-          const subId = readString(sub.id);
-          const subName = readString(sub.name);
-          return subId && subName
-            ? [{ id: subId, name: subName, price: readNumber(sub.price) }]
-            : [];
-        })
-      : [];
-
-    return [{
-      id,
-      name,
-      price: readNumber(service.price),
-      peopleInQueue: readNumber(service.people_in_queue) ?? 0,
-      peopleServed: readNumber(service.people_served) ?? 0,
-      subServices,
-    }];
-  });
-}
-
-function mergeRpcProjects(
-  rpcData: unknown,
-  location: Coordinates,
-  catalog: ProjectListing[],
-): ProjectListing[] {
-  const projectMap = new Map(catalog.map((project) => [project.id, project]));
-  const rpcRows = Array.isArray(rpcData) ? rpcData : [];
-  const rpcListings = rpcRows.flatMap((value): ProjectListing[] => {
-    if (!isRecord(value)) return [];
-    const id = readString(value.id);
-    if (!id) return [];
-
-    const project = projectMap.get(id);
-    const services = readRpcServices(value.services);
-    const selectedServices = services.length ? services : project?.services ?? [];
-    const fallbackStats = sumServiceStats(selectedServices);
-    const latitude = readNumber(value.latitude) ?? project?.latitude ?? null;
-    const longitude = readNumber(value.longitude) ?? project?.longitude ?? null;
-    const fallbackDistance =
-      latitude !== null && longitude !== null
-        ? distanceBetween(location, latitude, longitude)
-        : null;
-    const distanceKm = readNumber(value.distance_km);
-
-    return [{
-      id,
-      businessName:
-        readString(value.business_name) ?? project?.businessName ?? "Local business",
-      businessLogo: project?.businessLogo ?? null,
-      category: project?.category ?? "Local business",
-      description: project?.description ?? null,
-      location: project?.location ?? "Location available",
-      distanceMeters:
-        readNumber(value.distance_meters) ??
-        (distanceKm === null ? fallbackDistance : distanceKm * 1000),
-      latitude,
-      longitude,
-      peopleInQueue:
-        readNumber(value.people_in_queue) ?? fallbackStats.waiting,
-      peopleServed: readNumber(value.people_served) ?? fallbackStats.served,
-      services: selectedServices,
-      createdAt: project?.createdAt ?? null,
-    }];
-  });
-
-  rpcListings.sort(
-    (left, right) =>
-      (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
-      (right.distanceMeters ?? Number.POSITIVE_INFINITY),
-  );
-  const rpcProjectIds = new Set(
-    rpcListings.slice(0, PROJECT_LIMIT).map((project) => project.id),
-  );
-  return [
-    ...rpcListings.slice(0, PROJECT_LIMIT),
-    ...orderProjects(catalog, location).filter(
-      (project) => !rpcProjectIds.has(project.id),
-    ),
-  ];
-}
-
-function sumServiceStats(services: ServicePreview[]) {
-  return services.reduce(
-    (total, service) => ({
-      waiting: total.waiting + service.peopleInQueue,
-      served: total.served + service.peopleServed,
-    }),
-    { waiting: 0, served: 0 },
-  );
-}
-
-function createServiceMap(
-  services: ServicesRow[],
-  queues: QueueRecord[],
-  subServices: ServiceSubRow[],
-): Map<string, ServicePreview[]> {
-  const counts = new Map<string, { waiting: number; served: number }>();
-  queues.forEach((queue) => {
-    const count = counts.get(queue.service_id) ?? { waiting: 0, served: 0 };
-    if (!queue.cancelled && queue.served) count.served += 1;
-    if (!queue.cancelled && !queue.served) count.waiting += 1;
-    counts.set(queue.service_id, count);
-  });
-
-  const subServicesByService = new Map<
-    string,
-    ServicePreview["subServices"]
-  >();
-  subServices.forEach((subService) => {
-    const options = subServicesByService.get(subService.service_id) ?? [];
-    options.push({
-      id: subService.id,
-      name: subService.name,
-      price: subService.price,
-    });
-    subServicesByService.set(subService.service_id, options);
-  });
-
-  const byProject = new Map<string, ServicePreview[]>();
-  services.forEach((service) => {
-    const count = counts.get(service.id) ?? { waiting: 0, served: 0 };
-    const projectServices = byProject.get(service.project_id) ?? [];
-    projectServices.push({
+function toProjectListing(
+  project: NearbyProject,
+  supabase: SupabaseClient<Database>,
+): ProjectListing {
+  return {
+    id: project.id,
+    businessName: project.business_name,
+    businessLogo: project.business_logo
+      ? getLogoUrl(supabase, project.business_logo)
+      : null,
+    category: project.category,
+    description: project.description,
+    location:
+      [project.suburb, project.town, project.city, project.country]
+        .filter(Boolean)
+        .join(", ") || "Location not provided",
+    distanceMeters: project.distance_meters,
+    latitude: project.latitude,
+    longitude: project.longitude,
+    peopleInQueue: project.people_in_queue,
+    peopleServed: project.people_served,
+    services: project.services.map((service) => ({
       id: service.id,
       name: service.service_name,
       price: service.price,
-      peopleInQueue: count.waiting,
-      peopleServed: count.served,
-      subServices: subServicesByService.get(service.id) ?? [],
-    });
-    byProject.set(service.project_id, projectServices);
-  });
-  return byProject;
+      peopleInQueue: service.people_in_queue,
+      peopleServed: service.people_served,
+      subServices: service.service_sub.map((subService) => ({
+        id: subService.id,
+        name: subService.name,
+        price: subService.price,
+      })),
+    })),
+    createdAt: project.created_at,
+  };
 }
 
 function matchesFilters(
@@ -529,244 +346,31 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
-  const [projects, setProjects] = useState<ProjectListing[]>(() =>
-    projectCatalogCache ? orderProjects(projectCatalogCache.projects, null) : [],
-  );
-  const [nearbyProjects, setNearbyProjects] = useState<ProjectListing[] | null>(null);
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
   const [showLocationDialog, setShowLocationDialog] = useState(false);
-  const [loading, setLoading] = useState(() => projectCatalogCache === null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const [queueWarning, setQueueWarning] = useState(false);
-  const [rpcFallback, setRpcFallback] = useState(false);
-
-  const loadProjects = useCallback(async (location: Coordinates | null) => {
-    setLoadError("");
-    setQueueWarning(false);
-    setRpcFallback(false);
-
-    const cachedCatalog = projectCatalogCache;
-    if (cachedCatalog) {
-      const cachedProjects = orderProjects(cachedCatalog.projects, location);
-      setProjects(cachedProjects);
-      setNearbyProjects(location ? cachedProjects : null);
-      setLoading(false);
-
-      if (Date.now() - cachedCatalog.cachedAt < PROJECT_CATALOG_CACHE_TTL_MS) {
-        if (location) {
-          try {
-            const { data, error } = await supabase.rpc("get_nearby_projects", {
-              p_latitude: location.latitude,
-              p_longitude: location.longitude,
-              p_radius_meters: RADIUS_METERS,
-              p_limit: PROJECT_LIMIT,
-            });
-            if (error) {
-              console.error("Nearby projects RPC error:", error.message);
-              setRpcFallback(true);
-            } else {
-              const orderedProjects = mergeRpcProjects(
-                data,
-                location,
-                cachedCatalog.projects,
-              );
-              setProjects(orderedProjects);
-              setNearbyProjects(orderedProjects);
-            }
-          } catch (error) {
-            console.error("Nearby projects RPC request failed:", error);
-            setRpcFallback(true);
-          }
-        }
-        return;
-      }
-    } else {
-      setLoading(true);
-    }
-
-    try {
-      const projectRows: ProjectRow[] = [];
-      const projectPageSize = 1000;
-      let projectOffset = 0;
-
-      while (true) {
-        const { data: projectData, error: projectError } = await supabase
-          .from("project")
-          .select(
-            "id,business_name,business_logo,category,description,latitude,longitude,country,city,town,village,suburb,created_at,updated_at,working_hours,user_id",
-          )
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: true })
-          .range(projectOffset, projectOffset + projectPageSize - 1);
-        if (projectError) throw projectError;
-
-        const page = (projectData ?? []) as unknown as ProjectRow[];
-        projectRows.push(...page);
-        if (page.length < projectPageSize) break;
-        projectOffset += projectPageSize;
-      }
-
-      const projectIds = projectRows.map((project) => project.id);
-
-      if (projectIds.length === 0) {
-        projectCatalogCache = { projects: [], cachedAt: Date.now() };
-        setProjects([]);
-        setNearbyProjects(location ? [] : null);
-        return;
-      }
-
-      const projectIdBatches: string[][] = [];
-      for (let index = 0; index < projectIds.length; index += 100) {
-        projectIdBatches.push(projectIds.slice(index, index + 100));
-      }
-
-      const [serviceResults, queueResults] = await Promise.all([
-        Promise.all(
-          projectIdBatches.map((batch) =>
-            supabase
-              .from("services")
-              .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
-              .in("project_id", batch)
-              .order("created_at", { ascending: false })
-              .limit(1000),
-          ),
-        ),
-        Promise.all(
-          projectIdBatches.map((batch) =>
-            supabase
-              .from("service_queues")
-              .select("project_id,service_id,served,cancelled")
-              .in("project_id", batch)
-              .eq("cancelled", false)
-              .limit(5000),
-          ),
-        ),
-      ]);
-
-      const serviceError = serviceResults.find((result) => result.error)?.error;
-      if (serviceError) throw serviceError;
-      const serviceRows = serviceResults.flatMap(
-        (result) => (result.data ?? []) as unknown as ServicesRow[],
-      );
-
-      const serviceIdBatches: string[][] = [];
-      const serviceIds = serviceRows.map((service) => service.id);
-      for (let index = 0; index < serviceIds.length; index += 100) {
-        serviceIdBatches.push(serviceIds.slice(index, index + 100));
-      }
-
-      const subServiceResults = await Promise.all(
-        serviceIdBatches.map((batch) =>
-          supabase
-            .from("service_sub")
-            .select("id,service_id,name,description,price,image_url,created_at,updated_at")
-            .in("service_id", batch)
-            .order("created_at", { ascending: false })
-            .limit(1000),
-        ),
-      );
-      const subServiceError = subServiceResults.find(
-        (result) => result.error,
-      )?.error;
-      if (subServiceError) throw subServiceError;
-      const subServiceRows = subServiceResults.flatMap(
-        (result) => (result.data ?? []) as unknown as ServiceSubRow[],
-      );
-
-      const queueError = queueResults.find((result) => result.error)?.error;
-      if (queueError) {
-        console.error("Could not load business queue counts:", queueError.message);
-        setQueueWarning(true);
-      }
-      const queueRows = queueResults.flatMap(
-        (result) => (result.data ?? []) as QueueRecord[],
-      );
-
-      const servicesByProject = createServiceMap(
-        serviceRows,
-        queueRows,
-        subServiceRows,
-      );
-      const catalog = projectRows.map((project) => {
-        const services = servicesByProject.get(project.id) ?? [];
-        const stats = sumServiceStats(services);
-        const distanceMeters =
-          location && project.latitude !== null && project.longitude !== null
-            ? distanceBetween(location, project.latitude, project.longitude)
-            : null;
-        return {
-          id: project.id,
-          businessName: project.business_name,
-          businessLogo: project.business_logo
-            ? getLogoUrl(supabase, project.business_logo)
-            : null,
-          category: project.category || "Local business",
-          description: project.description,
-          location: getLocation(project),
-          distanceMeters,
-          latitude: project.latitude,
-          longitude: project.longitude,
-          peopleInQueue: stats.waiting,
-          peopleServed: stats.served,
-          services,
-          createdAt: project.created_at,
-        };
-      });
-
-      projectCatalogCache = {
-        projects: catalog.map((project) => ({
-          ...project,
-          distanceMeters: null,
-        })),
-        cachedAt: Date.now(),
-      };
-      const orderedCatalog = orderProjects(projectCatalogCache.projects, location);
-      setProjects(orderedCatalog);
-      setNearbyProjects(location ? orderedCatalog : null);
-
-      if (!location) return;
-
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "get_nearby_projects",
-        {
-          p_latitude: location.latitude,
-          p_longitude: location.longitude,
-          p_radius_meters: RADIUS_METERS,
-          p_limit: PROJECT_LIMIT,
-        },
-      );
-      if (rpcError) {
-        console.error("Nearby projects RPC error:", rpcError.message);
-        setRpcFallback(true);
-        return;
-      }
-
-      const orderedProjects = mergeRpcProjects(
-        rpcData,
-        location,
-        projectCatalogCache.projects,
-      );
-      setProjects(orderedProjects);
-      setNearbyProjects(orderedProjects);
-    } catch (error) {
-      console.error("Business discovery loading error:", error);
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : "Businesses could not be loaded. Please try again.",
-      );
-      if (!projectCatalogCache) {
-        setProjects([]);
-        setNearbyProjects(null);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [supabase]);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const {
+    projects: nearbyProjectData,
+    loading,
+    loadingMore,
+    hasMore,
+    error: loadError,
+    queueWarning,
+    loadMore,
+    refresh,
+  } = useNearbyProjects({
+    latitude: coordinates?.latitude ?? null,
+    longitude: coordinates?.longitude ?? null,
+    radiusMeters: RADIUS_METERS,
+  });
+  const projects = useMemo(
+    () => nearbyProjectData.map((project) => toProjectListing(project, supabase)),
+    [nearbyProjectData, supabase],
+  );
 
   const requestLocation = useCallback(() => {
     setLocationError("");
@@ -776,27 +380,25 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         "This browser does not support location. You can still browse all businesses.",
       );
       setLocationLoading(false);
-      void loadProjects(null);
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const nextCoordinates = {
+        setCoordinates({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
-        };
-        setCoordinates(nextCoordinates);
-        void loadProjects(nextCoordinates).finally(() => setLocationLoading(false));
+        });
+        setLocationLoading(false);
       },
       (error) => {
         setLocationError(geolocationMessage(error));
         setCoordinates(null);
-        void loadProjects(null).finally(() => setLocationLoading(false));
+        setLocationLoading(false);
       },
       { enableHighAccuracy: false, maximumAge: 300_000 },
     );
-  }, [loadProjects]);
+  }, []);
 
   useEffect(() => {
     let preference: string | null = null;
@@ -809,10 +411,9 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     if (preference === "granted") {
       requestLocation();
     } else {
-      void loadProjects(null);
       if (preference !== "declined") setShowLocationDialog(true);
     }
-  }, [loadProjects, requestLocation]);
+  }, [requestLocation]);
 
   const savePreference = (preference: "granted" | "declined") => {
     try {
@@ -826,13 +427,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     () => projects.filter((project) => matchesFilters(project, search, category)),
     [projects, search, category],
   );
-  const discoveryProjects = useMemo(
-    () =>
-      (nearbyProjects ?? projects).filter((project) =>
-        matchesFilters(project, search, category),
-      ),
-    [projects, nearbyProjects, search, category],
-  );
   const categories = useMemo(
     () => [
       "All categories",
@@ -840,9 +434,24 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     ],
     [projects],
   );
-  const recommendedProjects = discoveryProjects.slice(0, 6);
-  const suggestedProjects = discoveryProjects.slice(6, 13);
-  const remainingProjects = discoveryProjects.slice(13);
+  const recommendedProjects = filteredProjects.slice(0, 6);
+  const suggestedProjects = filteredProjects.slice(6, 13);
+  const remainingProjects = filteredProjects.slice(13);
+
+  useEffect(() => {
+    const target = loadMoreSentinelRef.current;
+    if (!target || !hasMore || loading || loadingMore) return;
+    if (typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore();
+      },
+      { root: null, rootMargin: "350px 0px", threshold: 0 },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, loadMore]);
 
   const declineLocation = () => {
     savePreference("declined");
@@ -893,7 +502,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
       {coordinates && (
         <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <MapPin size={14} className="text-blue-600 dark:text-blue-400" />
-          Up to {PROJECT_LIMIT} nearby businesses are prioritized, followed by the rest from closest to farthest
+          Nearby businesses are ordered from closest to farthest and loaded 7 at a time
         </p>
       )}
       {locationLoading && (
@@ -906,11 +515,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           {locationError}
         </p>
       )}
-      {rpcFallback && coordinates && (
-        <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          Distance search is temporarily unavailable. Businesses are sorted by calculated distance instead.
-        </p>
-      )}
       {queueWarning && (
         <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           Queue counts could not be loaded. Business listings are still available.
@@ -921,7 +525,9 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           <p>Businesses could not be loaded: {loadError}</p>
           <button
             type="button"
-            onClick={() => void loadProjects(coordinates)}
+            onClick={() =>
+              void (projects.length > 0 ? loadMore() : refresh())
+            }
             className="mt-3 font-semibold underline underline-offset-2"
           >
             Try again
@@ -935,17 +541,19 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         <div className="mt-10 rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center dark:border-slate-700">
           <Store size={28} className="mx-auto text-slate-400" aria-hidden="true" />
           <p className="mt-3 font-semibold text-slate-800 dark:text-slate-100">
-            No businesses to show yet
+            {coordinates ? "No nearby businesses found" : "No businesses to show yet"}
           </p>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Check back soon or try a different search.
+            {coordinates
+              ? "Try again later or browse without location."
+              : "Check back soon or try a different search."}
           </p>
         </div>
       ) : search || category !== "All categories" ? (
         <ProjectCarousel
           title="Search results"
-          description={`${filteredProjects.length} businesses match your filters`}
-          projects={filteredProjects.slice(0, PROJECT_LIMIT)}
+          description={`${filteredProjects.length} loaded businesses match your filters`}
+          projects={filteredProjects}
         />
       ) : (
         <>
@@ -965,10 +573,54 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           />
           <ProjectGrid
             title="Popular"
-            description="All remaining businesses, ordered from closest to farthest"
+            description="More businesses, ordered from closest to farthest"
             projects={remainingProjects}
           />
         </>
+      )}
+
+      {(search || category !== "All categories") &&
+        filteredProjects.length === 0 &&
+        !loading &&
+        !loadError && (
+        <p className="mt-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          No matching businesses in the businesses loaded so far. More results
+          will be checked as you scroll.
+        </p>
+      )}
+
+      <div
+        ref={loadMoreSentinelRef}
+        className="h-4 w-full"
+        aria-hidden="true"
+      />
+
+      {loadingMore && (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-3 py-8 text-slate-500 dark:text-slate-400"
+        >
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+          <span className="text-sm">Finding more nearby businesses...</span>
+        </div>
+      )}
+
+      {hasMore && !loadingMore && (
+        <div className="flex justify-center py-6">
+          <button
+            type="button"
+            onClick={() => void loadMore()}
+            className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-700"
+          >
+            Load More Businesses
+          </button>
+        </div>
+      )}
+
+      {!loading && !loadingMore && !hasMore && projects.length > 0 && (
+        <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          You have discovered all businesses available here.
+        </p>
       )}
 
       {showLocationDialog && (
