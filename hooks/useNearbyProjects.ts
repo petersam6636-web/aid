@@ -358,19 +358,34 @@ export function useNearbyProjects({
         if (latitude === null || longitude === null) {
           throw new Error("Customer location is unavailable.");
         }
-        const { data, error: rpcError } = await supabase.rpc(
-          "get_nearby_projects",
-          {
+        const [nearbyResult, directoryPage] = await Promise.all([
+          supabase.rpc("get_nearby_projects", {
             p_latitude: latitude,
             p_longitude: longitude,
             p_radius_meters: radiusMeters,
             p_limit: NEARBY_PROJECTS_PAGE_SIZE,
             p_offset: offset,
-          },
+          }),
+          fetchFallbackPage(offset),
+        ]);
+        if (nearbyResult.error) throw nearbyResult.error;
+
+        const projectsById = new Map(
+          parseNearbyProjects(nearbyResult.data).map((project) => [
+            project.id,
+            project,
+          ]),
         );
-        if (rpcError) throw rpcError;
-        const projects = parseNearbyProjects(data);
-        page = { projects, count: projects.length, queueWarning: false };
+        directoryPage.projects.forEach((project) => {
+          if (!projectsById.has(project.id)) {
+            projectsById.set(project.id, project);
+          }
+        });
+
+        page = {
+          ...directoryPage,
+          projects: [...projectsById.values()],
+        };
       } else {
         page = await fetchFallbackPage(offset);
       }
