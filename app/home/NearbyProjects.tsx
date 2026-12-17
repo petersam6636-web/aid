@@ -15,7 +15,12 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Database, ProjectRow, ServicesRow } from "@/types";
+import type {
+  Database,
+  ProjectRow,
+  ServicesRow,
+  ServiceSubRow,
+} from "@/types";
 
 type Coordinates = { latitude: number; longitude: number };
 
@@ -33,6 +38,7 @@ type ProjectListing = {
   businessName: string;
   businessLogo: string | null;
   category: string;
+  description: string | null;
   location: string;
   distanceMeters: number | null;
   peopleInQueue: number;
@@ -149,6 +155,7 @@ function sumServiceStats(services: ServicePreview[]) {
 function createServiceMap(
   services: ServicesRow[],
   queues: QueueRecord[],
+  subServices: ServiceSubRow[],
 ): Map<string, ServicePreview[]> {
   const counts = new Map<string, { waiting: number; served: number }>();
   queues.forEach((queue) => {
@@ -156,6 +163,20 @@ function createServiceMap(
     if (!queue.cancelled && queue.served) count.served += 1;
     if (!queue.cancelled && !queue.served) count.waiting += 1;
     counts.set(queue.service_id, count);
+  });
+
+  const subServicesByService = new Map<
+    string,
+    ServicePreview["subServices"]
+  >();
+  subServices.forEach((subService) => {
+    const options = subServicesByService.get(subService.service_id) ?? [];
+    options.push({
+      id: subService.id,
+      name: subService.name,
+      price: subService.price,
+    });
+    subServicesByService.set(subService.service_id, options);
   });
 
   const byProject = new Map<string, ServicePreview[]>();
@@ -168,7 +189,7 @@ function createServiceMap(
       price: service.price,
       peopleInQueue: count.waiting,
       peopleServed: count.served,
-      subServices: [],
+      subServices: subServicesByService.get(service.id) ?? [],
     });
     byProject.set(service.project_id, projectServices);
   });
@@ -188,8 +209,12 @@ function matchesFilters(
   return [
     project.businessName,
     project.category,
+    project.description ?? "",
     project.location,
-    ...project.services.map((service) => service.name),
+    ...project.services.flatMap((service) => [
+      service.name,
+      ...service.subServices.map((subService) => subService.name),
+    ]),
   ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
 }
 
@@ -227,6 +252,14 @@ function ProjectCard({ project }: { project: ProjectListing }) {
         <p className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
           {project.category} · {project.location}
         </p>
+        {project.services.length > 0 && (
+          <p className="mt-2 line-clamp-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+            {project.services
+              .slice(0, 3)
+              .map((service) => service.name)
+              .join(" · ")}
+          </p>
+        )}
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-700">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-600 dark:text-slate-300">
             <Users size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
@@ -427,6 +460,30 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         (result) => (result.data ?? []) as unknown as ServicesRow[],
       );
 
+      const serviceIdBatches: string[][] = [];
+      const serviceIds = serviceRows.map((service) => service.id);
+      for (let index = 0; index < serviceIds.length; index += 100) {
+        serviceIdBatches.push(serviceIds.slice(index, index + 100));
+      }
+
+      const subServiceResults = await Promise.all(
+        serviceIdBatches.map((batch) =>
+          supabase
+            .from("service_sub")
+            .select("id,service_id,name,description,price,image_url,created_at,updated_at")
+            .in("service_id", batch)
+            .order("created_at", { ascending: false })
+            .limit(1000),
+        ),
+      );
+      const subServiceError = subServiceResults.find(
+        (result) => result.error,
+      )?.error;
+      if (subServiceError) throw subServiceError;
+      const subServiceRows = subServiceResults.flatMap(
+        (result) => (result.data ?? []) as unknown as ServiceSubRow[],
+      );
+
       const queueError = queueResults.find((result) => result.error)?.error;
       if (queueError) {
         console.error("Could not load business queue counts:", queueError.message);
@@ -436,7 +493,11 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         (result) => (result.data ?? []) as QueueRecord[],
       );
 
-      const servicesByProject = createServiceMap(serviceRows, queueRows);
+      const servicesByProject = createServiceMap(
+        serviceRows,
+        queueRows,
+        subServiceRows,
+      );
       const projectMap = new Map(projectRows.map((project) => [project.id, project]));
       const catalog = projectRows.map((project) => {
         const services = servicesByProject.get(project.id) ?? [];
@@ -452,6 +513,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             ? getLogoUrl(supabase, project.business_logo)
             : null,
           category: project.category || "Local business",
+          description: project.description,
           location: getLocation(project),
           distanceMeters,
           peopleInQueue: stats.waiting,
@@ -519,6 +581,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             ? getLogoUrl(supabase, project.business_logo)
             : null,
           category: project?.category || "Local business",
+          description: project?.description ?? null,
           location: project ? getLocation(project) : "Location available",
           distanceMeters,
           peopleInQueue:

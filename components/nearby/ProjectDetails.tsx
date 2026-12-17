@@ -32,6 +32,48 @@ function getLocation(project: ProjectRow): string {
     .join(", ") || "Location not provided";
 }
 
+export function ProjectDetailsSkeleton() {
+  return (
+    <main
+      role="status"
+      aria-label="Loading business details"
+      aria-busy="true"
+      className="mx-auto min-h-screen w-full max-w-5xl space-y-6 px-4 pb-32 pt-6 sm:px-6 lg:px-8"
+    >
+      <span className="sr-only">Loading business details and services...</span>
+      <div className="h-5 w-36 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
+        <div className="h-56 animate-pulse bg-slate-200 dark:bg-slate-800 sm:h-72" />
+        <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto] sm:items-center sm:p-7">
+          <div className="space-y-3">
+            <div className="h-4 w-full max-w-2xl animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+            <div className="h-4 w-2/3 max-w-xl animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+            <div className="h-8 w-52 animate-pulse rounded-full bg-blue-100 dark:bg-blue-500/10" />
+          </div>
+          <div className="h-12 w-full animate-pulse rounded-xl bg-blue-200 dark:bg-blue-500/20 sm:w-44" />
+        </div>
+      </section>
+      <section>
+        <div className="h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+        <div className="mt-2 h-4 w-40 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {[0, 1, 2, 3].map((card) => (
+            <div
+              key={card}
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-[#111C2E]"
+            >
+              <div className="h-5 w-2/3 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+              <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+              <div className="h-4 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+              <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+            </div>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}
+
 export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const supabase = useMemo(() => createClient(), []);
   const [project, setProject] = useState<ProjectRow | null>(null);
@@ -135,11 +177,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   }, [queues]);
 
   if (loading) {
-    return (
-      <main className="mx-auto min-h-screen w-full max-w-5xl px-4 py-10 text-sm text-slate-500 dark:text-slate-400 sm:px-6">
-        Loading business details...
-      </main>
-    );
+    return <ProjectDetailsSkeleton />;
   }
 
   if (error || !project) {

@@ -1,5 +1,7 @@
 import { Suspense } from "react";
-import ProjectDetails from "@/components/nearby/ProjectDetails";
+import ProjectDetails, {
+  ProjectDetailsSkeleton,
+} from "@/components/nearby/ProjectDetails";
 
 type ProjectPageProps = {
   params: Promise<{ projectId: string }>;
@@ -8,14 +10,7 @@ type ProjectPageProps = {
 export default function ProjectPage({ params }: ProjectPageProps) {
   return (
     <Suspense
-      fallback={
-        <main
-          role="status"
-          className="mx-auto min-h-screen w-full max-w-5xl px-4 py-10 text-sm text-slate-500 dark:text-slate-400 sm:px-6"
-        >
-          Loading business details...
-        </main>
-      }
+      fallback={<ProjectDetailsSkeleton />}
     >
       <ProjectPageContent params={params} />
     </Suspense>
