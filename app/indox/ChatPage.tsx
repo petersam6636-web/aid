@@ -1,0 +1,1045 @@
+
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  ArrowLeft,
+  MessageCircle,
+  Search,
+  MoreHorizontal,
+  Paperclip,
+  Image as ImageIcon,
+  Smile,
+  Send,
+  Store,
+  MapPin,
+  LoaderCircle,
+  MessageSquareText,
+  CircleAlert,
+} from "lucide-react";
+
+import { createClient } from "@/lib/supabase/client";
+import type { ChatMessage, Json, OpenChatResponse } from "@/types";
+
+
+// =========================================================
+// TYPES
+// =========================================================
+
+type LinkedMember = {
+  user_id: string;
+  project_id: string;
+  business_name: string;
+  business_logo: string | null;
+  category: string;
+  description: string | null;
+  city: string | null;
+  town: string | null;
+  suburb: string | null;
+  country: string | null;
+  conversation_id: string | null;
+  linked_at: string;
+};
+
+function isJsonRecord(
+  value: Json,
+): value is { [key: string]: Json | undefined } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readString(value: Json | undefined): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function readNullableString(value: Json | undefined): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function readLinkedMember(value: Json): LinkedMember | null {
+  if (!isJsonRecord(value)) return null;
+
+  const userId = readString(value.user_id);
+  const projectId = readString(value.project_id);
+  const businessName = readString(value.business_name);
+  const linkedAt = readString(value.linked_at);
+  if (!userId || !projectId || !businessName || !linkedAt) return null;
+
+  return {
+    user_id: userId,
+    project_id: projectId,
+    business_name: businessName,
+    business_logo: readNullableString(value.business_logo),
+    category: readString(value.category) ?? "Business",
+    description: readNullableString(value.description),
+    city: readNullableString(value.city),
+    town: readNullableString(value.town),
+    suburb: readNullableString(value.suburb),
+    country: readNullableString(value.country),
+    conversation_id: readNullableString(value.conversation_id),
+    linked_at: linkedAt,
+  };
+}
+
+function readChatMessage(value: Json): ChatMessage | null {
+  if (!isJsonRecord(value)) return null;
+
+  const id = readString(value.id);
+  const conversationId = readString(value.conversation_id);
+  const senderId = readString(value.sender_id);
+  const createdAt = readString(value.created_at);
+  if (
+    !id ||
+    !conversationId ||
+    !senderId ||
+    !createdAt ||
+    typeof value.is_read !== "boolean"
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    conversation_id: conversationId,
+    sender_id: senderId,
+    content: readNullableString(value.content),
+    is_read: value.is_read,
+    attachments: value.attachments ?? null,
+    created_at: createdAt,
+  };
+}
+
+function readOpenChatResponse(value: Json): OpenChatResponse | null {
+  if (!isJsonRecord(value)) return null;
+
+  const conversationId = readString(value.conversation_id);
+  if (!conversationId || !Array.isArray(value.messages)) return null;
+
+  return {
+    conversation_id: conversationId,
+    messages: value.messages.flatMap((message) => {
+      const parsed = readChatMessage(message);
+      return parsed ? [parsed] : [];
+    }),
+  };
+}
+
+
+// =========================================================
+// BUSINESS AVATAR
+// =========================================================
+
+function BusinessAvatar({
+  member,
+  size = "normal",
+}: {
+  member: LinkedMember;
+  size?: "normal" | "large";
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  const image = member.business_logo?.trim() || null;
+
+  const showImage = Boolean(image && image !== failedUrl);
+
+  const initials = member.business_name
+    ?.trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join("")
+    .toUpperCase() || "B";
+
+  return (
+    <div
+      className={`
+        flex shrink-0 items-center justify-center
+        overflow-hidden rounded-full
+        bg-blue-50 font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300
+        ${size === "large"
+          ? "h-14 w-14 text-lg"
+          : "h-12 w-12 text-sm"}
+      `}
+    >
+      {showImage && image ? (
+        <img
+          src={image}
+          alt={member.business_name}
+          className="h-full w-full object-cover"
+          onError={() => setFailedUrl(image)}
+        />
+      ) : (
+        initials
+      )}
+    </div>
+  );
+}
+
+
+// =========================================================
+// MAIN CHAT PAGE
+// =========================================================
+
+export default function ChatPage() {
+  const supabase = useMemo(() => createClient(), []);
+
+  // =========================================
+  // MEMBER STATE
+  // =========================================
+
+  const [members, setMembers] = useState<LinkedMember[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+  const [selectedProjectId, setSelectedProjectId] =
+    useState<string | null>(null);
+
+  const [search, setSearch] = useState("");
+
+  const [loading, setLoading] = useState(true);
+
+  const [error, setError] = useState<string | null>(null);
+
+  // =========================================
+  // CHAT STATE
+  // =========================================
+
+  const [conversationId, setConversationId] =
+    useState<string | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  const [chatLoading, setChatLoading] = useState(false);
+
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+
+  const requestId = useRef(0);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+
+  // =========================================
+  // FETCH LINKED BUSINESSES
+  // =========================================
+
+  const fetchMembers = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const {
+        data: authData,
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError) throw authError;
+      if (!authData.user) {
+        setError("Please sign in to view your chats.");
+        setMembers([]);
+        return;
+      }
+
+      setCurrentUserId(authData.user.id);
+
+      const { data, error: fetchError } = await supabase.rpc(
+        "get_my_linked_members",
+      );
+      if (fetchError) throw fetchError;
+      if (!Array.isArray(data)) {
+        throw new Error("The linked-members response was not a list.");
+      }
+
+      setMembers(data.flatMap((value) => {
+        const member = readLinkedMember(value);
+        return member ? [member] : [];
+      }));
+    } catch (fetchError) {
+      console.error("Could not load linked chat members:", fetchError);
+      setError(
+        fetchError instanceof Error
+          ? fetchError.message
+          : "Could not load your connected businesses.",
+      );
+      setMembers([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase]);
+
+
+  // =========================================
+  // INITIAL FETCH
+  // =========================================
+
+  useEffect(() => {
+    void fetchMembers();
+  }, [fetchMembers]);
+
+
+  // =========================================
+  // FILTER BUSINESSES
+  // =========================================
+
+  const filteredMembers = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return members;
+
+    return members.filter((member) => {
+
+      const location = [
+        member.city,
+        member.town,
+        member.suburb,
+        member.country,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      return (
+        member.business_name?.toLowerCase().includes(query) ||
+        member.category?.toLowerCase().includes(query) ||
+        member.description?.toLowerCase().includes(query) ||
+        location.toLowerCase().includes(query)
+      );
+
+    });
+  }, [members, search]);
+
+
+  // =========================================
+  // SELECTED BUSINESS
+  // =========================================
+
+  const selectedMember = useMemo(() => {
+    return members.find(
+      (member) => member.project_id === selectedProjectId
+    ) ?? null;
+  }, [members, selectedProjectId]);
+
+
+  // =========================================
+  // OPEN OR CREATE CONVERSATION
+  // =========================================
+
+  const handleSelectMember = async (member: LinkedMember) => {
+
+    // Track each selection to prevent old requests
+    // from replacing a newer selected conversation.
+
+    const currentRequest = ++requestId.current;
+
+    setSelectedProjectId(member.project_id);
+
+    setMobileChatOpen(true);
+
+    setConversationId(null);
+
+    setMessages([]);
+
+    setChatError(null);
+
+    setChatLoading(true);
+
+
+    try {
+
+      let loginUserId = currentUserId;
+
+      // Get authenticated user if not already loaded.
+
+      if (!loginUserId) {
+
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
+
+        if (authError || !authData.user) {
+          throw new Error(
+            authError?.message || "Please sign in to continue."
+          );
+        }
+
+        loginUserId = authData.user.id;
+
+        setCurrentUserId(loginUserId);
+      }
+
+
+      // =====================================
+      // CALL SUPABASE FUNCTION
+      // =====================================
+
+      const { data, error: rpcError } = await supabase.rpc(
+        "get_or_create_chat",
+        {
+          p_login_user_id: loginUserId,
+          p_member_user_id: member.user_id,
+          p_project_id: member.project_id,
+        }
+      );
+
+      if (rpcError) {
+        throw new Error(rpcError.message);
+      }
+
+
+      // Ignore results from an older selection.
+
+      if (currentRequest !== requestId.current) return;
+
+
+      const result = readOpenChatResponse(data);
+      if (!result) throw new Error("The conversation response was invalid.");
+
+
+      // =====================================
+      // STORE CONVERSATION
+      // =====================================
+
+      setConversationId(result.conversation_id);
+
+      setMessages(
+        Array.isArray(result.messages)
+          ? result.messages
+          : []
+      );
+
+
+      // Update the member's conversation ID locally.
+
+      setMembers((previous) =>
+        previous.map((item) =>
+          item.project_id === member.project_id
+            ? {
+                ...item,
+                conversation_id: result.conversation_id,
+              }
+            : item
+        )
+      );
+
+    } catch (err) {
+
+      if (currentRequest === requestId.current) {
+
+        setChatError(
+          err instanceof Error
+            ? err.message
+            : "Could not open this conversation."
+        );
+
+      }
+
+    } finally {
+
+      if (currentRequest === requestId.current) {
+        setChatLoading(false);
+      }
+
+    }
+
+  };
+
+
+  // =========================================
+  // MOBILE BACK
+  // =========================================
+
+  const handleBack = () => {
+    setMobileChatOpen(false);
+  };
+
+
+  // =========================================
+  // LOCATION LABEL
+  // =========================================
+
+  const getLocation = (member: LinkedMember) => {
+    return [
+      member.suburb,
+      member.town,
+      member.city,
+      member.country,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
+
+
+  // =========================================
+  // SCROLL TO LAST MESSAGE
+  // =========================================
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
+  }, [messages]);
+
+
+  // =========================================
+  // FORMAT MESSAGE TIME
+  // =========================================
+
+  const formatMessageTime = (date: string) => {
+    return new Date(date).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+
+  // =========================================
+  // PAGE
+  // =========================================
+
+  return (
+
+    <main className="min-h-[calc(100dvh-72px)] bg-slate-50 p-0 dark:bg-[#0B1220] sm:p-4">
+
+      <div className="mx-auto flex h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] sm:rounded-xl">
+
+
+        {/* =================================================
+            LEFT PANEL - BUSINESS MEMBERS
+        ================================================= */}
+
+        <aside
+          className={`
+            ${mobileChatOpen ? "hidden" : "flex"}
+            w-full shrink-0 flex-col
+            border-r border-slate-200
+            bg-white
+            dark:border-[#253247]
+            dark:bg-[#111C2E]
+            md:flex md:w-[350px] lg:w-[390px]
+          `}
+        >
+
+          {/* HEADER */}
+
+          <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50 px-5 dark:border-[#253247] dark:bg-[#080F1C]">
+
+            <div className="flex items-center gap-3">
+
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <MessageCircle size={21} />
+              </div>
+
+              <div>
+                <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Chats
+                </h1>
+
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Your connected businesses
+                </p>
+              </div>
+
+            </div>
+
+            <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+              {members.length}
+            </span>
+
+          </div>
+
+
+          {/* SEARCH */}
+
+          <div className="border-b border-slate-100 p-3 dark:border-[#253247]">
+
+            <div className="flex h-11 items-center gap-3 rounded-lg bg-slate-100 px-4 dark:bg-[#253247]">
+
+              <Search
+                size={18}
+                className="shrink-0 text-slate-500 dark:text-slate-400"
+              />
+
+              <input
+                type="text"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search businesses..."
+                className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-500 dark:text-white dark:placeholder:text-slate-400"
+              />
+
+            </div>
+
+          </div>
+
+
+          {/* MEMBERS */}
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+
+
+            {loading && (
+
+              <div className="flex flex-col items-center justify-center gap-3 px-5 py-20">
+
+                <LoaderCircle
+                  className="animate-spin text-blue-600 dark:text-blue-400"
+                  size={30}
+                />
+
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Loading your businesses...
+                </p>
+
+              </div>
+
+            )}
+
+
+            {!loading && error && (
+
+              <div className="flex flex-col items-center px-6 py-16 text-center">
+
+                <CircleAlert
+                  size={34}
+                  className="mb-3 text-red-500"
+                />
+
+                <h3 className="font-semibold text-slate-900 dark:text-white">
+                  Could not load businesses
+                </h3>
+
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  {error}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={fetchMembers}
+                  className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                >
+                  Try again
+                </button>
+
+              </div>
+
+            )}
+
+
+            {!loading && !error && members.length === 0 && (
+
+              <div className="flex flex-col items-center px-6 py-20 text-center">
+
+                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-slate-100 text-slate-400 dark:bg-[#253247] dark:text-slate-400">
+                  <Store size={30} />
+                </div>
+
+                <h3 className="font-semibold text-slate-800 dark:text-white">
+                  No connected businesses
+                </h3>
+
+                <p className="mt-2 max-w-[240px] text-sm text-slate-500 dark:text-slate-400">
+                  When you connect with a business, it will appear here.
+                </p>
+
+              </div>
+
+            )}
+
+
+            {!loading && !error && members.length > 0 &&
+              filteredMembers.length === 0 && (
+
+              <div className="px-5 py-16 text-center">
+
+                <Search
+                  size={30}
+                  className="mx-auto mb-3 text-slate-400"
+                />
+
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  No matching businesses found.
+                </p>
+
+              </div>
+
+            )}
+
+
+            {!loading && !error && filteredMembers.map((member) => {
+
+              const isSelected =
+                selectedProjectId === member.project_id;
+
+              return (
+
+                <button
+                  key={member.project_id}
+                  type="button"
+                  onClick={() => handleSelectMember(member)}
+                  className={`
+                    flex w-full items-center gap-3
+                    border-b border-slate-100
+                    px-4 py-3.5 text-left
+                    transition-colors
+                    dark:border-[#253247]
+                    ${
+                      isSelected
+                        ? "bg-blue-50 dark:bg-[#172A46]"
+                        : "hover:bg-slate-50 dark:hover:bg-[#172A46]"
+                    }
+                  `}
+                >
+
+                  <BusinessAvatar member={member} />
+
+                  <div className="min-w-0 flex-1">
+
+                    <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {member.business_name}
+                    </h3>
+
+                    <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
+                      {member.category || "Business"}
+                    </p>
+
+                    {getLocation(member) && (
+
+                      <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-slate-400 dark:text-slate-400">
+
+                        <MapPin size={11} />
+
+                        {getLocation(member)}
+
+                      </p>
+
+                    )}
+
+                  </div>
+
+                </button>
+
+              );
+
+            })}
+
+          </div>
+
+        </aside>
+
+
+        {/* =================================================
+            RIGHT PANEL - CONVERSATION
+        ================================================= */}
+
+        <section
+          className={`
+            ${mobileChatOpen ? "flex" : "hidden"}
+            min-w-0 flex-1 flex-col
+            bg-slate-50
+            dark:bg-[#0B1220]
+            md:flex
+          `}
+        >
+
+          {selectedMember ? (
+
+            <>
+
+              {/* =====================================
+                  CHAT HEADER
+              ===================================== */}
+
+              <header className="flex h-[76px] shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+
+                <div className="flex min-w-0 items-center gap-3">
+
+                  <button
+                    type="button"
+                    onClick={handleBack}
+                    aria-label="Back to businesses"
+                    className="rounded-full p-2 text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#253247] md:hidden"
+                  >
+                    <ArrowLeft size={21} />
+                  </button>
+
+                  <BusinessAvatar
+                    member={selectedMember}
+                    size="large"
+                  />
+
+                  <div className="min-w-0">
+
+                    <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white sm:text-base">
+                      {selectedMember.business_name}
+                    </h2>
+
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      {selectedMember.category || "Business"}
+                    </p>
+
+                  </div>
+
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="More options"
+                  className="rounded-full p-2 text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#253247]"
+                >
+                  <MoreHorizontal size={21} />
+                </button>
+
+              </header>
+
+
+              {/* =====================================
+                  CHAT MESSAGES
+              ===================================== */}
+
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5">
+
+                <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-end gap-3">
+
+
+                  {/* CHAT LOADING */}
+
+                  {chatLoading && (
+
+                    <div className="flex flex-1 flex-col items-center justify-center gap-3">
+
+                      <LoaderCircle
+                        size={30}
+                        className="animate-spin text-blue-600 dark:text-blue-400"
+                      />
+
+                      <p className="text-sm text-slate-500 dark:text-slate-400">
+                        Opening conversation...
+                      </p>
+
+                    </div>
+
+                  )}
+
+
+                  {/* CHAT ERROR */}
+
+                  {!chatLoading && chatError && (
+
+                    <div className="flex flex-1 flex-col items-center justify-center text-center">
+
+                      <CircleAlert
+                        size={32}
+                        className="mb-3 text-red-500"
+                      />
+
+                      <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                        Could not open conversation
+                      </p>
+
+                      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                        {chatError}
+                      </p>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectMember(selectedMember)}
+                        className="mt-4 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                      >
+                        Try again
+                      </button>
+
+                    </div>
+
+                  )}
+
+
+                  {/* EMPTY CHAT */}
+
+                  {!chatLoading && !chatError && messages.length === 0 && (
+
+                    <div className="flex flex-1 flex-col items-center justify-center text-center">
+
+                      <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-blue-50 text-blue-600 shadow-sm dark:bg-[#172A46] dark:text-blue-300">
+                        <MessageSquareText size={38} />
+                      </div>
+
+                      <h3 className="text-lg font-semibold text-slate-800 dark:text-white">
+                        Start a conversation
+                      </h3>
+
+                      <p className="mt-2 max-w-[350px] text-sm leading-6 text-slate-500 dark:text-slate-400">
+                        Your messages with {selectedMember.business_name} will appear here.
+                      </p>
+
+                    </div>
+
+                  )}
+
+
+                  {/* MESSAGE LIST */}
+
+                  {!chatLoading && !chatError && messages.map((message) => {
+
+                    const isMine =
+                      message.sender_id === currentUserId;
+
+                    return (
+
+                      <div
+                        key={message.id}
+                        className={`flex w-full ${
+                          isMine ? "justify-end" : "justify-start"
+                        }`}
+                      >
+
+                        <div
+                          className={`
+                            max-w-[88%] rounded-xl px-4 py-3
+                            shadow-sm sm:max-w-[75%]
+                            ${
+                              isMine
+                                ? "rounded-tr-sm bg-blue-600 text-white dark:bg-blue-600 dark:text-white"
+                                : "rounded-tl-sm bg-white text-slate-800 dark:bg-[#111C2E] dark:text-slate-100"
+                            }
+                          `}
+                        >
+
+                          <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                            {message.content || "Attachment"}
+                          </p>
+
+                          <div className="mt-1 flex items-center justify-end gap-1">
+
+                            <span className={`text-[10px] ${
+                              isMine
+                                ? "text-blue-100"
+                                : "text-slate-400 dark:text-slate-400"
+                            }`}>
+                              {formatMessageTime(message.created_at)}
+                            </span>
+
+                          </div>
+
+                        </div>
+
+                      </div>
+
+                    );
+
+                  })}
+
+                  <div ref={messagesEndRef} />
+
+                </div>
+
+              </div>
+
+
+              {/* =====================================
+                  CHAT INPUT - DESIGN ONLY
+                  FUNCTIONALITY WILL BE ADDED LATER
+              ===================================== */}
+
+              <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5 sm:py-4">
+
+                <div className="flex items-center gap-2 sm:gap-3">
+
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Attach file"
+                    className="shrink-0 rounded-full p-2 text-slate-500 disabled:opacity-60 dark:text-slate-300"
+                  >
+                    <Paperclip size={22} />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Attach image"
+                    className="shrink-0 rounded-full p-2 text-slate-500 disabled:opacity-60 dark:text-slate-300"
+                  >
+                    <ImageIcon size={22} />
+                  </button>
+
+                  <div className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-xl bg-white px-3 dark:bg-[#253247] sm:px-4">
+
+                    <Smile
+                      size={21}
+                      className="shrink-0 text-slate-400 dark:text-slate-400"
+                    />
+
+                    <input
+                      type="text"
+                      disabled
+                      placeholder="Type a message..."
+                      className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed dark:text-white dark:placeholder:text-slate-400"
+                    />
+
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Send message"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-60"
+                  >
+                    <Send size={18} />
+                  </button>
+
+                </div>
+
+              </div>
+
+            </>
+
+          ) : (
+
+            /* =====================================
+               NO BUSINESS SELECTED
+            ===================================== */
+
+            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+
+              <div className="mb-6 flex h-28 w-28 items-center justify-center rounded-full bg-blue-50 text-blue-700 dark:bg-[#172A46] dark:text-blue-300">
+
+                <MessageCircle
+                  size={54}
+                  strokeWidth={1.3}
+                />
+
+              </div>
+
+              <h2 className="text-2xl font-semibold text-slate-800 dark:text-white">
+                Welcome to Buzaid Chats
+              </h2>
+
+              <p className="mt-3 max-w-[390px] text-sm leading-6 text-slate-500 dark:text-slate-400">
+                Select a business from your connected members to open its private conversation.
+              </p>
+
+              <div className="mt-7 flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400">
+
+                <Store size={15} />
+
+                Your connected businesses appear on the left.
+
+              </div>
+
+            </div>
+
+          )}
+
+        </section>
+
+      </div>
+
+    </main>
+
+  );
+}

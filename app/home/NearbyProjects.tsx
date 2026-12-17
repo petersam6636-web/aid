@@ -323,7 +323,11 @@ function ProjectCard({
           : "w-full"
       }`}
     >
-      <div className="relative flex h-36 shrink-0 items-center justify-center overflow-hidden bg-blue-50 dark:bg-slate-800">
+      <div
+        className={`relative flex shrink-0 items-center justify-center overflow-hidden bg-blue-50 dark:bg-slate-800 ${
+          layout === "grid" ? "h-40" : "h-44"
+        }`}
+      >
         {project.businessLogo ? (
           <Image
             src={project.businessLogo}
@@ -332,7 +336,7 @@ function ProjectCard({
             unoptimized
             sizes={
               layout === "grid"
-                ? "(max-width: 479px) 100vw, (max-width: 1023px) 50vw, 25vw"
+                ? "(max-width: 479px) 100vw, (max-width: 1023px) 50vw, (max-width: 1279px) 33vw, 25vw"
                 : "275px"
             }
             className="object-cover transition duration-300 group-hover:scale-105"
@@ -356,10 +360,8 @@ function ProjectCard({
           {project.category} · {project.location}
         </p>
         <p className="mt-2 min-h-10 line-clamp-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
-          {project.services
-            .slice(0, 3)
-            .map((service) => service.name)
-            .join(" · ")}
+          {project.services.slice(0, 3).map((service) => service.name).join(" · ")}
+          {project.services.length > 3 && " …"}
         </p>
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-700">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-600 dark:text-slate-300">
@@ -447,7 +449,7 @@ function ProjectGrid({
   return (
     <section className="mt-9" aria-label={title}>
       <div className="mb-4">
-        <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+        <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
           {title}
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -472,7 +474,7 @@ function DiscoverySkeleton() {
       className="mt-9 space-y-9"
     >
       <span className="sr-only">Finding nearby businesses and loading services...</span>
-      {["Recommended", "Suggestions", "Popular"].map((section) => (
+      {["Recommended", "Suggestions"].map((section) => (
         <section key={section} aria-hidden="true">
           <div className="h-6 w-40 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
           <div className="mt-2 h-4 w-64 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
@@ -482,7 +484,7 @@ function DiscoverySkeleton() {
                 key={card}
                 className="w-[245px] shrink-0 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 sm:w-[275px]"
               >
-                <div className="h-36 animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="h-44 animate-pulse bg-slate-200 dark:bg-slate-800" />
                 <div className="space-y-3 p-4">
                   <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
                   <div className="h-3 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
@@ -493,6 +495,25 @@ function DiscoverySkeleton() {
           </div>
         </section>
       ))}
+      <section aria-hidden="true">
+        <div className="h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+        <div className="mt-2 h-4 w-64 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+        <div className="mt-4 grid grid-cols-1 items-stretch gap-4 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((card) => (
+            <div
+              key={card}
+              className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700"
+            >
+              <div className="h-40 animate-pulse bg-slate-200 dark:bg-slate-800" />
+              <div className="space-y-3 p-4">
+                <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+                <div className="h-3 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

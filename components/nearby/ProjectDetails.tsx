@@ -6,12 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type {
-  ProjectRow,
-  QueueUserMode,
-  ServicesRow,
-  ServiceSubRow,
-} from "@/types";
+import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
 
 type ProjectDetailsProps = {
   projectId: string;
@@ -33,7 +28,6 @@ type ProjectDetailsSnapshot = {
 
 type QueueTicket = {
   queueCode: string;
-  pin: string | null;
   serviceName: string;
   title: string;
   notice: string | null;
@@ -63,6 +57,25 @@ function generateSixDigitCode(): string {
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null) {
+    const parts = [
+      "message" in error ? error.message : null,
+      "details" in error ? error.details : null,
+      "hint" in error ? error.hint : null,
+    ].filter(
+      (part): part is string => typeof part === "string" && part.trim().length > 0,
+    );
+    const code =
+      "code" in error && typeof error.code === "string"
+        ? ` (${error.code})`
+        : "";
+    if (parts.length > 0) return `${parts.join(" ")}${code}`;
+  }
+  return fallback;
 }
 
 async function hashPin(pin: string): Promise<string> {
@@ -164,7 +177,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [error, setError] = useState("");
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
   const [customerName, setCustomerName] = useState("");
-  const [userMode, setUserMode] = useState<QueueUserMode>("phone");
+  const [customerPin, setCustomerPin] = useState("");
   const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
   const [submittingJoin, setSubmittingJoin] = useState(false);
   const [joinError, setJoinError] = useState("");
@@ -333,8 +346,26 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           return false;
         }
 
-        setCustomerName("");
-        setUserMode("phone");
+        const { data: roleData, error: roleError } = await supabase
+          .from("roles")
+          .select("user_name")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (roleError) {
+          console.error("Could not load the customer profile name:", roleError.message);
+        }
+
+        const metadata = user.user_metadata;
+        const metadataName = ["full_name", "name", "display_name"]
+          .map((key) => metadata[key])
+          .find(
+            (value): value is string =>
+              typeof value === "string" && value.trim().length > 0,
+          )
+          ?.trim();
+        const emailName = user.email?.split("@")[0] ?? "";
+        setCustomerName(roleData?.user_name?.trim() || metadataName || emailName);
+        setCustomerPin("");
         setSelectedService(service);
         return true;
       } catch (authError) {
@@ -363,6 +394,10 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       const trimmedName = customerName.trim();
       if (!trimmedName) {
         setJoinError("Enter your name to join the queue.");
+        return;
+      }
+      if (!/^\d{6}$/.test(customerPin)) {
+        setJoinError("Enter a 6-digit PIN.");
         return;
       }
 
@@ -396,7 +431,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           const linkWarning = await ensureProjectLink(user.id);
           setQueueTicket({
             queueCode: activeQueue.queue_code,
-            pin: null,
             serviceName: selectedService.service_name,
             title: "You already have an active queue entry",
             notice: linkWarning,
@@ -405,8 +439,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           return;
         }
 
-        const pin = generateSixDigitCode();
-        const pinHash = await hashPin(pin);
+        const pinHash = await hashPin(customerPin);
         let queueEntry: { id: string; queue_code: string } | null = null;
 
         for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -429,7 +462,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               service_id: selectedService.id,
               queue_code: queueCode,
               pin_hash: pinHash,
-              userMode,
+              userMode: "phone",
+              served: false,
+              cancelled: false,
             })
             .select("id,queue_code")
             .single();
@@ -470,7 +505,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
         setQueueTicket({
           queueCode: queueEntry.queue_code,
-          pin,
           serviceName: selectedService.service_name,
           title: "You joined the queue",
           notice: linkWarning
@@ -478,14 +512,14 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             : null,
         });
         setCustomerName("");
+        setCustomerPin("");
         setSelectedService(null);
       } catch (submitError) {
         console.error("Could not join the service queue:", submitError);
-        setJoinError(
-          submitError instanceof Error
-            ? submitError.message
-            : "Your queue entry could not be created. Please try again.",
-        );
+        setJoinError(getErrorMessage(
+          submitError,
+          "Your queue entry could not be created. Please try again.",
+        ));
       } finally {
         setSubmittingJoin(false);
       }
@@ -498,7 +532,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       selectedService,
       snapshot,
       supabase,
-      userMode,
+      customerPin,
     ],
   );
 
@@ -588,11 +622,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       ? project.business_logo
       : supabase.storage.from("attachments").getPublicUrl(project.business_logo).data.publicUrl
     : null;
-  const totalWaiting = [...serviceStats.values()].reduce(
-    (total, stats) => total + stats.waiting,
-    0,
-  );
-
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
       <Link
@@ -635,24 +664,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
               {project.description || "Explore the services available at this business."}
             </p>
-            <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-800 dark:bg-blue-500/10 dark:text-blue-200">
-              <Users size={16} aria-hidden="true" />
-              {totalWaiting} {totalWaiting === 1 ? "person" : "people"} currently waiting
-            </div>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              document.getElementById("services-heading")?.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-              })
-            }
-            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white transition hover:bg-blue-700"
-          >
-            Join a queue
-            <span className="text-xs font-medium text-blue-100">Choose a service</span>
-          </button>
         </div>
       </section>
 
@@ -813,17 +825,24 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 />
               </label>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                Phone access
-                <select
-                  value={userMode}
+                6-digit PIN
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  value={customerPin}
                   onChange={(event) =>
-                    setUserMode(event.target.value as QueueUserMode)
+                    setCustomerPin(event.target.value.replace(/\D/g, "").slice(0, 6))
                   }
+                  placeholder="Choose a 6-digit PIN"
                   className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
-                >
-                  <option value="phone">I have a phone</option>
-                  <option value="phoneless">I do not have a phone</option>
-                </select>
+                />
+                <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                  You will need this PIN to verify your queue entry.
+                </span>
               </label>
               {joinError && (
                 <p
@@ -880,19 +899,10 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 {queueTicket.queueCode}
               </p>
             </div>
-            {queueTicket.pin && (
-              <div className="mt-3 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  One-time PIN
-                </p>
-                <p className="mt-1 font-mono text-2xl font-bold tracking-[0.2em] text-slate-950 dark:text-white">
-                  {queueTicket.pin}
-                </p>
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  Save this PIN now. Only its hash is stored.
-                </p>
-              </div>
-            )}
+            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+              Your PIN was hashed before storage. Keep it private for future
+              queue verification.
+            </p>
             {queueTicket.notice && (
               <p
                 role="status"

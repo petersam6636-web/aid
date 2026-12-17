@@ -34,6 +34,27 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
+export type ChatMessage = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  content: string | null;
+  is_read: boolean;
+  attachments: Json | null;
+  created_at: string;
+};
+
+export type OpenChatResponse = {
+  conversation_id: string;
+  messages: ChatMessage[];
+};
+
+export type GetOrCreateChatParams = {
+  p_login_user_id: string;
+  p_member_user_id: string;
+  p_project_id: string;
+};
+
 /* =========================
    COMMON DATABASE TYPES
 ========================= */
@@ -583,6 +604,14 @@ export type Database = {
 
     Views: Record<string, never>;
     Functions: {
+      get_my_linked_members: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      get_or_create_chat: {
+        Args: GetOrCreateChatParams;
+        Returns: Json;
+      };
       get_nearby_projects: {
         Args: {
           p_latitude: number;
