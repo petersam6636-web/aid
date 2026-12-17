@@ -2,10 +2,16 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
+import type {
+  ProjectRow,
+  QueueUserMode,
+  ServicesRow,
+  ServiceSubRow,
+} from "@/types";
 
 type ProjectDetailsProps = {
   projectId: string;
@@ -16,6 +22,73 @@ type QueueSummary = {
   served: boolean;
   cancelled: boolean;
 };
+
+type ProjectDetailsSnapshot = {
+  project: ProjectRow;
+  services: ServicesRow[];
+  subServices: ServiceSubRow[];
+  queues: QueueSummary[];
+  queueWarning: boolean;
+};
+
+type QueueTicket = {
+  queueCode: string;
+  pin: string | null;
+  serviceName: string;
+  title: string;
+  notice: string | null;
+};
+
+const PROJECT_DETAILS_CACHE_TTL_MS = 30_000;
+const PIN_HASH_ITERATIONS = 120_000;
+const projectDetailsCache = new Map<
+  string,
+  { snapshot: ProjectDetailsSnapshot; cachedAt: number }
+>();
+
+function generateSixDigitCode(): string {
+  const range = 1_000_000;
+  const limit = Math.floor(0x1_0000_0000 / range) * range;
+
+  while (true) {
+    const values = new Uint32Array(1);
+    crypto.getRandomValues(values);
+    const value = values[0];
+    if (value === undefined) {
+      throw new Error("A secure random value could not be generated.");
+    }
+    if (value < limit) return String(value % range).padStart(6, "0");
+  }
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashPin(pin: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(pin),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations: PIN_HASH_ITERATIONS,
+    },
+    key,
+    256,
+  );
+
+  return `pbkdf2_sha256$${PIN_HASH_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(
+    new Uint8Array(bits),
+  )}`;
+}
 
 function formatPrice(price: number | null): string {
   if (price === null) return "Ask for price";
@@ -75,95 +148,391 @@ export function ProjectDetailsSkeleton() {
 }
 
 export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
+  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const [project, setProject] = useState<ProjectRow | null>(null);
-  const [services, setServices] = useState<ServicesRow[]>([]);
-  const [subServices, setSubServices] = useState<ServiceSubRow[]>([]);
-  const [queues, setQueues] = useState<QueueSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [queueWarning, setQueueWarning] = useState(false);
+  const pendingJoinHandled = useRef(false);
+  const [snapshot, setSnapshot] = useState<ProjectDetailsSnapshot | null>(
+    () => projectDetailsCache.get(projectId)?.snapshot ?? null,
+  );
+  const [loading, setLoading] = useState(
+    () => projectDetailsCache.get(projectId) === undefined,
+  );
+  const [queueWarning, setQueueWarning] = useState(
+    () => projectDetailsCache.get(projectId)?.snapshot.queueWarning ?? false,
+  );
+  const [refreshWarning, setRefreshWarning] = useState("");
   const [error, setError] = useState("");
+  const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
+  const [customerName, setCustomerName] = useState("");
+  const [userMode, setUserMode] = useState<QueueUserMode>("phone");
+  const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
+  const [submittingJoin, setSubmittingJoin] = useState(false);
+  const [joinError, setJoinError] = useState("");
+  const [queueTicket, setQueueTicket] = useState<QueueTicket | null>(null);
 
-  const loadProject = useCallback(async () => {
-    setLoading(true);
+  const loadProject = useCallback(async (forceRefresh = false) => {
+    const cached = projectDetailsCache.get(projectId);
+    if (cached) {
+      setSnapshot(cached.snapshot);
+      setQueueWarning(cached.snapshot.queueWarning);
+      setLoading(false);
+      if (
+        !forceRefresh &&
+        Date.now() - cached.cachedAt < PROJECT_DETAILS_CACHE_TTL_MS
+      ) {
+        return;
+      }
+    } else {
+      setSnapshot(null);
+      setLoading(true);
+    }
+
     setError("");
-    setQueueWarning(false);
+    setRefreshWarning("");
 
     try {
-      const { data: projectData, error: projectError } = await supabase
-        .from("project")
-        .select(
-          "id,user_id,business_name,business_logo,category,description,working_hours,latitude,longitude,country,city,town,village,suburb,created_at,updated_at",
-        )
-        .eq("id", projectId)
-        .maybeSingle();
-
-      if (projectError) throw projectError;
-      if (!projectData) {
-        setProject(null);
-        setServices([]);
-        setSubServices([]);
-        setQueues([]);
-        return;
-      }
-
-      const projectRow = projectData as unknown as ProjectRow;
-      setProject(projectRow);
-
-      const { data: serviceData, error: serviceError } = await supabase
-        .from("services")
-        .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
-        .eq("project_id", projectId)
-        .order("created_at", { ascending: false });
-      if (serviceError) throw serviceError;
-
-      const serviceRows = (serviceData ?? []) as unknown as ServicesRow[];
-      setServices(serviceRows);
-      const serviceIds = serviceRows.map((service) => service.id);
-      if (serviceIds.length === 0) {
-        setSubServices([]);
-        setQueues([]);
-        return;
-      }
-
-      const [subServiceResult, queueResult] = await Promise.all([
+      const [projectResult, servicesResult] = await Promise.all([
         supabase
-          .from("service_sub")
-          .select("id,service_id,name,description,price,image_url,created_at,updated_at")
-          .in("service_id", serviceIds)
+          .from("project")
+          .select(
+            "id,user_id,business_name,business_logo,category,description,working_hours,latitude,longitude,country,city,town,village,suburb,created_at,updated_at",
+          )
+          .eq("id", projectId)
+          .maybeSingle(),
+        supabase
+          .from("services")
+          .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
+          .eq("project_id", projectId)
           .order("created_at", { ascending: false }),
-        supabase
-          .from("service_queues")
-          .select("service_id,served,cancelled")
-          .in("service_id", serviceIds)
-          .eq("cancelled", false)
-          .limit(5000),
       ]);
-      if (subServiceResult.error) throw subServiceResult.error;
-      setSubServices((subServiceResult.data ?? []) as unknown as ServiceSubRow[]);
 
-      if (queueResult.error) {
-        console.error("Could not load project queue counts:", queueResult.error.message);
-        setQueueWarning(true);
-        setQueues([]);
-      } else {
-        setQueues((queueResult.data ?? []) as QueueSummary[]);
+      if (projectResult.error) throw projectResult.error;
+      if (servicesResult.error) throw servicesResult.error;
+      if (!projectResult.data) {
+        projectDetailsCache.delete(projectId);
+        setSnapshot(null);
+        return;
       }
+
+      const projectRow = projectResult.data as unknown as ProjectRow;
+      const serviceRows = (servicesResult.data ?? []) as unknown as ServicesRow[];
+      const serviceIds = serviceRows.map((service) => service.id);
+      let subServices: ServiceSubRow[] = [];
+      let queues: QueueSummary[] = [];
+      let hasQueueWarning = false;
+
+      if (serviceIds.length > 0) {
+        const [subServiceResult, queueResult] = await Promise.all([
+          supabase
+            .from("service_sub")
+            .select("id,service_id,name,description,price,image_url,created_at,updated_at")
+            .in("service_id", serviceIds)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("service_queues")
+            .select("service_id,served,cancelled")
+            .in("service_id", serviceIds)
+            .eq("cancelled", false)
+            .limit(5000),
+        ]);
+        if (subServiceResult.error) throw subServiceResult.error;
+        subServices = (subServiceResult.data ?? []) as unknown as ServiceSubRow[];
+
+        if (queueResult.error) {
+          console.error(
+            "Could not load project queue counts:",
+            queueResult.error.message,
+          );
+          hasQueueWarning = true;
+        } else {
+          queues = (queueResult.data ?? []) as QueueSummary[];
+        }
+      }
+
+      const nextSnapshot = {
+        project: projectRow,
+        services: serviceRows,
+        subServices,
+        queues,
+        queueWarning: hasQueueWarning,
+      };
+      projectDetailsCache.set(projectId, {
+        snapshot: nextSnapshot,
+        cachedAt: Date.now(),
+      });
+      setSnapshot(nextSnapshot);
+      setQueueWarning(hasQueueWarning);
     } catch (loadError) {
       console.error("Project details loading error:", loadError);
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "This business could not be loaded.",
-      );
+      if (cached) {
+        setRefreshWarning(
+          "Could not refresh these details. The saved version is still shown.",
+        );
+      } else {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "This business could not be loaded.",
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [projectId, supabase]);
 
+  const ensureProjectLink = useCallback(
+    async (linkUserId: string): Promise<string | null> => {
+      try {
+        const { data: existingLink, error: lookupError } = await supabase
+          .from("links")
+          .select("id")
+          .eq("user_id", projectId)
+          .eq("link_user_id", linkUserId)
+          .limit(1)
+          .maybeSingle();
+
+        if (lookupError) {
+          console.error("Could not check the project-user link:", lookupError.message);
+          return lookupError.message;
+        }
+        if (existingLink) return null;
+
+        const { error: insertError } = await supabase.from("links").insert({
+          user_id: projectId,
+          link_user_id: linkUserId,
+        });
+        if (insertError) {
+          console.error("Could not create the project-user link:", insertError.message);
+          return insertError.message;
+        }
+        return null;
+      } catch (linkError) {
+        console.error("Project-user link request failed:", linkError);
+        return linkError instanceof Error
+          ? linkError.message
+          : "The business link could not be saved.";
+      }
+    },
+    [projectId, supabase],
+  );
+
+  const openQueueDialog = useCallback(
+    async (service: ServicesRow): Promise<boolean> => {
+      setJoinError("");
+      setCheckingJoinAuth(true);
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (authError) throw authError;
+
+        if (!user) {
+          const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
+          router.push(`/register?next=${encodeURIComponent(next)}`);
+          return false;
+        }
+
+        setCustomerName("");
+        setUserMode("phone");
+        setSelectedService(service);
+        return true;
+      } catch (authError) {
+        console.error("Could not verify the customer before joining:", authError);
+        setJoinError(
+          authError instanceof Error
+            ? authError.message
+            : "Your account could not be verified. Please try again.",
+        );
+        return false;
+      } finally {
+        setCheckingJoinAuth(false);
+      }
+    },
+    [projectId, router, supabase],
+  );
+
+  const submitQueueJoin = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!selectedService) {
+        setJoinError("Choose a service before joining its queue.");
+        return;
+      }
+
+      const trimmedName = customerName.trim();
+      if (!trimmedName) {
+        setJoinError("Enter your name to join the queue.");
+        return;
+      }
+
+      setSubmittingJoin(true);
+      setJoinError("");
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (authError) throw authError;
+
+        if (!user) {
+          const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(selectedService.id)}`;
+          router.push(`/register?next=${encodeURIComponent(next)}`);
+          return;
+        }
+
+        const { data: activeQueue, error: activeQueueError } = await supabase
+          .from("service_queues")
+          .select("queue_code")
+          .eq("user_id", user.id)
+          .eq("service_id", selectedService.id)
+          .eq("served", false)
+          .eq("cancelled", false)
+          .limit(1)
+          .maybeSingle();
+        if (activeQueueError) throw activeQueueError;
+
+        if (activeQueue) {
+          const linkWarning = await ensureProjectLink(user.id);
+          setQueueTicket({
+            queueCode: activeQueue.queue_code,
+            pin: null,
+            serviceName: selectedService.service_name,
+            title: "You already have an active queue entry",
+            notice: linkWarning,
+          });
+          setSelectedService(null);
+          return;
+        }
+
+        const pin = generateSixDigitCode();
+        const pinHash = await hashPin(pin);
+        let queueEntry: { id: string; queue_code: string } | null = null;
+
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const queueCode = generateSixDigitCode();
+          const { data: existingCode, error: codeLookupError } = await supabase
+            .from("service_queues")
+            .select("id")
+            .eq("queue_code", queueCode)
+            .limit(1)
+            .maybeSingle();
+          if (codeLookupError) throw codeLookupError;
+          if (existingCode) continue;
+
+          const { data: insertedQueue, error: insertError } = await supabase
+            .from("service_queues")
+            .insert({
+              user_id: user.id,
+              name: trimmedName,
+              project_id: projectId,
+              service_id: selectedService.id,
+              queue_code: queueCode,
+              pin_hash: pinHash,
+              userMode,
+            })
+            .select("id,queue_code")
+            .single();
+
+          if (insertError) {
+            if (insertError.code === "23505") continue;
+            throw insertError;
+          }
+          queueEntry = insertedQueue;
+          break;
+        }
+
+        if (!queueEntry) {
+          throw new Error("A unique queue code could not be generated. Please retry.");
+        }
+
+        const linkWarning = await ensureProjectLink(user.id);
+        const currentSnapshot =
+          projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
+        if (currentSnapshot) {
+          const updatedSnapshot = {
+            ...currentSnapshot,
+            queues: [
+              ...currentSnapshot.queues,
+              {
+                service_id: selectedService.id,
+                served: false,
+                cancelled: false,
+              },
+            ],
+          };
+          projectDetailsCache.set(projectId, {
+            snapshot: updatedSnapshot,
+            cachedAt: Date.now(),
+          });
+          setSnapshot(updatedSnapshot);
+        }
+
+        setQueueTicket({
+          queueCode: queueEntry.queue_code,
+          pin,
+          serviceName: selectedService.service_name,
+          title: "You joined the queue",
+          notice: linkWarning
+            ? `Your queue entry was created, but the business link could not be saved: ${linkWarning}`
+            : null,
+        });
+        setCustomerName("");
+        setSelectedService(null);
+      } catch (submitError) {
+        console.error("Could not join the service queue:", submitError);
+        setJoinError(
+          submitError instanceof Error
+            ? submitError.message
+            : "Your queue entry could not be created. Please try again.",
+        );
+      } finally {
+        setSubmittingJoin(false);
+      }
+    },
+    [
+      customerName,
+      ensureProjectLink,
+      projectId,
+      router,
+      selectedService,
+      snapshot,
+      supabase,
+      userMode,
+    ],
+  );
+
   useEffect(() => {
     void loadProject();
   }, [loadProject]);
+
+  const project = snapshot?.project ?? null;
+  const services = snapshot?.services ?? [];
+  const subServices = snapshot?.subServices ?? [];
+  const queues = snapshot?.queues ?? [];
+
+  useEffect(() => {
+    if (loading || !project || pendingJoinHandled.current) return;
+
+    const requestedServiceId = new URLSearchParams(window.location.search).get("join");
+    if (!requestedServiceId) return;
+    pendingJoinHandled.current = true;
+
+    const requestedService = services.find(
+      (service) => service.id === requestedServiceId,
+    );
+    if (!requestedService) {
+      setJoinError("That service is no longer available.");
+      router.replace(`/home/${encodeURIComponent(projectId)}`, { scroll: false });
+      return;
+    }
+
+    void openQueueDialog(requestedService).then((opened) => {
+      if (opened) {
+        router.replace(`/home/${encodeURIComponent(projectId)}`, { scroll: false });
+      }
+    });
+  }, [loading, openQueueDialog, project, projectId, router, services]);
 
   const serviceStats = useMemo(() => {
     const stats = new Map<string, { waiting: number; served: number }>();
@@ -203,7 +572,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           {error && (
             <button
               type="button"
-              onClick={() => void loadProject()}
+              onClick={() => void loadProject(true)}
               className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
             >
               Try again
@@ -273,15 +642,35 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           </div>
           <button
             type="button"
-            disabled
-            title="Queue joining will be available soon"
-            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white opacity-70"
+            onClick={() =>
+              document.getElementById("services-heading")?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              })
+            }
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white transition hover:bg-blue-700"
           >
-            Join queue
-            <span className="text-xs font-medium text-blue-100">Coming soon</span>
+            Join a queue
+            <span className="text-xs font-medium text-blue-100">Choose a service</span>
           </button>
         </div>
       </section>
+
+      {refreshWarning && (
+        <p
+          role="status"
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+        >
+          {refreshWarning}
+          <button
+            type="button"
+            onClick={() => void loadProject(true)}
+            className="ml-2 font-semibold underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </p>
+      )}
 
       {queueWarning && (
         <p
@@ -289,6 +678,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
         >
           Queue counts could not be loaded. Service details are still available.
+        </p>
+      )}
+
+      {joinError && !selectedService && (
+        <p
+          role="alert"
+          className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+        >
+          {joinError}
         </p>
       )}
 
@@ -363,12 +761,156 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                       </ul>
                     </div>
                   )}
+                  <button
+                    type="button"
+                    disabled={checkingJoinAuth || submittingJoin}
+                    onClick={() => void openQueueDialog(service)}
+                    className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {checkingJoinAuth ? "Checking account..." : "Join this queue"}
+                  </button>
                 </article>
               );
             })}
           </div>
         )}
       </section>
+
+      {selectedService && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!submittingJoin) setSelectedService(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="join-queue-title"
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2
+              id="join-queue-title"
+              className="text-xl font-bold text-slate-950 dark:text-white"
+            >
+              Join {selectedService.service_name}
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Enter the name the business should call. We’ll generate a queue
+              code and a one-time PIN for you.
+            </p>
+            <form onSubmit={submitQueueJoin} className="mt-5 space-y-4">
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                Your name
+                <input
+                  autoComplete="name"
+                  required
+                  maxLength={100}
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                  className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                Phone access
+                <select
+                  value={userMode}
+                  onChange={(event) =>
+                    setUserMode(event.target.value as QueueUserMode)
+                  }
+                  className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                >
+                  <option value="phone">I have a phone</option>
+                  <option value="phoneless">I do not have a phone</option>
+                </select>
+              </label>
+              {joinError && (
+                <p
+                  role="alert"
+                  className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                >
+                  {joinError}
+                </p>
+              )}
+              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={submittingJoin}
+                  onClick={() => setSelectedService(null)}
+                  className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingJoin}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submittingJoin ? "Joining..." : "Confirm and join"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {queueTicket && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="queue-ticket-title"
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+          >
+            <h2
+              id="queue-ticket-title"
+              className="text-xl font-bold text-slate-950 dark:text-white"
+            >
+              {queueTicket.title}
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              {queueTicket.serviceName}
+            </p>
+            <div className="mt-5 rounded-2xl bg-blue-50 p-4 dark:bg-blue-500/10">
+              <p className="text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-200">
+                Queue code
+              </p>
+              <p className="mt-1 font-mono text-3xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
+                {queueTicket.queueCode}
+              </p>
+            </div>
+            {queueTicket.pin && (
+              <div className="mt-3 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  One-time PIN
+                </p>
+                <p className="mt-1 font-mono text-2xl font-bold tracking-[0.2em] text-slate-950 dark:text-white">
+                  {queueTicket.pin}
+                </p>
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Save this PIN now. Only its hash is stored.
+                </p>
+              </div>
+            )}
+            {queueTicket.notice && (
+              <p
+                role="status"
+                className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+              >
+                {queueTicket.notice}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setQueueTicket(null)}
+              className="mt-5 min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Done
+            </button>
+          </section>
+        </div>
+      )}
     </main>
   );
 }

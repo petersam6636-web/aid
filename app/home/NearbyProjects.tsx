@@ -41,6 +41,8 @@ type ProjectListing = {
   description: string | null;
   location: string;
   distanceMeters: number | null;
+  latitude: number | null;
+  longitude: number | null;
   peopleInQueue: number;
   peopleServed: number;
   services: ServicePreview[];
@@ -61,6 +63,32 @@ type NearbyProjectsProps = {
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
 const PROJECT_LIMIT = 50;
 const RADIUS_METERS = 50_000;
+const PROJECT_CATALOG_CACHE_TTL_MS = 30_000;
+let projectCatalogCache: {
+  projects: ProjectListing[];
+  cachedAt: number;
+} | null = null;
+
+function orderProjects(
+  projects: ProjectListing[],
+  location: Coordinates | null,
+): ProjectListing[] {
+  const withDistances = projects.map((project) => ({
+    ...project,
+    distanceMeters:
+      location && project.latitude !== null && project.longitude !== null
+        ? distanceBetween(location, project.latitude, project.longitude)
+        : null,
+  }));
+
+  return location
+    ? withDistances.sort(
+        (left, right) =>
+          (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
+          (right.distanceMeters ?? Number.POSITIVE_INFINITY),
+      )
+    : withDistances;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -142,6 +170,67 @@ function readRpcServices(value: unknown): ServicePreview[] {
   });
 }
 
+function mergeRpcProjects(
+  rpcData: unknown,
+  location: Coordinates,
+  catalog: ProjectListing[],
+): ProjectListing[] {
+  const projectMap = new Map(catalog.map((project) => [project.id, project]));
+  const rpcRows = Array.isArray(rpcData) ? rpcData : [];
+  const rpcListings = rpcRows.flatMap((value): ProjectListing[] => {
+    if (!isRecord(value)) return [];
+    const id = readString(value.id);
+    if (!id) return [];
+
+    const project = projectMap.get(id);
+    const services = readRpcServices(value.services);
+    const selectedServices = services.length ? services : project?.services ?? [];
+    const fallbackStats = sumServiceStats(selectedServices);
+    const latitude = readNumber(value.latitude) ?? project?.latitude ?? null;
+    const longitude = readNumber(value.longitude) ?? project?.longitude ?? null;
+    const fallbackDistance =
+      latitude !== null && longitude !== null
+        ? distanceBetween(location, latitude, longitude)
+        : null;
+    const distanceKm = readNumber(value.distance_km);
+
+    return [{
+      id,
+      businessName:
+        readString(value.business_name) ?? project?.businessName ?? "Local business",
+      businessLogo: project?.businessLogo ?? null,
+      category: project?.category ?? "Local business",
+      description: project?.description ?? null,
+      location: project?.location ?? "Location available",
+      distanceMeters:
+        readNumber(value.distance_meters) ??
+        (distanceKm === null ? fallbackDistance : distanceKm * 1000),
+      latitude,
+      longitude,
+      peopleInQueue:
+        readNumber(value.people_in_queue) ?? fallbackStats.waiting,
+      peopleServed: readNumber(value.people_served) ?? fallbackStats.served,
+      services: selectedServices,
+      createdAt: project?.createdAt ?? null,
+    }];
+  });
+
+  rpcListings.sort(
+    (left, right) =>
+      (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
+      (right.distanceMeters ?? Number.POSITIVE_INFINITY),
+  );
+  const rpcProjectIds = new Set(
+    rpcListings.slice(0, PROJECT_LIMIT).map((project) => project.id),
+  );
+  return [
+    ...rpcListings.slice(0, PROJECT_LIMIT),
+    ...orderProjects(catalog, location).filter(
+      (project) => !rpcProjectIds.has(project.id),
+    ),
+  ];
+}
+
 function sumServiceStats(services: ServicePreview[]) {
   return services.reduce(
     (total, service) => ({
@@ -218,20 +307,34 @@ function matchesFilters(
   ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
 }
 
-function ProjectCard({ project }: { project: ProjectListing }) {
+function ProjectCard({
+  project,
+  layout = "carousel",
+}: {
+  project: ProjectListing;
+  layout?: "carousel" | "grid";
+}) {
   return (
     <Link
       href={`/home/${encodeURIComponent(project.id)}`}
-      className="group w-[245px] shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-900/5 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/50 sm:w-[275px]"
+      className={`group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-900/5 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/50 ${
+        layout === "carousel"
+          ? "w-[245px] shrink-0 snap-start sm:w-[275px]"
+          : "w-full"
+      }`}
     >
-      <div className="relative flex h-36 items-center justify-center overflow-hidden bg-blue-50 dark:bg-slate-800">
+      <div className="relative flex h-36 shrink-0 items-center justify-center overflow-hidden bg-blue-50 dark:bg-slate-800">
         {project.businessLogo ? (
           <Image
             src={project.businessLogo}
             alt=""
             fill
             unoptimized
-            sizes="275px"
+            sizes={
+              layout === "grid"
+                ? "(max-width: 479px) 100vw, (max-width: 1023px) 50vw, 25vw"
+                : "275px"
+            }
             className="object-cover transition duration-300 group-hover:scale-105"
           />
         ) : (
@@ -245,22 +348,20 @@ function ProjectCard({ project }: { project: ProjectListing }) {
           </span>
         )}
       </div>
-      <div className="p-4">
+      <div className="flex flex-1 flex-col p-4">
         <p className="truncate text-base font-bold text-slate-900 dark:text-white">
           {project.businessName}
         </p>
         <p className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
           {project.category} · {project.location}
         </p>
-        {project.services.length > 0 && (
-          <p className="mt-2 line-clamp-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
-            {project.services
-              .slice(0, 3)
-              .map((service) => service.name)
-              .join(" · ")}
-          </p>
-        )}
-        <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-700">
+        <p className="mt-2 min-h-10 line-clamp-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+          {project.services
+            .slice(0, 3)
+            .map((service) => service.name)
+            .join(" · ")}
+        </p>
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-700">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-600 dark:text-slate-300">
             <Users size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
             {project.peopleInQueue} waiting
@@ -332,6 +433,36 @@ function ProjectCarousel({
   );
 }
 
+function ProjectGrid({
+  title,
+  description,
+  projects,
+}: {
+  title: string;
+  description: string;
+  projects: ProjectListing[];
+}) {
+  if (projects.length === 0) return null;
+
+  return (
+    <section className="mt-9" aria-label={title}>
+      <div className="mb-4">
+        <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+          {title}
+        </h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          {description}
+        </p>
+      </div>
+      <div className="grid grid-cols-1 items-stretch gap-4 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {projects.map((project) => (
+          <ProjectCard key={project.id} project={project} layout="grid" />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function DiscoverySkeleton() {
   return (
     <div
@@ -377,13 +508,15 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
-  const [projects, setProjects] = useState<ProjectListing[]>([]);
+  const [projects, setProjects] = useState<ProjectListing[]>(() =>
+    projectCatalogCache ? orderProjects(projectCatalogCache.projects, null) : [],
+  );
   const [nearbyProjects, setNearbyProjects] = useState<ProjectListing[] | null>(null);
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
   const [showLocationDialog, setShowLocationDialog] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => projectCatalogCache === null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -391,10 +524,48 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   const [rpcFallback, setRpcFallback] = useState(false);
 
   const loadProjects = useCallback(async (location: Coordinates | null) => {
-    setLoading(true);
     setLoadError("");
     setQueueWarning(false);
     setRpcFallback(false);
+
+    const cachedCatalog = projectCatalogCache;
+    if (cachedCatalog) {
+      const cachedProjects = orderProjects(cachedCatalog.projects, location);
+      setProjects(cachedProjects);
+      setNearbyProjects(location ? cachedProjects : null);
+      setLoading(false);
+
+      if (Date.now() - cachedCatalog.cachedAt < PROJECT_CATALOG_CACHE_TTL_MS) {
+        if (location) {
+          try {
+            const { data, error } = await supabase.rpc("get_nearby_projects", {
+              p_latitude: location.latitude,
+              p_longitude: location.longitude,
+              p_radius_meters: RADIUS_METERS,
+              p_limit: PROJECT_LIMIT,
+            });
+            if (error) {
+              console.error("Nearby projects RPC error:", error.message);
+              setRpcFallback(true);
+            } else {
+              const orderedProjects = mergeRpcProjects(
+                data,
+                location,
+                cachedCatalog.projects,
+              );
+              setProjects(orderedProjects);
+              setNearbyProjects(orderedProjects);
+            }
+          } catch (error) {
+            console.error("Nearby projects RPC request failed:", error);
+            setRpcFallback(true);
+          }
+        }
+        return;
+      }
+    } else {
+      setLoading(true);
+    }
 
     try {
       const projectRows: ProjectRow[] = [];
@@ -421,6 +592,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
       const projectIds = projectRows.map((project) => project.id);
 
       if (projectIds.length === 0) {
+        projectCatalogCache = { projects: [], cachedAt: Date.now() };
         setProjects([]);
         setNearbyProjects(location ? [] : null);
         return;
@@ -498,7 +670,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         queueRows,
         subServiceRows,
       );
-      const projectMap = new Map(projectRows.map((project) => [project.id, project]));
       const catalog = projectRows.map((project) => {
         const services = servicesByProject.get(project.id) ?? [];
         const stats = sumServiceStats(services);
@@ -516,6 +687,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           description: project.description,
           location: getLocation(project),
           distanceMeters,
+          latitude: project.latitude,
+          longitude: project.longitude,
           peopleInQueue: stats.waiting,
           peopleServed: stats.served,
           services,
@@ -523,13 +696,14 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         };
       });
 
-      const orderedCatalog = location
-        ? [...catalog].sort(
-            (left, right) =>
-              (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
-              (right.distanceMeters ?? Number.POSITIVE_INFINITY),
-          )
-        : catalog;
+      projectCatalogCache = {
+        projects: catalog.map((project) => ({
+          ...project,
+          distanceMeters: null,
+        })),
+        cachedAt: Date.now(),
+      };
+      const orderedCatalog = orderProjects(projectCatalogCache.projects, location);
       setProjects(orderedCatalog);
       setNearbyProjects(location ? orderedCatalog : null);
 
@@ -550,59 +724,11 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         return;
       }
 
-      const rpcRows = Array.isArray(rpcData) ? rpcData : [];
-      const rpcListings = rpcRows.flatMap((value): ProjectListing[] => {
-        if (!isRecord(value)) return [];
-        const row = value;
-        const id = readString(row.id);
-        if (!id) return [];
-        const project = projectMap.get(id);
-        const services = readRpcServices(row.services);
-        const fallbackServices = project ? servicesByProject.get(id) ?? [] : [];
-        const selectedServices = services.length ? services : fallbackServices;
-        const fallbackStats = sumServiceStats(selectedServices);
-        const latitude = readNumber(row.latitude) ?? project?.latitude ?? null;
-        const longitude = readNumber(row.longitude) ?? project?.longitude ?? null;
-        const fallbackDistance =
-          latitude !== null && longitude !== null
-            ? distanceBetween(location, latitude, longitude)
-            : null;
-        const distanceKm = readNumber(row.distance_km);
-        const distanceMeters =
-          readNumber(row.distance_meters) ??
-          (distanceKm === null ? fallbackDistance : distanceKm * 1000);
-        return [{
-          id,
-          businessName:
-            readString(row.business_name) ??
-            project?.business_name ??
-            "Local business",
-          businessLogo: project?.business_logo
-            ? getLogoUrl(supabase, project.business_logo)
-            : null,
-          category: project?.category || "Local business",
-          description: project?.description ?? null,
-          location: project ? getLocation(project) : "Location available",
-          distanceMeters,
-          peopleInQueue:
-            readNumber(row.people_in_queue) ?? fallbackStats.waiting,
-          peopleServed: readNumber(row.people_served) ?? fallbackStats.served,
-          services: selectedServices,
-          createdAt: project?.created_at ?? null,
-        }];
-      });
-      rpcListings.sort(
-        (left, right) =>
-          (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
-          (right.distanceMeters ?? Number.POSITIVE_INFINITY),
+      const orderedProjects = mergeRpcProjects(
+        rpcData,
+        location,
+        projectCatalogCache.projects,
       );
-      const rpcProjectIds = new Set(
-        rpcListings.slice(0, PROJECT_LIMIT).map((project) => project.id),
-      );
-      const orderedProjects = [
-        ...rpcListings.slice(0, PROJECT_LIMIT),
-        ...orderedCatalog.filter((project) => !rpcProjectIds.has(project.id)),
-      ];
       setProjects(orderedProjects);
       setNearbyProjects(orderedProjects);
     } catch (error) {
@@ -612,8 +738,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           ? error.message
           : "Businesses could not be loaded. Please try again.",
       );
-      setProjects([]);
-      setNearbyProjects(null);
+      if (!projectCatalogCache) {
+        setProjects([]);
+        setNearbyProjects(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -706,7 +834,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   };
 
   return (
-    <section className="mx-auto w-full max-w-7xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8">
+    <section
+      id="nearby-projects"
+      className="mx-auto w-full max-w-7xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8"
+    >
  
       <div className="mt-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_230px]">
         <label className="relative block">
@@ -744,6 +875,11 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
           Up to {PROJECT_LIMIT} nearby businesses are prioritized, followed by the rest from closest to farthest
         </p>
       )}
+      {locationLoading && (
+        <p role="status" className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          Getting your location and updating nearby order…
+        </p>
+      )}
       {locationError && (
         <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           {locationError}
@@ -772,7 +908,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </div>
       )}
 
-      {loading || locationLoading ? (
+      {loading ? (
         <DiscoverySkeleton />
       ) : projects.length === 0 && !loadError ? (
         <div className="mt-10 rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center dark:border-slate-700">
@@ -806,7 +942,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             description="The next 7 businesses in the distance order"
             projects={suggestedProjects}
           />
-          <ProjectCarousel
+          <ProjectGrid
             title="Popular"
             description="All remaining businesses, ordered from closest to farthest"
             projects={remainingProjects}

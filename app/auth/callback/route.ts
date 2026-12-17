@@ -2,6 +2,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { connection, NextResponse } from "next/server";
+import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 
 export async function GET(request: Request) {
   await connection();
@@ -79,9 +80,11 @@ export async function GET(request: Request) {
     };
 
     const registrationDestination =
-      roleData?.role === "customer" &&
-      url.searchParams.get("next") === "/settings/register"
-        ? "/settings/register"
+      roleData?.role === "customer"
+        ? getSafeCustomerRedirect(
+            url.searchParams.get("next"),
+            url.origin,
+          )
         : null;
     const destination =
       registrationDestination ?? routes[roleData?.role] ?? "/customer";

@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import { Loader2 } from "lucide-react";
 import { useApp } from "@/lib/useApp";
 
@@ -49,6 +50,15 @@ export default function RegisterPage() {
 
       if (roleError) throw roleError;
 
+      if (roleData?.role === "customer") {
+        const destination = getRegistrationDestination();
+        if (destination) {
+          setUserId(user.id);
+          router.replace(destination);
+          return;
+        }
+      }
+
       if (roleData?.role === "user") {
         setUserId(user.id);
         router.replace(`/user?id=${encodeURIComponent(user.id)}`);
@@ -80,15 +90,11 @@ export default function RegisterPage() {
   }, [router, setUserId]);
 
   function getRegistrationDestination() {
-    if (
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("next") ===
-        "/settings/register"
-    ) {
-      return "/settings/register";
-    }
-
-    return null;
+    if (typeof window === "undefined") return null;
+    return getSafeCustomerRedirect(
+      new URLSearchParams(window.location.search).get("next"),
+      window.location.origin,
+    );
   }
 
   function getAuthCallbackUrl() {

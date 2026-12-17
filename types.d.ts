@@ -12,6 +12,7 @@
    conversations
    debt_payments
    keep_live
+   links
    messages
    reports
    roles
@@ -268,11 +269,26 @@ export type ServiceQueuesRow = {
   queue_code: string;
   pin_hash: string;
   served: boolean;
+  userMode: QueueUserMode;
   served_at: string | null;
   created_at: string;
   cancelled: boolean;
   cancelled_at: string | null;
   called_at: string | null;
+};
+
+export type QueueUserMode = "phone" | "phoneless";
+
+/* =========================
+   PROJECT-USER LINKS
+   Supabase table: links
+========================= */
+
+export type LinksRow = {
+  id: string;
+  user_id: string;
+  link_user_id: string;
+  created_at: string;
 };
 
 /* =========================
@@ -417,6 +433,12 @@ export type Database = {
         "id"
       >;
 
+      /* PROJECT-USER LINKS */
+      links: Table<
+        LinksRow,
+        "user_id" | "link_user_id"
+      >;
+
       /* MESSAGES */
       messages: Table<
         MessagesRow,
@@ -506,7 +528,8 @@ export type Database = {
         | "project_id"
         | "service_id"
         | "queue_code"
-        | "pin_hash",
+        | "pin_hash"
+        | "userMode",
         [
           Relationship<
             "service_queues_project_id_fkey",
@@ -609,6 +632,7 @@ export type Report = Tables<"reports">;
 export type Role = Tables<"roles">;
 export type SavedBusiness = Tables<"saved_businesses">;
 export type ServiceQueue = Tables<"service_queues">;
+export type ProjectUserLink = Tables<"links">;
 export type Service = Tables<"services">;
 export type ServiceSub = Tables<"service_sub">;
 export type KeepLive = Tables<"keep_live">;

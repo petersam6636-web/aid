@@ -19,5 +19,5 @@ export default function ProjectPage({ params }: ProjectPageProps) {
 
 async function ProjectPageContent({ params }: ProjectPageProps) {
   const { projectId } = await params;
-  return <ProjectDetails projectId={projectId} />;
+  return <ProjectDetails key={projectId} projectId={projectId} />;
 }

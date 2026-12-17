@@ -3,10 +3,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   MapPin,
   Sparkles,
@@ -19,7 +18,6 @@ import type { Database } from "@/types";
 
 type HeroSectionProps = {
   supabase: SupabaseClient<Database>;
-  onExploreService?: (serviceId: string) => void;
 };
 
 type BusinessInfo = {
@@ -71,7 +69,7 @@ type HeroService = {
 
 type HeroSlide = {
   id: string;
-  serviceId: string | null;
+  projectId: string | null;
   title: string;
   description: string;
   category: string;
@@ -87,7 +85,7 @@ type HeroSlide = {
 const FALLBACK_SLIDES: HeroSlide[] = [
   {
     id: "fallback-1",
-    serviceId: null,
+    projectId: null,
     title: "Everything you need, in one place.",
     description:
       "Discover businesses and services around you. Find the right people for the things that matter.",
@@ -102,7 +100,7 @@ const FALLBACK_SLIDES: HeroSlide[] = [
   },
   {
     id: "fallback-2",
-    serviceId: null,
+    projectId: null,
     title: "Find services that make life easier.",
     description:
       "Explore different services, compare available options and connect with businesses effortlessly.",
@@ -117,7 +115,7 @@ const FALLBACK_SLIDES: HeroSlide[] = [
   },
   {
     id: "fallback-3",
-    serviceId: null,
+    projectId: null,
     title: "Your next great service starts here.",
     description:
       "Discover local businesses and enjoy a simpler way to access the services you need.",
@@ -171,7 +169,7 @@ function getStorageImageUrl(
 function createSlides(services: HeroService[]): HeroSlide[] {
   return services.map((service) => ({
     id: service.id,
-    serviceId: service.id,
+    projectId: service.projectId,
     title: service.name,
     description:
       service.description ||
@@ -189,10 +187,8 @@ function createSlides(services: HeroService[]): HeroSlide[] {
   }));
 }
 
-export default function HeroSection({
-  supabase,
-  onExploreService,
-}: HeroSectionProps) {
+export default function HeroSection({ supabase }: HeroSectionProps) {
+  const router = useRouter();
   const [slides, setSlides] = useState<HeroSlide[]>(FALLBACK_SLIDES);
   const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -378,30 +374,16 @@ export default function HeroSection({
 
   const currentSlide = slides[activeIndex] ?? FALLBACK_SLIDES[0];
 
-  const nextSlide = () => {
-    setActiveIndex((current) => (current + 1) % slides.length);
-  };
-
-  const previousSlide = () => {
-    setActiveIndex(
-      (current) => (current - 1 + slides.length) % slides.length
-    );
-  };
-
   const handleExplore = () => {
-    if (currentSlide.serviceId && onExploreService) {
-      onExploreService(currentSlide.serviceId);
+    if (currentSlide.projectId) {
+      router.push(`/home/${encodeURIComponent(currentSlide.projectId)}`);
       return;
     }
 
-    if (currentSlide.serviceId) {
-      window.location.assign(
-        `/services?id=${currentSlide.serviceId}`
-      );
-      return;
-    }
-
-    window.location.assign("/services");
+    document.getElementById("nearby-projects")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   };
 
   const subServices = useMemo(
@@ -625,23 +607,6 @@ export default function HeroSection({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                onClick={previousSlide}
-                aria-label="Previous slide"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-blue-300 bg-blue-100/80 text-blue-800 transition hover:bg-blue-200 active:scale-90 dark:border-blue-200/25 dark:bg-blue-900/50 dark:text-blue-100 dark:hover:bg-blue-800/70"
-              >
-                <ArrowLeft size={17} />
-              </button>
-
-              <button
-                onClick={nextSlide}
-                aria-label="Next slide"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-blue-300 bg-blue-100/80 text-blue-800 transition hover:bg-blue-200 active:scale-90 dark:border-blue-200/25 dark:bg-blue-900/50 dark:text-blue-100 dark:hover:bg-blue-800/70"
-              >
-                <ArrowRight size={17} />
-              </button>
-            </div>
           </div>
         </div>
       </div>
