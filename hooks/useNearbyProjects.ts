@@ -10,7 +10,7 @@ import type {
   NearbyServiceSub,
 } from "@/types";
 
-export const NEARBY_PROJECTS_PAGE_SIZE = 7;
+export const NEARBY_PROJECTS_PAGE_SIZE = 5;
 export const DEFAULT_NEARBY_RADIUS = 25_000;
 
 type UseNearbyProjectsOptions = {

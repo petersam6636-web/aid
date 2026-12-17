@@ -1,5 +1,5 @@
-import SectionPlaceholder from "@/components/SectionPlaceholder";
+import ChatPage from "@/app/indox/ChatPage";
 
 export default function InboxPage() {
-  return <SectionPlaceholder title="Inbox" />;
+  return <ChatPage />;
 }
