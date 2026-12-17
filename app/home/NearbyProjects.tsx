@@ -49,7 +49,6 @@ type NearbyProjectsProps = {
 };
 
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
-const RADIUS_METERS = 25_000;
 
 function formatDistance(distanceMeters: number): string {
   return distanceMeters < 1000
@@ -365,7 +364,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   } = useNearbyProjects({
     latitude: coordinates?.latitude ?? null,
     longitude: coordinates?.longitude ?? null,
-    radiusMeters: RADIUS_METERS,
   });
   const projects = useMemo(
     () => nearbyProjectData.map((project) => toProjectListing(project, supabase)),
@@ -502,7 +500,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
       {coordinates && (
         <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <MapPin size={14} className="text-blue-600 dark:text-blue-400" />
-          Nearby businesses are ordered from closest to farthest and loaded 7 at a time
+          Businesses are ordered from closest to farthest and loaded 5 at a time
         </p>
       )}
       {locationLoading && (

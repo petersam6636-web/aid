@@ -11,7 +11,7 @@ import type {
 } from "@/types";
 
 export const NEARBY_PROJECTS_PAGE_SIZE = 5;
-export const DEFAULT_NEARBY_RADIUS = 25_000;
+export const ALL_PROJECTS_RADIUS_METERS = 20_100_000;
 
 type UseNearbyProjectsOptions = {
   latitude: number | null;
@@ -176,7 +176,7 @@ function validCoordinates(
 export function useNearbyProjects({
   latitude,
   longitude,
-  radiusMeters = DEFAULT_NEARBY_RADIUS,
+  radiusMeters = ALL_PROJECTS_RADIUS_METERS,
   enabled = true,
 }: UseNearbyProjectsOptions) {
   const supabase = useMemo(() => createClient(), []);
