@@ -3,8 +3,7 @@
 
 import { useMemo, useState } from "react";
 
-import { createBrowserClient } from "@supabase/ssr";
-import type { Database } from "@/types";
+import { createClient } from "@/lib/supabase/client";
 
 import {
   ArrowLeft,
@@ -53,11 +52,7 @@ export default function ProjectDetailsForm({
   // =====================================
 
   const supabase = useMemo(
-    () =>
-      createBrowserClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-      ),
+    () => createClient(),
     []
   );
 
