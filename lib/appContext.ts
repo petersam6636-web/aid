@@ -6,6 +6,7 @@ export type ThemePreference = "light" | "dark" | "system";
 export type AppContextType = {
   userId: string;
   setUserId: (userId: string) => void;
+  authReady: boolean;
   theme: ThemePreference;
   setTheme: (theme: ThemePreference) => void;
 };

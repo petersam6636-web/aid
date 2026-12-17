@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useApp } from "@/lib/useApp";
 import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
 
 type ProjectDetailsProps = {
@@ -163,6 +164,7 @@ export function ProjectDetailsSkeleton() {
 export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const { userId: appUserId, authReady } = useApp();
   const pendingJoinHandled = useRef(false);
   const [snapshot, setSnapshot] = useState<ProjectDetailsSnapshot | null>(
     () => projectDetailsCache.get(projectId)?.snapshot ?? null,
@@ -332,6 +334,13 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const openQueueDialog = useCallback(
     async (service: ServicesRow): Promise<boolean> => {
       setJoinError("");
+
+      if (authReady && !appUserId) {
+        const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
+        router.push(`/register?next=${encodeURIComponent(next)}`);
+        return false;
+      }
+
       setCheckingJoinAuth(true);
       try {
         const {
@@ -380,7 +389,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         setCheckingJoinAuth(false);
       }
     },
-    [projectId, router, supabase],
+    [appUserId, authReady, projectId, router, supabase],
   );
 
   const submitQueueJoin = useCallback(

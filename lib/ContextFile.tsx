@@ -58,6 +58,7 @@ export default function AppProvider({
   children: React.ReactNode;
 }) {
   const [userId, setUserId] = useState("");
+  const [authReady, setAuthReady] = useState(false);
   const theme = useSyncExternalStore(
     subscribeToTheme,
     getThemeSnapshot,
@@ -68,19 +69,26 @@ export default function AppProvider({
 
   useEffect(() => {
     const supabase = createClient();
+    let receivedAuthEvent = false;
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      receivedAuthEvent = true;
       setUserId(session?.user.id ?? "");
+      setAuthReady(true);
     });
 
     void supabase.auth.getSession().then(({ data, error }) => {
       if (error) {
         console.error("Unable to restore the current Supabase session:", error);
+        setAuthReady(true);
         return;
       }
 
-      setUserId(data.session?.user.id ?? "");
+      if (!receivedAuthEvent) {
+        setUserId(data.session?.user.id ?? "");
+        setAuthReady(true);
+      }
     });
 
     return () => subscription.unsubscribe();
@@ -124,8 +132,9 @@ export default function AppProvider({
   }, [theme]);
 
   return (
-    <AppContext.Provider value={{ 
-      userId, setUserId, theme, setTheme: updateTheme }}>
+    <AppContext.Provider
+      value={{ userId, setUserId, authReady, theme, setTheme: updateTheme }}
+    >
       {children}
     </AppContext.Provider>
   );
