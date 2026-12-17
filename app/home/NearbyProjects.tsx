@@ -1,0 +1,814 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  ArrowLeft,
+  ArrowRight,
+  LocateFixed,
+  MapPin,
+  Search,
+  Sparkles,
+  Store,
+  Users,
+  X,
+} from "lucide-react";
+import type { Database, Json, ProjectRow, ServicesRow } from "@/types";
+
+type Coordinates = { latitude: number; longitude: number };
+
+type ServicePreview = {
+  id: string;
+  name: string;
+  price: number | null;
+  peopleInQueue: number;
+  peopleServed: number;
+  subServices: Array<{ id: string; name: string; price: number | null }>;
+};
+
+type ProjectListing = {
+  id: string;
+  businessName: string;
+  businessLogo: string | null;
+  category: string;
+  location: string;
+  distanceMeters: number | null;
+  peopleInQueue: number;
+  peopleServed: number;
+  services: ServicePreview[];
+  createdAt: string | null;
+};
+
+type QueueRecord = {
+  project_id: string;
+  service_id: string;
+  served: boolean;
+  cancelled: boolean;
+};
+
+type NearbyProjectsProps = {
+  supabase: SupabaseClient<Database>;
+};
+
+const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
+const PROJECT_LIMIT = 30;
+const RADIUS_METERS = 50_000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function readNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function distanceBetween(
+  origin: Coordinates,
+  latitude: number,
+  longitude: number,
+): number {
+  const radians = (degrees: number) => (degrees * Math.PI) / 180;
+  const latitudeDelta = radians(latitude - origin.latitude);
+  const longitudeDelta = radians(longitude - origin.longitude);
+  const a =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(origin.latitude)) *
+      Math.cos(radians(latitude)) *
+      Math.sin(longitudeDelta / 2) ** 2;
+
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDistance(distanceMeters: number): string {
+  return distanceMeters < 1000
+    ? `${Math.round(distanceMeters)} m away`
+    : `${(distanceMeters / 1000).toFixed(1)} km away`;
+}
+
+function getLocation(project: ProjectRow): string {
+  return [project.suburb, project.town, project.city, project.country]
+    .filter(Boolean)
+    .join(", ") || "Location not provided";
+}
+
+function getLogoUrl(
+  supabase: SupabaseClient<Database>,
+  logoPath: string,
+): string {
+  if (/^https?:\/\//i.test(logoPath)) return logoPath;
+  return supabase.storage.from("attachments").getPublicUrl(logoPath).data.publicUrl;
+}
+
+function readRpcServices(value: unknown): ServicePreview[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((service): ServicePreview[] => {
+    if (!isRecord(service)) return [];
+    const id = readString(service.id);
+    const name = readString(service.service_name) ?? readString(service.name);
+    if (!id || !name) return [];
+
+    const subServices = Array.isArray(service.service_sub)
+      ? service.service_sub.flatMap((sub): ServicePreview["subServices"] => {
+          if (!isRecord(sub)) return [];
+          const subId = readString(sub.id);
+          const subName = readString(sub.name);
+          return subId && subName
+            ? [{ id: subId, name: subName, price: readNumber(sub.price) }]
+            : [];
+        })
+      : [];
+
+    return [{
+      id,
+      name,
+      price: readNumber(service.price),
+      peopleInQueue: readNumber(service.people_in_queue) ?? 0,
+      peopleServed: readNumber(service.people_served) ?? 0,
+      subServices,
+    }];
+  });
+}
+
+function sumServiceStats(services: ServicePreview[]) {
+  return services.reduce(
+    (total, service) => ({
+      waiting: total.waiting + service.peopleInQueue,
+      served: total.served + service.peopleServed,
+    }),
+    { waiting: 0, served: 0 },
+  );
+}
+
+function createServiceMap(
+  services: ServicesRow[],
+  queues: QueueRecord[],
+): Map<string, ServicePreview[]> {
+  const counts = new Map<string, { waiting: number; served: number }>();
+  queues.forEach((queue) => {
+    const count = counts.get(queue.service_id) ?? { waiting: 0, served: 0 };
+    if (!queue.cancelled && queue.served) count.served += 1;
+    if (!queue.cancelled && !queue.served) count.waiting += 1;
+    counts.set(queue.service_id, count);
+  });
+
+  const byProject = new Map<string, ServicePreview[]>();
+  services.forEach((service) => {
+    const count = counts.get(service.id) ?? { waiting: 0, served: 0 };
+    const projectServices = byProject.get(service.project_id) ?? [];
+    projectServices.push({
+      id: service.id,
+      name: service.service_name,
+      price: service.price,
+      peopleInQueue: count.waiting,
+      peopleServed: count.served,
+      subServices: [],
+    });
+    byProject.set(service.project_id, projectServices);
+  });
+  return byProject;
+}
+
+function matchesFilters(
+  project: ProjectListing,
+  search: string,
+  selectedCategory: string,
+): boolean {
+  if (selectedCategory !== "All categories" && project.category !== selectedCategory) {
+    return false;
+  }
+  const normalizedSearch = search.trim().toLocaleLowerCase();
+  if (!normalizedSearch) return true;
+  return [
+    project.businessName,
+    project.category,
+    project.location,
+    ...project.services.map((service) => service.name),
+  ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
+}
+
+function getSuggestions(projects: ProjectListing[]): ProjectListing[] {
+  const suggestions: ProjectListing[] = [];
+  const categories = new Set<string>();
+
+  projects.forEach((project) => {
+    if (!categories.has(project.category)) {
+      categories.add(project.category);
+      suggestions.push(project);
+    }
+  });
+  projects.forEach((project) => {
+    if (suggestions.length < PROJECT_LIMIT &&
+        !suggestions.some((suggestion) => suggestion.id === project.id)) {
+      suggestions.push(project);
+    }
+  });
+  return suggestions.slice(0, PROJECT_LIMIT);
+}
+
+function ProjectCard({ project }: { project: ProjectListing }) {
+  return (
+    <Link
+      href={`/home/${encodeURIComponent(project.id)}`}
+      className="group w-[245px] shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-900/5 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/50 sm:w-[275px]"
+    >
+      <div className="relative flex h-36 items-center justify-center overflow-hidden bg-blue-50 dark:bg-slate-800">
+        {project.businessLogo ? (
+          <Image
+            src={project.businessLogo}
+            alt=""
+            fill
+            unoptimized
+            sizes="275px"
+            className="object-cover transition duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-blue-600 shadow-sm dark:bg-slate-700 dark:text-blue-300">
+            <Store size={30} aria-hidden="true" />
+          </span>
+        )}
+        {project.distanceMeters !== null && (
+          <span className="absolute bottom-2 left-2 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm dark:bg-slate-950/90 dark:text-slate-100">
+            {formatDistance(project.distanceMeters)}
+          </span>
+        )}
+      </div>
+      <div className="p-4">
+        <p className="truncate text-base font-bold text-slate-900 dark:text-white">
+          {project.businessName}
+        </p>
+        <p className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
+          {project.category} · {project.location}
+        </p>
+        <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-700">
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-600 dark:text-slate-300">
+            <Users size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
+            {project.peopleInQueue} waiting
+          </span>
+          <span className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
+            {project.services.length} service{project.services.length === 1 ? "" : "s"}
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function ProjectCarousel({
+  title,
+  description,
+  projects,
+}: {
+  title: string;
+  description: string;
+  projects: ProjectListing[];
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  if (projects.length === 0) return null;
+
+  const scroll = (direction: -1 | 1) => {
+    scrollRef.current?.scrollBy({ left: direction * 320, behavior: "smooth" });
+  };
+
+  return (
+    <section className="mt-9" aria-label={title}>
+      <div className="mb-4 flex items-end justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+            {title}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        </div>
+        <div className="hidden shrink-0 gap-2 sm:flex">
+          <button
+            type="button"
+            aria-label={`Scroll ${title} left`}
+            onClick={() => scroll(-1)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300"
+          >
+            <ArrowLeft size={17} />
+          </button>
+          <button
+            type="button"
+            aria-label={`Scroll ${title} right`}
+            onClick={() => scroll(1)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300"
+          >
+            <ArrowRight size={17} />
+          </button>
+        </div>
+      </div>
+      <div
+        ref={scrollRef}
+        className="scrollbar-hide flex snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-2"
+      >
+        {projects.map((project) => (
+          <ProjectCard key={project.id} project={project} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function geolocationMessage(error: GeolocationPositionError): string {
+  if (error.code === error.PERMISSION_DENIED) {
+    return "Location permission was denied. You can still browse all businesses.";
+  }
+  if (error.code === error.POSITION_UNAVAILABLE) {
+    return "Your location is unavailable right now. You can still browse all businesses.";
+  }
+  return "Finding your location timed out. You can still browse all businesses.";
+}
+
+export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
+  const [projects, setProjects] = useState<ProjectListing[]>([]);
+  const [nearbyProjects, setNearbyProjects] = useState<ProjectListing[] | null>(null);
+  const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("All categories");
+  const [showLocationDialog, setShowLocationDialog] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [queueWarning, setQueueWarning] = useState(false);
+  const [rpcFallback, setRpcFallback] = useState(false);
+
+  const loadProjects = useCallback(async (location: Coordinates | null) => {
+    setLoading(true);
+    setLoadError("");
+    setQueueWarning(false);
+    setRpcFallback(false);
+
+    try {
+      const { data: projectData, error: projectError } = await supabase
+        .from("project")
+        .select(
+          "id,business_name,business_logo,category,description,latitude,longitude,country,city,town,village,suburb,created_at,updated_at,working_hours,user_id",
+        )
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (projectError) throw projectError;
+      const projectRows = (projectData ?? []) as unknown as ProjectRow[];
+      const projectIds = projectRows.map((project) => project.id);
+
+      if (projectIds.length === 0) {
+        setProjects([]);
+        setNearbyProjects(location ? [] : null);
+        return;
+      }
+
+      const { data: serviceData, error: serviceError } = await supabase
+        .from("services")
+        .select("id,project_id,service_name,category,description,price,image_url,created_at,updated_at")
+        .in("project_id", projectIds)
+        .order("created_at", { ascending: false })
+        .limit(1000);
+      if (serviceError) throw serviceError;
+      const serviceRows = (serviceData ?? []) as unknown as ServicesRow[];
+
+      const { data: queueData, error: queueError } = await supabase
+        .from("service_queues")
+        .select("project_id,service_id,served,cancelled")
+        .in("project_id", projectIds)
+        .eq("cancelled", false)
+        .limit(5000);
+      if (queueError) {
+        console.error("Could not load business queue counts:", queueError.message);
+        setQueueWarning(true);
+      }
+
+      const servicesByProject = createServiceMap(
+        serviceRows,
+        (queueData ?? []) as QueueRecord[],
+      );
+      const projectMap = new Map(projectRows.map((project) => [project.id, project]));
+      const catalog = projectRows.map((project) => {
+        const services = servicesByProject.get(project.id) ?? [];
+        const stats = sumServiceStats(services);
+        const distanceMeters =
+          location && project.latitude !== null && project.longitude !== null
+            ? distanceBetween(location, project.latitude, project.longitude)
+            : null;
+        return {
+          id: project.id,
+          businessName: project.business_name,
+          businessLogo: project.business_logo
+            ? getLogoUrl(supabase, project.business_logo)
+            : null,
+          category: project.category || "Local business",
+          location: getLocation(project),
+          distanceMeters,
+          peopleInQueue: stats.waiting,
+          peopleServed: stats.served,
+          services,
+          createdAt: project.created_at,
+        };
+      });
+
+      const orderedCatalog = location
+        ? [...catalog].sort(
+            (left, right) =>
+              (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
+              (right.distanceMeters ?? Number.POSITIVE_INFINITY),
+          )
+        : catalog;
+      setProjects(orderedCatalog);
+      setNearbyProjects(location
+        ? orderedCatalog
+            .filter(
+              (project) =>
+                project.distanceMeters !== null &&
+                project.distanceMeters <= RADIUS_METERS,
+            )
+            .slice(0, PROJECT_LIMIT)
+        : null);
+
+      if (!location) return;
+
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        "get_nearby_projects",
+        {
+          p_latitude: location.latitude,
+          p_longitude: location.longitude,
+          p_radius_meters: RADIUS_METERS,
+          p_limit: PROJECT_LIMIT,
+        },
+      );
+      if (rpcError) {
+        console.error("Nearby projects RPC error:", rpcError.message);
+        setRpcFallback(true);
+        return;
+      }
+
+      const rpcRows = Array.isArray(rpcData)
+        ? rpcData.filter(isRecord)
+        : [];
+      const rpcListings = rpcRows.flatMap((row): ProjectListing[] => {
+        const id = readString(row.id);
+        if (!id) return [];
+        const project = projectMap.get(id);
+        const services = readRpcServices(row.services);
+        const fallbackServices = project ? servicesByProject.get(id) ?? [] : [];
+        const selectedServices = services.length ? services : fallbackServices;
+        const fallbackStats = sumServiceStats(selectedServices);
+        const latitude = readNumber(row.latitude) ?? project?.latitude ?? null;
+        const longitude = readNumber(row.longitude) ?? project?.longitude ?? null;
+        const fallbackDistance =
+          latitude !== null && longitude !== null
+            ? distanceBetween(location, latitude, longitude)
+            : null;
+        const distanceKm = readNumber(row.distance_km);
+        const distanceMeters =
+          readNumber(row.distance_meters) ??
+          (distanceKm === null ? fallbackDistance : distanceKm * 1000);
+        return [{
+          id,
+          businessName:
+            readString(row.business_name) ??
+            project?.business_name ??
+            "Local business",
+          businessLogo: project?.business_logo
+            ? getLogoUrl(supabase, project.business_logo)
+            : null,
+          category: project?.category || "Local business",
+          location: project ? getLocation(project) : "Location available",
+          distanceMeters,
+          peopleInQueue:
+            readNumber(row.people_in_queue) ?? fallbackStats.waiting,
+          peopleServed: readNumber(row.people_served) ?? fallbackStats.served,
+          services: selectedServices,
+          createdAt: project?.created_at ?? null,
+        }];
+      });
+      rpcListings.sort(
+        (left, right) =>
+          (left.distanceMeters ?? Number.POSITIVE_INFINITY) -
+          (right.distanceMeters ?? Number.POSITIVE_INFINITY),
+      );
+      setNearbyProjects(rpcListings.slice(0, PROJECT_LIMIT));
+    } catch (error) {
+      console.error("Business discovery loading error:", error);
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Businesses could not be loaded. Please try again.",
+      );
+      setProjects([]);
+      setNearbyProjects(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase]);
+
+  const requestLocation = useCallback(() => {
+    setLocationError("");
+    setLocationLoading(true);
+    if (!navigator.geolocation) {
+      setLocationError(
+        "This browser does not support location. You can still browse all businesses.",
+      );
+      setLocationLoading(false);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const nextCoordinates = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+        setCoordinates(nextCoordinates);
+        setLocationLoading(false);
+        void loadProjects(nextCoordinates);
+      },
+      (error) => {
+        setLocationError(geolocationMessage(error));
+        setCoordinates(null);
+        setLocationLoading(false);
+        void loadProjects(null);
+      },
+      { enableHighAccuracy: false, timeout: 12_000, maximumAge: 300_000 },
+    );
+  }, [loadProjects]);
+
+  useEffect(() => {
+    let preference: string | null = null;
+    try {
+      preference = window.localStorage.getItem(LOCATION_PREFERENCE_KEY);
+    } catch (error) {
+      console.error("Could not read the saved location preference:", error);
+    }
+
+    if (preference === "granted") {
+      requestLocation();
+    } else {
+      void loadProjects(null);
+      if (preference !== "declined") setShowLocationDialog(true);
+    }
+  }, [loadProjects, requestLocation]);
+
+  const savePreference = (preference: "granted" | "declined") => {
+    try {
+      window.localStorage.setItem(LOCATION_PREFERENCE_KEY, preference);
+    } catch (error) {
+      console.error("Could not save the location preference:", error);
+    }
+  };
+
+  const filteredProjects = useMemo(
+    () => projects.filter((project) => matchesFilters(project, search, category)),
+    [projects, search, category],
+  );
+  const filteredNearby = useMemo(
+    () =>
+      (nearbyProjects ?? filteredProjects).filter((project) =>
+        matchesFilters(project, search, category),
+      ),
+    [filteredProjects, nearbyProjects, search, category],
+  );
+  const categories = useMemo(
+    () => [
+      "All categories",
+      ...new Set(projects.map((project) => project.category).filter(Boolean)),
+    ],
+    [projects],
+  );
+  const suggestions = useMemo(
+    () => getSuggestions(filteredProjects),
+    [filteredProjects],
+  );
+  const popular = useMemo(
+    () =>
+      [...filteredProjects]
+        .sort(
+          (left, right) =>
+            right.peopleServed + right.peopleInQueue -
+            (left.peopleServed + left.peopleInQueue),
+        )
+        .slice(0, PROJECT_LIMIT),
+    [filteredProjects],
+  );
+  const newest = useMemo(
+    () =>
+      [...filteredProjects]
+        .sort(
+          (left, right) =>
+            new Date(right.createdAt ?? 0).getTime() -
+            new Date(left.createdAt ?? 0).getTime(),
+        )
+        .slice(0, PROJECT_LIMIT),
+    [filteredProjects],
+  );
+
+  const declineLocation = () => {
+    savePreference("declined");
+    setShowLocationDialog(false);
+  };
+  const enableLocation = () => {
+    savePreference("granted");
+    setShowLocationDialog(false);
+    requestLocation();
+  };
+
+  return (
+    <section className="mx-auto w-full max-w-7xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 dark:text-blue-300">
+            <Sparkles size={16} aria-hidden="true" />
+            Discover on Buzaid
+          </div>
+          <h1 className="text-2xl font-black tracking-tight text-slate-950 dark:text-white sm:text-3xl">
+            Find a service near you
+          </h1>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
+            Explore local businesses, compare services and see how many people are waiting.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowLocationDialog(true)}
+          disabled={locationLoading}
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500/20 sm:self-auto"
+        >
+          <LocateFixed size={17} aria-hidden="true" />
+          {locationLoading ? "Finding you..." : coordinates ? "Update location" : "Use my location"}
+        </button>
+      </div>
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_230px]">
+        <label className="relative block">
+          <Search
+            size={18}
+            aria-hidden="true"
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search businesses, services or locations"
+            aria-label="Search businesses, services or locations"
+            className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
+          />
+        </label>
+        <select
+          value={category}
+          onChange={(event) => setCategory(event.target.value)}
+          aria-label="Filter by business category"
+          className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+        >
+          {categories.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {coordinates && (
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <MapPin size={14} className="text-blue-600 dark:text-blue-400" />
+          Sorted by distance within {RADIUS_METERS / 1000} km of your location
+        </p>
+      )}
+      {locationError && (
+        <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {locationError}
+        </p>
+      )}
+      {rpcFallback && coordinates && (
+        <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          Distance search is temporarily unavailable. Businesses are sorted by calculated distance instead.
+        </p>
+      )}
+      {queueWarning && (
+        <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          Queue counts could not be loaded. Business listings are still available.
+        </p>
+      )}
+      {loadError && (
+        <div role="alert" className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+          <p>Businesses could not be loaded: {loadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadProjects(coordinates)}
+            className="mt-3 font-semibold underline underline-offset-2"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {loading && projects.length === 0 ? (
+        <div role="status" className="mt-10 text-sm text-slate-500 dark:text-slate-400">
+          Loading businesses and services...
+        </div>
+      ) : projects.length === 0 && !loadError ? (
+        <div className="mt-10 rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center dark:border-slate-700">
+          <Store size={28} className="mx-auto text-slate-400" aria-hidden="true" />
+          <p className="mt-3 font-semibold text-slate-800 dark:text-slate-100">
+            No businesses to show yet
+          </p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Check back soon or try a different search.
+          </p>
+        </div>
+      ) : search || category !== "All categories" ? (
+        <ProjectCarousel
+          title="Search results"
+          description={`${filteredProjects.length} businesses match your filters`}
+          projects={filteredProjects.slice(0, PROJECT_LIMIT)}
+        />
+      ) : (
+        <>
+          <ProjectCarousel
+            title={coordinates ? "Recommended near you" : "Recommended"}
+            description={
+              coordinates
+                ? "The closest businesses, ordered from nearest to farthest"
+                : "Turn on location to sort these businesses by distance"
+            }
+            projects={filteredNearby.slice(0, PROJECT_LIMIT)}
+          />
+          <ProjectCarousel
+            title="Suggestions"
+            description="A mix of local businesses and services to explore"
+            projects={suggestions}
+          />
+          <ProjectCarousel
+            title="Popular"
+            description="Businesses with the most queue activity"
+            projects={popular}
+          />
+          <ProjectCarousel
+            title="New"
+            description="Recently added businesses"
+            projects={newest}
+          />
+        </>
+      )}
+
+      {showLocationDialog && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+          onClick={declineLocation}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="location-dialog-title"
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E] sm:p-7"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <MapPin size={23} aria-hidden="true" />
+              </span>
+              <button
+                type="button"
+                aria-label="Close location prompt"
+                onClick={declineLocation}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <h2 id="location-dialog-title" className="mt-5 text-xl font-bold text-slate-950 dark:text-white">
+              Find services close to you
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
+              Allow Buzaid to use your location to show nearby businesses in distance order. If you skip, you can still browse and search all available listings.
+            </p>
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={declineLocation}
+                className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                onClick={enableLocation}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700"
+              >
+                <LocateFixed size={17} aria-hidden="true" />
+                Use my location
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}

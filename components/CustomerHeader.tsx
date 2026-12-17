@@ -1,0 +1,31 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import UserHeader from "@/components/ui/UserHeader";
+
+const customerRouteRoots = [
+  "/home",
+  "/explore",
+  "/queue",
+  "/profile",
+  "/indox",
+  "/inbox",
+  "/settings",
+];
+
+export default function CustomerHeader() {
+  const pathname = usePathname();
+
+  if (!customerRouteRoots.some((route) => pathname.startsWith(route))) {
+    return null;
+  }
+
+  return (
+    <UserHeader
+      homeHref="/home"
+      searchAction={null}
+      inboxHref="/indox"
+      profileHref="/profile"
+    />
+  );
+}

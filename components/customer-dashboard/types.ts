@@ -1,0 +1,118 @@
+
+export type CustomerProfile = {
+  name: string;
+  photo: string | null;
+};
+
+export type QueueStatus =
+  | "waiting"
+  | "called"
+  | "served"
+  | "cancelled";
+
+export type QueueCardData = {
+  id: string;
+  queueCode: string;
+  serviceName: string;
+  businessName: string;
+  createdAt: string;
+  status: QueueStatus;
+  position?: number | null;
+  peopleAhead?: number | null;
+  estimatedWait?: string | null;
+};
+
+export type QueueCustomerPreview = {
+  id: string;
+  customerName: string;
+  photoUrl: string | null;
+  phoneNumber: string | null;
+  queueCode: string;
+  serviceName: string;
+  joinedAt: string;
+  served: boolean;
+  status: "waiting" | "called";
+};
+
+export type QueueActivityPoint = {
+  label: string;
+  queues: number;
+};
+
+export type QueueStatusCounts = {
+  waiting: number;
+  called: number;
+  served: number;
+  cancelled: number;
+};
+
+export type BusinessPreview = {
+  id: string;
+  businessName: string;
+  category: string;
+  city?: string | null;
+  photoUrl?: string | null;
+  href?: string;
+};
+
+export type PopularService = {
+  serviceName: string;
+  queueCount: number;
+};
+
+export type SavedBusinessPreview = BusinessPreview;
+
+export type MessagePreview = {
+  id: string;
+  conversationId: string;
+  senderName: string;
+  senderPhoto?: string | null;
+  preview: string;
+  createdAt: string;
+  unreadCount?: number;
+  href?: string;
+};
+
+export type CustomerActivityItem = {
+  id: string;
+  title: string;
+  description: string;
+  createdAt: string;
+  status?: "success" | "pending" | "cancelled" | "info";
+};
+
+export type BusinessOperationsSummary = {
+  queuesToday: number;
+  servedToday: number;
+  waiting: number;
+  called: number;
+};
+
+export type CustomerDashboardProps = {
+  profile: CustomerProfile;
+  inboxHref: string;
+  isBusinessOwner: boolean;
+  businessName: string | null;
+
+  currentQueue: QueueCardData | null;
+
+  activeQueues: number;
+  completedQueues: number;
+  queueCustomers: QueueCustomerPreview[];
+  queueCustomersLoading: boolean;
+  queueCustomersError: string | null;
+
+  queueActivity: QueueActivityPoint[];
+  queueStatus: QueueStatusCounts;
+
+  businesses: BusinessPreview[];
+  popularServices: PopularService[];
+
+  savedBusinesses: SavedBusinessPreview[];
+
+  messages: MessagePreview[];
+  unreadMessages: number;
+
+  recentActivity: CustomerActivityItem[];
+  businessOperations: BusinessOperationsSummary;
+};
