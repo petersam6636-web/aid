@@ -297,11 +297,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
   const ensureProjectLink = useCallback(
     async (linkUserId: string): Promise<string | null> => {
+      const projectOwnerId = snapshot?.project.user_id;
+      if (!projectOwnerId) {
+        return "The business owner could not be identified.";
+      }
+
       try {
         const { data: existingLink, error: lookupError } = await supabase
           .from("links")
           .select("id")
-          .eq("user_id", projectId)
+          .eq("user_id", projectOwnerId)
           .eq("link_user_id", linkUserId)
           .limit(1)
           .maybeSingle();
@@ -313,7 +318,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         if (existingLink) return null;
 
         const { error: insertError } = await supabase.from("links").insert({
-          user_id: projectId,
+          user_id: projectOwnerId,
           link_user_id: linkUserId,
         });
         if (insertError) {
@@ -328,7 +333,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           : "The business link could not be saved.";
       }
     },
-    [projectId, supabase],
+    [snapshot, supabase],
   );
 
   const openQueueDialog = useCallback(
@@ -587,6 +592,14 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     });
     return stats;
   }, [queues]);
+  const totalWaiting = useMemo(
+    () =>
+      [...serviceStats.values()].reduce(
+        (total, stats) => total + stats.waiting,
+        0,
+      ),
+    [serviceStats],
+  );
 
   if (loading) {
     return <ProjectDetailsSkeleton />;
@@ -674,6 +687,26 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               {project.description || "Explore the services available at this business."}
             </p>
           </div>
+        </div>
+      </section>
+
+      <section
+        aria-label="Current queue status"
+        className="mt-4 flex items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10"
+      >
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+          <Users size={24} aria-hidden="true" />
+        </div>
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
+            People waiting now
+          </p>
+          <p className="mt-0.5 text-3xl font-black leading-none text-slate-950 dark:text-white">
+            {totalWaiting}
+          </p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Choose a service below to join its queue.
+          </p>
         </div>
       </section>
 
