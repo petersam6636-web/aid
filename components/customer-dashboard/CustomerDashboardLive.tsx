@@ -248,8 +248,9 @@ async function loadDashboardData(
     conversationIds.length
       ? supabase
           .from("messages")
-          .select("id, conversation_id, sender_id, content, is_read, created_at")
+        .select("id, conversation_id, sender_id, content, is_read, user_deleted, link_deleted, created_at")
           .in("conversation_id", conversationIds)
+        .eq(projectId ? "user_deleted" : "link_deleted", false)
           .order("created_at", { ascending: false })
           .limit(100)
       : Promise.resolve({ data: [], error: null }),

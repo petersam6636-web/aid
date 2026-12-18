@@ -186,6 +186,9 @@ export default function ChatPage() {
     : "/user/inbox";
   const inboxHomeHref = isCustomerInbox ? "/home" : "/user/queue";
   const inboxProfileHref = isCustomerInbox ? "/profile" : "/user/settings";
+  const messageVisibilityColumn = isCustomerInbox
+    ? "link_deleted"
+    : "user_deleted";
 
   // =========================================
   // MEMBER STATE
@@ -220,6 +223,13 @@ export default function ChatPage() {
   const [messageDraft, setMessageDraft] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [openMessageActionsId, setOpenMessageActionsId] = useState<string | null>(null);
+  const [messageDeletion, setMessageDeletion] = useState<{
+    messageId: string;
+    permanently: boolean;
+  } | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
+  const [deleteMessageError, setDeleteMessageError] = useState<string | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [presenceSnapshot, setPresenceSnapshot] = useState<{
@@ -235,6 +245,15 @@ export default function ChatPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
+  const longPressTimer = useRef<number | null>(null);
+
+  const visibleMessages = useMemo(
+    () =>
+      messages.filter(
+        (message) => message[messageVisibilityColumn] !== true,
+      ),
+    [messageVisibilityColumn, messages],
+  );
 
 
   // =========================================
@@ -321,6 +340,7 @@ export default function ChatPage() {
           .update({ is_read: true })
           .in("conversation_id", conversationIds)
           .neq("sender_id", currentUserId)
+          .eq(messageVisibilityColumn, false)
           .eq("is_read", false);
         if (updateError) throw updateError;
       }
@@ -337,7 +357,7 @@ export default function ChatPage() {
     return () => {
       active = false;
     };
-  }, [currentUserId, isInbox, supabase]);
+  }, [currentUserId, isInbox, messageVisibilityColumn, supabase]);
 
 
   // =========================================
@@ -521,7 +541,12 @@ export default function ChatPage() {
       if (!result) throw new Error("The conversation response was invalid.");
 
       const unreadMessageIds = result.messages
-        .filter((message) => message.sender_id !== loginUserId && !message.is_read)
+        .filter(
+          (message) =>
+            message.sender_id !== loginUserId &&
+            !message.is_read &&
+            message[messageVisibilityColumn] !== true,
+        )
         .map((message) => message.id);
       let messagesToShow = result.messages;
       if (unreadMessageIds.length > 0) {
@@ -584,7 +609,76 @@ export default function ChatPage() {
 
     }
 
-  }, [currentUserId, supabase]);
+  }, [currentUserId, messageVisibilityColumn, supabase]);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
+  const handleMessageTouchStart = (messageId: string) => {
+    clearLongPressTimer();
+    longPressTimer.current = window.setTimeout(() => {
+      setOpenMessageActionsId(messageId);
+      longPressTimer.current = null;
+    }, 550);
+  };
+
+  const handleMessageDelete = async () => {
+    if (!messageDeletion || !currentUserId || deletingMessage) return;
+    const message = messages.find(
+      (item) => item.id === messageDeletion.messageId,
+    );
+    if (!message) {
+      setMessageDeletion(null);
+      return;
+    }
+    if (messageDeletion.permanently && message.sender_id !== currentUserId) {
+      setDeleteMessageError("You can only permanently delete messages you sent.");
+      return;
+    }
+
+    setDeletingMessage(true);
+    setDeleteMessageError(null);
+    try {
+      const updates = messageDeletion.permanently
+        ? { user_deleted: true, link_deleted: true }
+        : { [messageVisibilityColumn]: true };
+      let deleteQuery = supabase
+        .from("messages")
+        .update(updates)
+        .eq("id", message.id);
+      if (messageDeletion.permanently) {
+        deleteQuery = deleteQuery.eq("sender_id", currentUserId);
+      }
+
+      const { data, error: deleteError } = await deleteQuery.select("id");
+      if (deleteError) throw deleteError;
+      if (!data?.length) {
+        throw new Error("This message could not be deleted. Refresh and try again.");
+      }
+
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === message.id ? { ...item, ...updates } : item,
+        ),
+      );
+      setMessageDeletion(null);
+      setOpenMessageActionsId(null);
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+    } catch (deleteFailure) {
+      console.error("Could not delete chat message:", deleteFailure);
+      setDeleteMessageError(
+        deleteFailure instanceof Error
+          ? deleteFailure.message
+          : "The message could not be deleted. Please try again.",
+      );
+    } finally {
+      setDeletingMessage(false);
+    }
+  };
 
   const handleSendMessage = async (
     event: React.FormEvent<HTMLFormElement>,
@@ -605,8 +699,10 @@ export default function ChatPage() {
           sender_id: currentUserId,
           content,
           is_read: false,
+          user_deleted: false,
+          link_deleted: false,
         })
-        .select("id,conversation_id,sender_id,content,is_read,attachments,created_at")
+        .select("id,conversation_id,sender_id,content,is_read,attachments,user_deleted,link_deleted,created_at")
         .single();
 
       if (insertError) throw insertError;
@@ -1139,7 +1235,7 @@ export default function ChatPage() {
 
                   {/* EMPTY CHAT */}
 
-                  {!chatLoading && !chatError && messages.length === 0 && (
+                  {!chatLoading && !chatError && visibleMessages.length === 0 && (
 
                     <div className="flex flex-1 flex-col items-center justify-center text-center">
 
@@ -1162,7 +1258,7 @@ export default function ChatPage() {
 
                   {/* MESSAGE LIST */}
 
-                  {!chatLoading && !chatError && messages.map((message) => {
+                  {!chatLoading && !chatError && visibleMessages.map((message) => {
 
                     const isMine =
                       message.sender_id === currentUserId;
@@ -1177,31 +1273,93 @@ export default function ChatPage() {
                       >
 
                         <div
-                          className={`
-                            max-w-[88%] rounded-xl px-4 py-3
-                            shadow-sm sm:max-w-[75%]
-                            ${
+                          className="group relative max-w-[88%] sm:max-w-[75%]"
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            setOpenMessageActionsId(message.id);
+                          }}
+                          onTouchStart={() => handleMessageTouchStart(message.id)}
+                          onTouchEnd={clearLongPressTimer}
+                          onTouchMove={clearLongPressTimer}
+                          onTouchCancel={clearLongPressTimer}
+                        >
+
+                          <button
+                            type="button"
+                            aria-label="Message actions"
+                            onClick={() =>
+                              setOpenMessageActionsId((current) =>
+                                current === message.id ? null : message.id,
+                              )
+                            }
+                            className={`absolute -top-2 z-10 rounded-full bg-white p-1.5 text-slate-500 opacity-0 shadow transition-opacity hover:text-slate-900 group-hover:opacity-100 focus:opacity-100 dark:bg-[#253247] dark:text-slate-200 ${
+                              isMine ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2"
+                            }`}
+                          >
+                            <MoreHorizontal size={15} />
+                          </button>
+
+                          {openMessageActionsId === message.id && (
+                            <div
+                              className={`absolute bottom-full z-20 mb-2 min-w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#111C2E] ${
+                                isMine ? "right-0" : "left-0"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMessageDeletion({
+                                    messageId: message.id,
+                                    permanently: false,
+                                  });
+                                  setDeleteMessageError(null);
+                                  setOpenMessageActionsId(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#253247]"
+                              >
+                                <Trash2 size={14} />
+                                Delete for me
+                              </button>
+                              {isMine && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMessageDeletion({
+                                      messageId: message.id,
+                                      permanently: true,
+                                    });
+                                    setDeleteMessageError(null);
+                                    setOpenMessageActionsId(null);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10"
+                                >
+                                  <Trash2 size={14} />
+                                  Delete permanently
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <div
+                            className={`rounded-xl px-4 py-3 shadow-sm ${
                               isMine
                                 ? "rounded-tr-sm bg-blue-600 text-white dark:bg-blue-600 dark:text-white"
                                 : "rounded-tl-sm bg-white text-slate-800 dark:bg-[#111C2E] dark:text-slate-100"
-                            }
-                          `}
-                        >
+                            }`}
+                          >
+                            <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                              {message.content || "Attachment"}
+                            </p>
 
-                          <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                            {message.content || "Attachment"}
-                          </p>
-
-                          <div className="mt-1 flex items-center justify-end gap-1">
-
-                            <span className={`text-[10px] ${
-                              isMine
-                                ? "text-blue-100"
-                                : "text-slate-400 dark:text-slate-400"
-                            }`}>
-                              {formatMessageTime(message.created_at)}
-                            </span>
-
+                            <div className="mt-1 flex items-center justify-end gap-1">
+                              <span className={`text-[10px] ${
+                                isMine
+                                  ? "text-blue-100"
+                                  : "text-slate-400 dark:text-slate-400"
+                              }`}>
+                                {formatMessageTime(message.created_at)}
+                              </span>
+                            </div>
                           </div>
 
                         </div>
@@ -1308,6 +1466,69 @@ export default function ChatPage() {
         </section>
 
       </div>
+
+      {messageDeletion && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deletingMessage) {
+              setMessageDeletion(null);
+              setDeleteMessageError(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-message-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+          >
+            <h2
+              id="delete-message-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              {messageDeletion.permanently
+                ? "Delete this message permanently?"
+                : "Delete this message for you?"}
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
+              {messageDeletion.permanently
+                ? "This removes the message from both sides of the conversation."
+                : "The other person can still see this message."}
+            </p>
+            {deleteMessageError && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
+              >
+                {deleteMessageError}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingMessage}
+                onClick={() => {
+                  setMessageDeletion(null);
+                  setDeleteMessageError(null);
+                }}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-[#253247]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingMessage}
+                onClick={() => void handleMessageDelete()}
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"
+              >
+                {deletingMessage ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
     </main>
 

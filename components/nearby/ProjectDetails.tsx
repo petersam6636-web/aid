@@ -13,6 +13,7 @@ type ProjectDetailsProps = {
 };
 
 type QueueSummary = {
+  user_id: string;
   service_id: string;
   served: boolean;
   cancelled: boolean;
@@ -285,7 +286,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .order("created_at", { ascending: false }),
           supabase
             .from("service_queues")
-            .select("service_id,served,cancelled")
+            .select("user_id,service_id,served,cancelled")
             .in("service_id", serviceIds)
             .eq("cancelled", false)
             .limit(5000),
@@ -648,6 +649,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             queues: [
               ...currentSnapshot.queues,
               {
+                user_id: user.id,
                 service_id: selectedService.id,
                 served: false,
                 cancelled: false,
@@ -735,11 +737,17 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     queues.forEach((queue) => {
       const current = stats.get(queue.service_id) ?? { waiting: 0, served: 0 };
       if (!queue.cancelled && queue.served) current.served += 1;
-      if (!queue.cancelled && !queue.served) current.waiting += 1;
+      if (
+        !queue.cancelled &&
+        !queue.served &&
+        queue.user_id !== appUserId
+      ) {
+        current.waiting += 1;
+      }
       stats.set(queue.service_id, current);
     });
     return stats;
-  }, [queues]);
+  }, [appUserId, queues]);
   const totalWaiting = useMemo(
     () =>
       [...serviceStats.values()].reduce(
