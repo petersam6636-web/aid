@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import AppProvider from "@/lib/ContextFile";
 import BottomNavigation from "@/components/BottomNavigation";
 import CustomerHeader from "@/components/CustomerHeader";
+import InboxMemberPrefetcher from "@/components/InboxMemberPrefetcher";
+import NavigationHistoryTracker from "@/components/NavigationHistoryTracker";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -38,6 +40,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         <AppProvider>
+          <InboxMemberPrefetcher />
+          <Suspense fallback={null}>
+            <NavigationHistoryTracker />
+          </Suspense>
           <Suspense fallback={null}>
             <CustomerHeader />
           </Suspense>

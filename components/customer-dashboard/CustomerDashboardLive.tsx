@@ -159,13 +159,11 @@ async function loadDashboardData(
         .select("project_id")
         .eq("user_id", userId)
         .order("created_at", { ascending: false });
-  const membershipsRequest = projectId
-    ? Promise.resolve({ data: [], error: null })
-    : supabase
-        .from("conversation_members")
-        .select("conversation_id")
-        .eq("user_id", userId)
-        .limit(100);
+  const membershipsRequest = supabase
+    .from("conversation_members")
+    .select("conversation_id")
+    .eq("user_id", userId)
+    .limit(100);
   const discoveredBusinessesRequest = projectId
     ? Promise.resolve({ data: [], error: null })
     : supabase
@@ -338,7 +336,11 @@ async function loadDashboardData(
     (message) => message.sender_id !== userId,
   );
   const unreadMessages = incomingMessages.filter((message) => !message.is_read).length;
-  const latestMessages = incomingMessages.slice(0, 5);
+  const unreadPreviews = incomingMessages.filter((message) => !message.is_read);
+  const latestMessages = (unreadPreviews.length > 0
+    ? unreadPreviews
+    : incomingMessages
+  ).slice(0, 5);
   const senderIds = [
     ...new Set(
       latestMessages.map((message) => message.sender_id),

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, ArrowLeft, Bell, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { INBOX_RETURN_PATH_KEY } from "@/components/NavigationHistoryTracker";
 
 type HeaderProps = {
   profileImage?: string | null;
@@ -146,7 +147,8 @@ export default function UserHeader({
         .select("id", { count: "exact", head: true })
         .in("conversation_id", conversationIds)
         .neq("sender_id", authData.user.id)
-        .eq("is_read", false);
+        .eq("is_read", false)
+        .eq(inboxHref.startsWith("/user/") ? "user_deleted" : "link_deleted", false);
       if (countError) throw countError;
       if (active) {
         setUnreadCount(count ?? 0);
@@ -216,9 +218,25 @@ export default function UserHeader({
       subscription.unsubscribe();
       removeChannel();
     };
-  }, [supabase]);
+  }, [inboxHref, supabase]);
 
   const handleBack = () => {
+    const savedRoute = window.sessionStorage.getItem(INBOX_RETURN_PATH_KEY);
+    if (savedRoute?.startsWith("/") && !savedRoute.startsWith("//")) {
+      const returnUrl = new URL(savedRoute, window.location.origin);
+      if (
+        returnUrl.origin === window.location.origin &&
+        returnUrl.pathname !== "/indox" &&
+        returnUrl.pathname !== "/inbox" &&
+        returnUrl.pathname !== "/user/inbox"
+      ) {
+        window.sessionStorage.removeItem(INBOX_RETURN_PATH_KEY);
+        window.dispatchEvent(new Event("buzaid:return-navigation"));
+        router.push(`${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
+        return;
+      }
+    }
+
     if (window.history.length > 1) {
       router.back();
       return;

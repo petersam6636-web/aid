@@ -47,7 +47,9 @@ export default function CustomerDashboard({
   const firstName = profile.name.trim().split(/\s+/)[0] || "Customer";
 
   return (
-    <main className="min-h-screen px-2.5 pb-28 pt-4 sm:px-4 sm:pt-6 lg:px-6 lg:pb-12">
+    <main className={`min-h-screen px-2.5 pt-4 sm:px-4 sm:pt-6 lg:px-6 ${
+      isBusinessOwner ? "pb-12" : "pb-28 lg:pb-12"
+    }`}>
       <div className="mx-auto w-full max-w-[1600px]">
 
         {/* DASHBOARD INTRODUCTION */}
@@ -187,6 +189,16 @@ export default function CustomerDashboard({
               <CustomerActivityCard activities={recentActivity} />
             )}
           </div>
+
+          {isBusinessOwner && (
+            <div className="min-w-0 md:order-11 xl:order-none xl:col-span-4">
+              <MessagesCard
+                messages={messages}
+                unreadCount={unreadMessages}
+                inboxHref={inboxHref}
+              />
+            </div>
+          )}
 
         </div>
       </div>

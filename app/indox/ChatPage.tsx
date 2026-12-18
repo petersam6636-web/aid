@@ -17,6 +17,7 @@ import {
   Search,
   MoreHorizontal,
   Send,
+  Trash2,
   Store,
   MapPin,
   LoaderCircle,
@@ -26,28 +27,12 @@ import {
 
 import { createClient } from "@/lib/supabase/client";
 import UserHeader from "@/components/ui/UserHeader";
+import {
+  getLinkedMembers,
+  type LinkedMember,
+} from "@/lib/chat/linked-members";
 import type { ChatMessage, Json, OpenChatResponse } from "@/types";
 
-
-// =========================================================
-// TYPES
-// =========================================================
-
-type LinkedMember = {
-  user_id: string;
-  project_id: string;
-  business_name: string;
-  business_logo: string | null;
-  category: string;
-  service_name: string | null;
-  description: string | null;
-  city: string | null;
-  town: string | null;
-  suburb: string | null;
-  country: string | null;
-  conversation_id: string | null;
-  linked_at: string;
-};
 
 function isJsonRecord(
   value: Json,
@@ -113,6 +98,8 @@ function readChatMessage(value: Json): ChatMessage | null {
     content: readNullableString(value.content),
     is_read: value.is_read,
     attachments: value.attachments ?? null,
+    user_deleted: value.user_deleted === true,
+    link_deleted: value.link_deleted === true,
     created_at: createdAt,
   };
 }
@@ -244,6 +231,7 @@ export default function ChatPage() {
 
   const requestId = useRef(0);
   const autoOpenedProjectId = useRef<string | null>(null);
+  const refreshedConversationKey = useRef<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
@@ -253,7 +241,7 @@ export default function ChatPage() {
   // FETCH LINKED BUSINESSES
   // =========================================
 
-  const fetchMembers = useCallback(async () => {
+  const fetchMembers = useCallback(async (forceRefresh = false) => {
     try {
       const {
         data: sessionData,
@@ -287,68 +275,8 @@ export default function ChatPage() {
       setAuthRequired(false);
       setCurrentUserId(authData.user.id);
 
-      const { data, error: fetchError } = await supabase.rpc(
-        "get_my_linked_members",
-      );
-      if (fetchError) throw fetchError;
-      if (!Array.isArray(data)) {
-        throw new Error("The linked-members response was not a list.");
-      }
-
-      const linkedMembers = data.flatMap((value) => {
-        const member = readLinkedMember(value);
-        return member ? [member] : [];
-      });
-
-      if (linkedMembers.length === 0) {
-        setMembers([]);
-        return;
-      }
-
-      const projectIds = [...new Set(
-        linkedMembers.map((member) => member.project_id),
-      )];
-      const { data: queueRows, error: queueError } = await supabase
-        .from("service_queues")
-        .select("project_id,service_id,created_at")
-        .eq("user_id", authData.user.id)
-        .eq("cancelled", false)
-        .in("project_id", projectIds)
-        .order("created_at", { ascending: false });
-      if (queueError) throw queueError;
-
-      const latestServiceByProject = new Map<string, string>();
-      for (const queue of queueRows ?? []) {
-        if (!latestServiceByProject.has(queue.project_id)) {
-          latestServiceByProject.set(queue.project_id, queue.service_id);
-        }
-      }
-
-      const serviceIds = [...new Set(latestServiceByProject.values())];
-      if (serviceIds.length === 0) {
-        setMembers(linkedMembers);
-        return;
-      }
-
-      const { data: serviceRows, error: servicesError } = await supabase
-        .from("services")
-        .select("id,service_name")
-        .in("id", serviceIds);
-      if (servicesError) throw servicesError;
-
-      const serviceNames = new Map(
-        (serviceRows ?? []).map((service) => [service.id, service.service_name]),
-      );
       setMembers(
-        linkedMembers.map((member) => {
-          const serviceId = latestServiceByProject.get(member.project_id);
-          return {
-            ...member,
-            service_name: serviceId
-              ? serviceNames.get(serviceId) ?? null
-              : null,
-          };
-        }),
+        await getLinkedMembers(supabase, authData.user.id, forceRefresh),
       );
     } catch (fetchError) {
       setAuthRequired(false);
@@ -708,24 +636,41 @@ export default function ChatPage() {
   useEffect(() => {
     if (loading) return;
 
-    const requestedProjectId = new URLSearchParams(window.location.search)
-      .get("project");
-    if (!requestedProjectId || autoOpenedProjectId.current === requestedProjectId) {
+    const searchParams = new URLSearchParams(window.location.search);
+    const requestedConversationId = searchParams.get("conversationId");
+    const requestedProjectId = searchParams.get("project");
+    const requestKey = requestedConversationId
+      ? `conversation:${requestedConversationId}`
+      : requestedProjectId
+        ? `project:${requestedProjectId}`
+        : null;
+    if (!requestKey || autoOpenedProjectId.current === requestKey) {
       return;
     }
 
-    const requestedMember = members.find(
-      (member) => member.project_id === requestedProjectId,
-    );
-    if (!requestedMember) return;
+    const requestedMember = requestedConversationId
+      ? members.find(
+          (member) => member.conversation_id === requestedConversationId,
+        )
+      : members.find((member) => member.project_id === requestedProjectId);
+    if (!requestedMember) {
+      if (
+        requestedConversationId &&
+        refreshedConversationKey.current !== requestKey
+      ) {
+        refreshedConversationKey.current = requestKey;
+        void fetchMembers(true);
+      }
+      return;
+    }
 
-    autoOpenedProjectId.current = requestedProjectId;
+    autoOpenedProjectId.current = requestKey;
     const timer = window.setTimeout(() => {
       void handleSelectMember(requestedMember);
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [handleSelectMember, loading, members]);
+  }, [fetchMembers, handleSelectMember, loading, members]);
 
 
   // =========================================

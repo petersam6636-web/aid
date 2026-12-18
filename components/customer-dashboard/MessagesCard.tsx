@@ -24,7 +24,7 @@ export default function MessagesCard({
   return (
     <DashboardCard
       title="Messages"
-      description="Latest messages received in your inbox"
+      description="Latest conversations, with unread messages first"
       icon={<MessageCircle size={19} />}
       action={
         <div className="flex items-center gap-2">
@@ -56,14 +56,14 @@ export default function MessagesCard({
           </p>
 
           <p className="mt-1 text-[11px] text-slate-400">
-            Messages you receive from businesses will appear here.
+            Messages from your conversations will appear here.
           </p>
 
           <Link
-            href="/businesses"
+            href={inboxHref}
             className="mt-3 text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400"
           >
-            Find a business
+            Open inbox
           </Link>
         </div>
       ) : (

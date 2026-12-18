@@ -36,7 +36,7 @@ function DashboardContent({
 
   return (
     <>
-      <main className="min-h-screen px-2.5 pb-28 pt-4 sm:px-4 sm:pt-6 lg:px-6 lg:pb-12">
+      <main className="min-h-screen px-2.5 pb-12 pt-4 sm:px-4 sm:pt-6 lg:px-6 lg:pb-12">
         <div className="mx-auto w-full max-w-[1600px]">
           <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">

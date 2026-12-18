@@ -1,9 +1,11 @@
 
 "use client";
 
+import NextImage from "next/image";
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -20,6 +22,7 @@ import {
   Clock,
   CreditCard,
   HandCoins,
+  Image as ImageIcon,
   Loader2,
   MapPin,
   Plus,
@@ -73,6 +76,13 @@ const cardClass =
 
 const mutedClass =
   "text-sm text-slate-500 dark:text-slate-400";
+const debtImageExtensions: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+const privateDebtDocumentBucket = "business-debt-documents";
+const maxDebtImageSize = 5 * 1024 * 1024;
 
 function CardTitle({
   title,
@@ -211,6 +221,159 @@ function EmptyBlock({ message }: { message: string }) {
   );
 }
 
+function DebtImageField({
+  label,
+  file,
+  onChange,
+  required = false,
+  privateDocument = false,
+  error,
+  onError,
+}: {
+  label: string;
+  file: File | null;
+  onChange: (file: File | null) => void;
+  required?: boolean;
+  privateDocument?: boolean;
+  error: string;
+  onError: (message: string) => void;
+}) {
+  const inputId = useId();
+  const [isDragging, setIsDragging] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    },
+    [previewUrl],
+  );
+
+  const selectImage = (image: File | null) => {
+    if (!image) {
+      setPreviewUrl(null);
+      onChange(null);
+      return;
+    }
+
+    if (!debtImageExtensions[image.type] || image.size > maxDebtImageSize) {
+      onChange(null);
+      setPreviewUrl(null);
+      onError("Choose a JPG, PNG or WebP image smaller than 5 MB.");
+      return;
+    }
+
+    onError("");
+    setPreviewUrl(URL.createObjectURL(image));
+    onChange(image);
+  };
+
+  return (
+    <div>
+      <label
+        htmlFor={inputId}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (
+            nextTarget instanceof Node &&
+            event.currentTarget.contains(nextTarget)
+          ) {
+            return;
+          }
+          setIsDragging(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setIsDragging(false);
+          selectImage(event.dataTransfer.files[0] ?? null);
+        }}
+        className={`group flex min-h-36 w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-5 text-center transition focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2 dark:focus-within:ring-offset-[#0B1220] ${
+          isDragging
+            ? "border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-200"
+            : "border-slate-300 bg-slate-50/60 text-slate-600 hover:border-blue-400 hover:bg-blue-50/70 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-300 dark:hover:border-blue-500/60 dark:hover:bg-blue-500/5"
+        }`}
+      >
+        <span className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl bg-blue-100 text-blue-700 transition group-hover:scale-105 dark:bg-blue-500/15 dark:text-blue-300">
+          {previewUrl ? (
+            <NextImage
+              src={previewUrl}
+              alt=""
+              fill
+              unoptimized
+              sizes="56px"
+              className="object-cover"
+            />
+          ) : (
+            <ImageIcon size={22} aria-hidden="true" />
+          )}
+        </span>
+        <span className="mt-3 block max-w-full truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+          {file?.name ?? `Add ${label.toLowerCase()}`}
+        </span>
+        <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          Drag and drop, or click anywhere to browse
+        </span>
+        <span className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+          {required ? "Required" : "Optional"} · JPG, PNG or WebP · Max 5 MB
+          {privateDocument ? " · Private" : ""}
+        </span>
+        <input
+          id={inputId}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          aria-label={label}
+          aria-required={required}
+          onChange={(event) => {
+            selectImage(event.currentTarget.files?.[0] ?? null);
+            event.currentTarget.value = "";
+          }}
+        />
+      </label>
+      {error && (
+        <p role="alert" className="mt-2 text-xs font-medium text-red-600 dark:text-red-300">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AnimatedDebtSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setVisible(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  return (
+    <section
+      className={`rounded-2xl border border-slate-200 bg-slate-50/70 p-4 transition-all duration-150 ease-out dark:border-slate-700 dark:bg-slate-900/40 sm:p-5 ${
+        visible ? "scale-100 opacity-100" : "scale-[0.98] opacity-0"
+      }`}
+    >
+      <div className="mb-4">
+        <h4 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h4>
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{description}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
 function useFinanceQuery<T>(
   load: () => Promise<T>,
   previewData?: T,
@@ -338,6 +501,8 @@ function getFinancePreviewDebts(): BusinessDebtsRow[] {
       amount: 600,
       amount_paid: 150,
       balance: 450,
+      image_url: "",
+      ghana_card_image: null,
       description: "Service credit",
       due_date: null,
       status: "partially_paid",
@@ -353,6 +518,8 @@ function getFinancePreviewDebts(): BusinessDebtsRow[] {
       amount: 320,
       amount_paid: 0,
       balance: 320,
+      image_url: "",
+      ghana_card_image: null,
       description: "Product purchase",
       due_date: null,
       status: "pending",
@@ -368,6 +535,8 @@ function getFinancePreviewDebts(): BusinessDebtsRow[] {
       amount: 500,
       amount_paid: 125,
       balance: 375,
+      image_url: "",
+      ghana_card_image: null,
       description: "Service credit",
       due_date: null,
       status: "partially_paid",
@@ -383,6 +552,8 @@ function getFinancePreviewDebts(): BusinessDebtsRow[] {
       amount: 270,
       amount_paid: 90,
       balance: 180,
+      image_url: "",
+      ghana_card_image: null,
       description: "Product purchase",
       due_date: null,
       status: "partially_paid",
@@ -705,7 +876,7 @@ function AreaChart({
         viewBox="0 0 600 210"
         preserveAspectRatio="none"
         className={`w-full overflow-visible ${
-          compact ? "h-[150px] sm:h-[176px]" : "h-[200px] sm:h-[240px]"
+          compact ? "h-[128px] sm:h-[144px]" : "h-[200px] sm:h-[240px]"
         }`}
         role="img"
         aria-label={
@@ -1059,7 +1230,7 @@ export function FinancialChartCard({
       ) : error ? (
         <ErrorBlock message={error} />
       ) : totals.income === 0 && totals.expenses === 0 ? (
-        <div className="flex flex-1 flex-col justify-end pt-4">
+        <div className="mt-auto flex min-h-40 flex-col items-center justify-center py-4">
           <div
             role="status"
             className="mx-auto inline-flex items-center justify-center rounded-full border border-dashed border-orange-200 bg-white/70 px-4 py-2 text-xs font-medium text-slate-500 dark:border-orange-500/25 dark:bg-slate-900/40 dark:text-slate-400"
@@ -1270,16 +1441,80 @@ function CustomerDebtRow({
   previewMode: boolean;
   onRecordPayment: (debt: BusinessDebtsRow) => void;
 }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [ghanaCardUrl, setGhanaCardUrl] = useState<string | null>(null);
+  const [ghanaCardLoading, setGhanaCardLoading] = useState(false);
+  const [ghanaCardError, setGhanaCardError] = useState("");
+
+  const viewGhanaCard = async () => {
+    if (!debt.ghana_card_image) return;
+    setGhanaCardLoading(true);
+    setGhanaCardError("");
+    try {
+      const { data, error: signedUrlError } = await supabase.storage
+        .from(privateDebtDocumentBucket)
+        .createSignedUrl(debt.ghana_card_image, 60);
+      if (signedUrlError) throw signedUrlError;
+      setGhanaCardUrl(data.signedUrl);
+    } catch (viewError) {
+      console.error("Could not open the private Ghana Card image:", viewError);
+      setGhanaCardError(
+        getFinanceErrorMessage(viewError, "Could not open the private image."),
+      );
+    } finally {
+      setGhanaCardLoading(false);
+    }
+  };
+
   return (
     <li className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-            {debt.full_name}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {debt.phone_number || "No phone number"}
-          </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          {debt.image_url ? (
+            <a
+              href={debt.image_url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open debt image for ${debt.full_name}`}
+              className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800"
+            >
+              <NextImage
+                src={debt.image_url}
+                alt=""
+                fill
+                unoptimized
+                sizes="48px"
+                className="object-cover"
+              />
+            </a>
+          ) : (
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400 dark:bg-slate-800">
+              <ImageIcon size={18} aria-hidden="true" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+              {debt.full_name}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {debt.phone_number || "No phone number"}
+            </p>
+            {debt.ghana_card_image && (
+              <button
+                type="button"
+                onClick={() => void viewGhanaCard()}
+                disabled={ghanaCardLoading}
+                className="mt-1 text-left text-[10px] font-medium text-emerald-700 underline underline-offset-2 disabled:opacity-60 dark:text-emerald-300"
+              >
+                {ghanaCardLoading ? "Loading private ID..." : "View private Ghana Card"}
+              </button>
+            )}
+            {ghanaCardError && (
+              <p role="alert" className="mt-1 text-[10px] text-red-600 dark:text-red-300">
+                {ghanaCardError}
+              </p>
+            )}
+          </div>
         </div>
         <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[10px] font-semibold text-orange-600 dark:bg-orange-500/10">
           {debt.status.replace("_", " ")}
@@ -1301,6 +1536,27 @@ function CustomerDebtRow({
           {previewMode ? "Sample only" : "Add payment"}
         </button>
       </div>
+      {ghanaCardUrl && (
+        <Dialog
+          title={`Private Ghana Card · ${debt.full_name}`}
+          onClose={() => setGhanaCardUrl(null)}
+          compact
+        >
+          <div className="relative min-h-48 w-full overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-900">
+            <NextImage
+              src={ghanaCardUrl}
+              alt={`Private Ghana Card image for ${debt.full_name}`}
+              fill
+              unoptimized
+              sizes="(max-width: 640px) 90vw, 480px"
+              className="object-contain"
+            />
+          </div>
+          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+            This private preview link expires after one minute.
+          </p>
+        </Dialog>
+      )}
     </li>
   );
 }
@@ -1768,6 +2024,10 @@ export function CreateDebtDialog({
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [ghanaCardFile, setGhanaCardFile] = useState<File | null>(null);
+  const [imageError, setImageError] = useState("");
+  const [ghanaCardError, setGhanaCardError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -1783,8 +2043,33 @@ export function CreateDebtDialog({
       setError("Enter a customer name and a valid debt amount.");
       return;
     }
+    if (!imageFile) {
+      setImageError("Upload an image for this debt record.");
+      return;
+    }
+    if (
+      !debtImageExtensions[imageFile.type] ||
+      imageFile.size > maxDebtImageSize
+    ) {
+      setImageError("Choose a JPG, PNG or WebP image smaller than 5 MB.");
+      return;
+    }
+    if (ghanaCardError) {
+      setError("Fix the Ghana Card image before creating this debt.");
+      return;
+    }
+    if (
+      ghanaCardFile &&
+      (!debtImageExtensions[ghanaCardFile.type] ||
+        ghanaCardFile.size > maxDebtImageSize)
+    ) {
+      setGhanaCardError("Choose a JPG, PNG or WebP image smaller than 5 MB.");
+      return;
+    }
 
     setLoading(true);
+    const uploadedFiles: Array<{ bucket: string; path: string }> = [];
+    let preserveUploadedFiles = false;
 
     try {
       const { data: auth, error: authError } =
@@ -1793,6 +2078,40 @@ export function CreateDebtDialog({
       if (authError) throw authError;
       if (!auth.user) {
         throw new Error("Please sign in again.");
+      }
+
+      const uploadDebtImage = async (
+        file: File,
+        bucket: string,
+        path: string,
+      ) => {
+        const { error: uploadError } = await supabase.storage
+          .from(bucket)
+          .upload(path, file, {
+            cacheControl: "3600",
+            contentType: file.type,
+            upsert: false,
+          });
+        if (uploadError) {
+          throw new Error(`Could not upload ${file.name}: ${uploadError.message}`);
+        }
+        uploadedFiles.push({ bucket, path });
+      };
+
+      const imagePath = `${auth.user.id}/debts/${crypto.randomUUID()}.${debtImageExtensions[imageFile.type]}`;
+      await uploadDebtImage(imageFile, "attachments", imagePath);
+      const { data: publicImage } = supabase.storage
+        .from("attachments")
+        .getPublicUrl(imagePath);
+
+      let ghanaCardPath: string | null = null;
+      if (ghanaCardFile) {
+        ghanaCardPath = `${auth.user.id}/${projectId}/${crypto.randomUUID()}.${debtImageExtensions[ghanaCardFile.type]}`;
+        await uploadDebtImage(
+          ghanaCardFile,
+          privateDebtDocumentBucket,
+          ghanaCardPath,
+        );
       }
 
       // Record the credit sale as a sale.
@@ -1804,6 +2123,8 @@ export function CreateDebtDialog({
           phone_number: phone.trim() || null,
           amount: value,
           amount_paid: 0,
+          image_url: publicImage.publicUrl,
+          ghana_card_image: ghanaCardPath,
           description: description.trim() || null,
           due_date: dueDate || null,
           status: "pending",
@@ -1833,6 +2154,7 @@ export function CreateDebtDialog({
           .eq("project_id", projectId);
 
         if (rollbackError) {
+          preserveUploadedFiles = true;
           throw new Error(
             `${ledgerError.message} The debt record could not be rolled back: ${rollbackError.message}`,
           );
@@ -1840,77 +2162,137 @@ export function CreateDebtDialog({
         throw ledgerError;
       }
 
+      preserveUploadedFiles = true;
       notifyLedgerChange(["sale"]);
       setName("");
       setPhone("");
       setAmount("");
       setDescription("");
       setDueDate("");
+      setImageFile(null);
+      setGhanaCardFile(null);
+      setImageError("");
+      setGhanaCardError("");
       onClose();
     } catch (err) {
-      setError(getFinanceErrorMessage(err, "Unable to create debt."));
+      let message = getFinanceErrorMessage(err, "Unable to create debt.");
+      if (!preserveUploadedFiles && uploadedFiles.length > 0) {
+        const cleanupResults = await Promise.all(
+          uploadedFiles.map(async ({ bucket, path }) => {
+            const { error: cleanupError } = await supabase.storage
+              .from(bucket)
+              .remove([path]);
+            return cleanupError;
+          }),
+        );
+        const cleanupFailures = cleanupResults.filter(
+          (cleanupError) => cleanupError !== null,
+        );
+        if (cleanupFailures.length > 0) {
+          message += ` Uploaded images could not all be removed: ${cleanupFailures
+            .map((cleanupError) => cleanupError.message)
+            .join("; ")}`;
+        }
+      }
+      setError(message);
     } finally {
       setLoading(false);
     }
   }
 
+  const closeDialog = () => {
+    if (loading) return;
+    setImageFile(null);
+    setGhanaCardFile(null);
+    setImageError("");
+    setGhanaCardError("");
+    onClose();
+  };
+
   return (
-    <Dialog title="Create customer debt" onClose={onClose} compact>
-      <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FormField
-          wrapperClassName="sm:col-span-2 !space-y-1"
-          label="Customer full name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Customer name"
-          required
-        />
+    <Dialog title="Create customer debt" onClose={closeDialog} compact>
+      <form onSubmit={submit} className="space-y-4">
+        <AnimatedDebtSection
+          title="Debt details"
+          description="Add the customer's contact and credit sale information."
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField
+              wrapperClassName="sm:col-span-2 !space-y-1"
+              label="Customer full name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Customer name"
+              required
+            />
 
-        <FormField
-          wrapperClassName="!space-y-1"
-          label="Phone number"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="Customer phone"
-        />
+            <FormField
+              wrapperClassName="!space-y-1"
+              label="Phone number"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Customer phone"
+            />
 
-        <FormField
-          wrapperClassName="!space-y-1"
-          label="Credit sale amount (GH₵)"
-          type="number"
-          min="0.01"
-          step="0.01"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          placeholder="0.00"
-          required
-        />
+            <FormField
+              wrapperClassName="!space-y-1"
+              label="Credit sale amount (GH₵)"
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.00"
+              required
+            />
 
-        <FormField
-          wrapperClassName="!space-y-1"
-          label="Description"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="What was purchased?"
-        />
+            <FormField
+              wrapperClassName="!space-y-1"
+              label="Description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What was purchased?"
+            />
 
-        <FormField
-          wrapperClassName="!space-y-1"
-          label="Due date"
-          type="date"
-          value={dueDate}
-          onChange={(e) => setDueDate(e.target.value)}
-        />
+            <FormField
+              wrapperClassName="!space-y-1"
+              label="Due date"
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+          </div>
+        </AnimatedDebtSection>
+
+        <AnimatedDebtSection
+          title="Supporting images"
+          description="Attach proof for the credit sale. The Ghana Card image is stored privately."
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <DebtImageField
+              label="Debt evidence image"
+              file={imageFile}
+              onChange={setImageFile}
+              required
+              error={imageError}
+              onError={setImageError}
+            />
+            <DebtImageField
+              label="Ghana Card image"
+              file={ghanaCardFile}
+              onChange={setGhanaCardFile}
+              privateDocument
+              error={ghanaCardError}
+              onError={setGhanaCardError}
+            />
+          </div>
+        </AnimatedDebtSection>
 
         {error && (
-          <div className="sm:col-span-2">
-            <FormMessage message={error} />
-          </div>
+          <FormMessage message={error} />
         )}
 
-        <div className="sm:col-span-2">
-          <FormButton loading={loading}>Create debt</FormButton>
-        </div>
+        <FormButton loading={loading}>Create debt</FormButton>
       </form>
     </Dialog>
   );

@@ -41,6 +41,8 @@ export type ChatMessage = {
   content: string | null;
   is_read: boolean;
   attachments: Json | null;
+  user_deleted: boolean;
+  link_deleted: boolean;
   created_at: string;
 };
 
@@ -173,6 +175,8 @@ export type BusinessDebtsRow = {
   amount: number;
   amount_paid: number;
   balance: number | null;
+  image_url: string | null;
+  ghana_card_image: string | null;
   description: string | null;
   due_date: string | null;
   status: DebtStatus;
@@ -280,6 +284,8 @@ export type MessagesRow = {
   content: string | null;
   is_read: boolean;
   attachments: Json | null;
+  user_deleted: boolean;
+  link_deleted: boolean;
   created_at: string;
 };
 
@@ -407,7 +413,7 @@ export type Database = {
       /* BUSINESS DEBTS */
       business_debts: Table<
         BusinessDebtsRow,
-        "project_id" | "full_name" | "amount",
+        "project_id" | "full_name" | "amount" | "image_url",
         [
           Relationship<
             "business_debts_project_id_fkey",

@@ -134,9 +134,6 @@ export default function QueueStatusChart({ counts }: Props) {
               {item.name}
             </span>
 
-            <span className="ml-auto text-xs font-bold text-slate-900 dark:text-white">
-              {item.value}
-            </span>
           </div>
         ))}
       </div>

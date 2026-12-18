@@ -46,6 +46,19 @@ export default function BottomNavigation() {
       : true;
 
   useEffect(() => {
+    const clearPendingNavigation = () => setPendingNavigation(null);
+    window.addEventListener("popstate", clearPendingNavigation);
+    window.addEventListener("buzaid:return-navigation", clearPendingNavigation);
+    return () => {
+      window.removeEventListener("popstate", clearPendingNavigation);
+      window.removeEventListener(
+        "buzaid:return-navigation",
+        clearPendingNavigation,
+      );
+    };
+  }, []);
+
+  useEffect(() => {
     const handleUnreadCount = (event: Event) => {
       const detail = (event as CustomEvent<{
         count: number;
