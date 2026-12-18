@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "next/link";
 
 import {
   ArrowLeft,
@@ -638,7 +639,14 @@ export default function ChatPage() {
                     : error}
                 </p>
 
-                {!authRequired && (
+                {authRequired ? (
+                  <Link
+                    href="/register?next=%2Findox"
+                    className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                  >
+                    Sign in or create an account
+                  </Link>
+                ) : (
                   <button
                     type="button"
                     onClick={fetchMembers}
