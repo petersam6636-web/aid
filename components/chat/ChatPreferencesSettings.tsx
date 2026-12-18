@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, Eye, Volume2 } from "lucide-react";
+import { Bell, ChevronDown, Eye, MessageCircle, Volume2 } from "lucide-react";
 import {
   defaultChatPreferences,
   getChatPreferences,
@@ -46,17 +46,26 @@ export default function ChatPreferencesSettings() {
   }, []);
 
   return (
-    <section
-      aria-labelledby="chat-preferences-heading"
-      className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-700"
-    >
-      <h2
-        id="chat-preferences-heading"
-        className="text-base font-semibold text-slate-900 dark:text-white"
-      >
-        Chat preferences
-      </h2>
-      <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-700">
+    <details className="group mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
+      <summary className="flex cursor-pointer list-none items-center gap-3 p-4 [&::-webkit-details-marker]:hidden sm:p-5">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+          <MessageCircle size={18} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+            Chat preferences
+          </span>
+          <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+            Online visibility and message sounds
+          </span>
+        </span>
+        <ChevronDown
+          size={18}
+          aria-hidden="true"
+          className="shrink-0 text-slate-500 transition-transform group-open:rotate-180"
+        />
+      </summary>
+      <div className="border-t border-slate-100 px-4 dark:border-slate-700 sm:px-5">
         {options.map(({ key, title, description, icon: Icon }) => (
           <label
             key={key}
@@ -87,6 +96,6 @@ export default function ChatPreferencesSettings() {
           </label>
         ))}
       </div>
-    </section>
+    </details>
   );
 }

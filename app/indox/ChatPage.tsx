@@ -17,7 +17,6 @@ import {
   ArrowLeft,
   Download,
   FileText,
-  Image as ImageIcon,
   MessageCircle,
   Search,
   Paperclip,
@@ -405,6 +404,18 @@ export default function ChatPage() {
       ),
     [messageVisibilityColumn, optimisticMessages],
   );
+  const lastVisibleMessageId = visibleMessages.at(-1)?.id ?? null;
+
+  useEffect(() => {
+    if (!lastVisibleMessageId) return;
+    const frame = window.requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [conversationId, lastVisibleMessageId]);
 
   useEffect(() => {
     const syncPreferences = () => setChatPreferences(getChatPreferences());
@@ -1319,7 +1330,7 @@ export default function ChatPage() {
             bg-white
             dark:border-[#253247]
             dark:bg-[#111C2E]
-            md:flex md:w-[350px] lg:w-[390px]
+            md:flex md:w-[235px] lg:w-[260px]
           `}
         >
 
@@ -1361,7 +1372,7 @@ export default function ChatPage() {
             </div>
 
             {unreadConversationCount > 0 && (
-              <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-green-600 px-2 text-xs font-bold text-white">
+              <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-blue-600 px-2 text-xs font-bold text-white">
                 {unreadConversationCount > 99 ? "99+" : unreadConversationCount}
               </span>
             )}
@@ -1598,7 +1609,7 @@ export default function ChatPage() {
                     )}
                     {summary && summary.unreadCount > 0 && (
                       <span
-                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-green-600 px-1.5 text-[10px] font-bold leading-none text-white"
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[10px] font-bold leading-none text-white"
                         aria-label={`${summary.unreadCount} unread messages`}
                       >
                         {summary.unreadCount > 99 ? "99+" : summary.unreadCount}
@@ -1673,7 +1684,7 @@ export default function ChatPage() {
                         className={`h-2 w-2 rounded-full ${
                           selectedPresence?.available
                             ? selectedMemberOnline
-                              ? "bg-green-500"
+                              ? "bg-blue-500"
                               : "bg-slate-400"
                             : "bg-amber-400"
                         }`}
@@ -1693,9 +1704,14 @@ export default function ChatPage() {
                   CHAT MESSAGES
               ===================================== */}
 
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5">
+              <div className="chat-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5">
 
-                <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-end gap-3">
+                <div
+                  role="log"
+                  aria-live="polite"
+                  aria-relevant="additions text"
+                  className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-end gap-3"
+                >
 
 
                   {/* CHAT LOADING */}
@@ -1924,7 +1940,7 @@ export default function ChatPage() {
               <div className="shrink-0 bg-transparent p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-5 sm:pb-6">
                 <form
                   onSubmit={handleSendMessage}
-                  className="mx-auto max-w-4xl"
+                  className="mx-auto max-w-3xl"
                 >
                   {sendError && (
                     <p
@@ -1976,13 +1992,11 @@ export default function ChatPage() {
                       const chosenFiles = Array.from(event.currentTarget.files ?? []);
                       event.currentTarget.value = "";
                       setFileError(null);
-                      setSelectedFiles((previous) => {
-                        if (previous.length + chosenFiles.length > MAX_CHAT_FILES) {
-                          setFileError(`You can attach up to ${MAX_CHAT_FILES} files per message.`);
-                          return previous;
-                        }
-                        return [...previous, ...chosenFiles];
-                      });
+                      if (selectedFiles.length + chosenFiles.length > MAX_CHAT_FILES) {
+                        setFileError(`You can attach up to ${MAX_CHAT_FILES} files per message.`);
+                        return;
+                      }
+                      setSelectedFiles((previous) => [...previous, ...chosenFiles]);
                     }}
                   />
                   <div className="flex items-center gap-2 rounded-[28px] border border-white/80 bg-white/85 p-2 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl focus-within:ring-2 focus-within:ring-blue-500/40 dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)] sm:gap-3">

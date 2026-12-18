@@ -72,3 +72,28 @@ body {
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+.chat-scrollbar {
+  scrollbar-color: rgb(148 163 184 / 45%) transparent;
+  scrollbar-width: thin;
+}
+
+.chat-scrollbar::-webkit-scrollbar {
+  width: 7px;
+}
+
+.chat-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: rgb(148 163 184 / 45%);
+  background-clip: padding-box;
+}
+
+.chat-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgb(100 116 139 / 70%);
+  background-clip: padding-box;
+}

@@ -376,7 +376,7 @@ export default function UserHeader({
             >
               <Bell size={21} strokeWidth={1.9} />
               {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#0B1220]">
+                <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-blue-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#0B1220]">
                   {unreadBadge}
                 </span>
               )}
@@ -461,7 +461,7 @@ export default function UserHeader({
             >
               <Bell size={21} strokeWidth={1.9} />
               {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#0B1220]">
+                <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-blue-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#0B1220]">
                   {unreadBadge}
                 </span>
               )}
