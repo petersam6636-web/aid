@@ -28,6 +28,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import UserHeader from "@/components/ui/UserHeader";
 import {
+  getProjectMembers,
   getLinkedMembers,
   type LinkedMember,
 } from "@/lib/chat/linked-members";
@@ -303,9 +304,29 @@ export default function ChatPage() {
       setAuthRequired(false);
       setCurrentUserId(authData.user.id);
 
-      setMembers(
-        await getLinkedMembers(supabase, authData.user.id, forceRefresh),
-      );
+      if (isCustomerInbox) {
+        setMembers(
+          await getLinkedMembers(supabase, authData.user.id, forceRefresh),
+        );
+      } else {
+        const { data: project, error: projectError } = await supabase
+          .from("project")
+          .select("id")
+          .eq("user_id", authData.user.id)
+          .maybeSingle();
+        if (projectError) throw projectError;
+        if (!project) {
+          throw new Error("The business project could not be found.");
+        }
+        setMembers(
+          await getProjectMembers(
+            supabase,
+            authData.user.id,
+            project.id,
+            forceRefresh,
+          ),
+        );
+      }
     } catch (fetchError) {
       setAuthRequired(false);
       console.error("Could not load linked chat members:", fetchError);
@@ -318,7 +339,7 @@ export default function ChatPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [isCustomerInbox, supabase]);
 
 
   // =========================================

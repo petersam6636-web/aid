@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { prefetchLinkedMembers } from "@/lib/chat/linked-members";
+import { prefetchInboxMembers } from "@/lib/chat/linked-members";
 
 export default function InboxMemberPrefetcher() {
   const supabase = useMemo(() => createClient(), []);
@@ -15,7 +15,7 @@ export default function InboxMemberPrefetcher() {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;
-        void prefetchLinkedMembers(supabase).catch((error: unknown) => {
+        void prefetchInboxMembers(supabase).catch((error: unknown) => {
           if (active) {
             console.error("Could not prefetch inbox members:", error);
           }

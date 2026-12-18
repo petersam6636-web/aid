@@ -139,7 +139,8 @@ export async function getLinkedMembers(
   userId: string,
   forceRefresh = false,
 ): Promise<LinkedMember[]> {
-  const cached = membersCache.get(userId);
+  const cacheKey = `customer:${userId}`;
+  const cached = membersCache.get(cacheKey);
   if (
     !forceRefresh &&
     cached &&
@@ -148,25 +149,153 @@ export async function getLinkedMembers(
     return cached.members;
   }
 
-  const inFlight = inFlightRequests.get(userId);
+  const inFlight = inFlightRequests.get(cacheKey);
   if (inFlight) return inFlight;
 
   const request = loadLinkedMembers(supabase, userId).then((members) => {
-    membersCache.set(userId, { members, cachedAt: Date.now() });
+    membersCache.set(cacheKey, { members, cachedAt: Date.now() });
     return members;
   });
-  inFlightRequests.set(userId, request);
+  inFlightRequests.set(cacheKey, request);
 
   try {
     return await request;
   } finally {
-    if (inFlightRequests.get(userId) === request) {
-      inFlightRequests.delete(userId);
+    if (inFlightRequests.get(cacheKey) === request) {
+      inFlightRequests.delete(cacheKey);
     }
   }
 }
 
-export async function prefetchLinkedMembers(supabase: Client): Promise<void> {
+export async function getProjectMembers(
+  supabase: Client,
+  ownerUserId: string,
+  projectId: string,
+  forceRefresh = false,
+): Promise<LinkedMember[]> {
+  const cacheKey = `project:${projectId}`;
+  const cached = membersCache.get(cacheKey);
+  if (
+    !forceRefresh &&
+    cached &&
+    Date.now() - cached.cachedAt < cacheTtlMs
+  ) {
+    return cached.members;
+  }
+
+  const inFlight = inFlightRequests.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const request = (async () => {
+    const { data: links, error: linksError } = await supabase
+      .from("links")
+      .select("link_user_id,created_at")
+      .eq("user_id", ownerUserId)
+      .order("created_at", { ascending: false });
+    if (linksError) throw linksError;
+
+    const linkedCustomers = links ?? [];
+    if (linkedCustomers.length === 0) return [];
+
+    const customerIds = [
+      ...new Set(linkedCustomers.map((link) => link.link_user_id)),
+    ];
+    const [rolesResult, conversationsResult, queuesResult] = await Promise.all([
+      supabase
+        .from("roles")
+        .select("user_id,user_name,photo")
+        .in("user_id", customerIds),
+      supabase
+        .from("conversation_members")
+        .select("user_id,conversation_id")
+        .eq("project_id", projectId)
+        .in("user_id", customerIds),
+      supabase
+        .from("service_queues")
+        .select("user_id,service_id,created_at")
+        .eq("project_id", projectId)
+        .eq("cancelled", false)
+        .in("user_id", customerIds)
+        .order("created_at", { ascending: false }),
+    ]);
+    if (rolesResult.error) throw rolesResult.error;
+    if (conversationsResult.error) throw conversationsResult.error;
+    if (queuesResult.error) throw queuesResult.error;
+
+    const roleByUser = new Map(
+      (rolesResult.data ?? []).map((role) => [role.user_id, role]),
+    );
+    const conversationByUser = new Map<string, string>();
+    (conversationsResult.data ?? []).forEach((conversation) => {
+      if (!conversationByUser.has(conversation.user_id)) {
+        conversationByUser.set(
+          conversation.user_id,
+          conversation.conversation_id,
+        );
+      }
+    });
+    const latestServiceByUser = new Map<string, string>();
+    (queuesResult.data ?? []).forEach((queue) => {
+      if (!latestServiceByUser.has(queue.user_id)) {
+        latestServiceByUser.set(queue.user_id, queue.service_id);
+      }
+    });
+    const serviceIds = [...new Set(latestServiceByUser.values())];
+    const servicesResult =
+      serviceIds.length > 0
+        ? await supabase
+            .from("services")
+            .select("id,service_name")
+            .in("id", serviceIds)
+        : { data: [], error: null };
+    if (servicesResult.error) throw servicesResult.error;
+
+    const serviceNames = new Map(
+      (servicesResult.data ?? []).map((service) => [
+        service.id,
+        service.service_name,
+      ]),
+    );
+    const linkByCustomer = new Map(
+      linkedCustomers.map((link) => [link.link_user_id, link]),
+    );
+    return customerIds.flatMap((customerId) => {
+      const link = linkByCustomer.get(customerId);
+      if (!link) return [];
+      const role = roleByUser.get(customerId);
+      const serviceId = latestServiceByUser.get(customerId);
+      return [{
+        user_id: customerId,
+        project_id: projectId,
+        business_name: role?.user_name?.trim() || "Customer",
+        business_logo: role?.photo ?? null,
+        category: "Customer",
+        service_name: serviceId ? serviceNames.get(serviceId) ?? null : null,
+        description: null,
+        city: null,
+        town: null,
+        suburb: null,
+        country: null,
+        conversation_id: conversationByUser.get(customerId) ?? null,
+        linked_at: link.created_at,
+      }];
+    });
+  })().then((members) => {
+    membersCache.set(cacheKey, { members, cachedAt: Date.now() });
+    return members;
+  });
+  inFlightRequests.set(cacheKey, request);
+
+  try {
+    return await request;
+  } finally {
+    if (inFlightRequests.get(cacheKey) === request) {
+      inFlightRequests.delete(cacheKey);
+    }
+  }
+}
+
+export async function prefetchInboxMembers(supabase: Client): Promise<void> {
   const { data: sessionData, error: sessionError } =
     await supabase.auth.getSession();
   if (sessionError) throw sessionError;
@@ -174,7 +303,31 @@ export async function prefetchLinkedMembers(supabase: Client): Promise<void> {
 
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError) throw authError;
-  if (authData.user) {
-    await getLinkedMembers(supabase, authData.user.id);
+  if (!authData.user) return;
+
+  const { data: role, error: roleError } = await supabase
+    .from("roles")
+    .select("role")
+    .eq("user_id", authData.user.id)
+    .maybeSingle();
+  if (roleError) throw roleError;
+
+  if (role?.role === "user") {
+    const { data: project, error: projectError } = await supabase
+      .from("project")
+      .select("id")
+      .eq("user_id", authData.user.id)
+      .maybeSingle();
+    if (projectError) throw projectError;
+    if (project) {
+      await getProjectMembers(
+        supabase,
+        authData.user.id,
+        project.id,
+      );
+    }
+    return;
   }
+
+  await getLinkedMembers(supabase, authData.user.id);
 }

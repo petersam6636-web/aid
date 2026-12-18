@@ -60,7 +60,7 @@ function ProfileAvatar({
 
 export default function UserHeader({
   profileImage,
-  userName = "My Profile",
+  userName,
   userGender = null,
   homeHref = "/",
   searchAction = "/search",
@@ -73,6 +73,14 @@ export default function UserHeader({
   const supabase = useMemo(() => createClient(), []);
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadCountError, setUnreadCountError] = useState(false);
+  const [authenticatedProfile, setAuthenticatedProfile] = useState<{
+    photo: string | null;
+    name: string | null;
+  } | null>(null);
+  const displayUserName =
+    userName ?? authenticatedProfile?.name ?? "My Profile";
+  const displayProfileImage =
+    profileImage ?? authenticatedProfile?.photo ?? null;
 
   useEffect(() => {
     window.dispatchEvent(
@@ -105,6 +113,7 @@ export default function UserHeader({
         if (active) {
           setUnreadCount(0);
           setUnreadCountError(false);
+          setAuthenticatedProfile(null);
         }
         removeChannel();
         return;
@@ -119,16 +128,48 @@ export default function UserHeader({
         if (active) {
           setUnreadCount(0);
           setUnreadCountError(false);
+          setAuthenticatedProfile(null);
         }
         removeChannel();
         return;
       }
 
-      const { data: memberRows, error: membersError } = await supabase
-        .from("conversation_members")
-        .select("conversation_id")
-        .eq("user_id", authData.user.id);
+      const [membersResult, profileResult] = await Promise.all([
+        supabase
+          .from("conversation_members")
+          .select("conversation_id")
+          .eq("user_id", authData.user.id),
+        supabase
+          .from("roles")
+          .select("user_name,photo")
+          .eq("user_id", authData.user.id)
+          .maybeSingle(),
+      ]);
+      const { data: memberRows, error: membersError } = membersResult;
+      const { data: profile, error: profileError } = profileResult;
       if (membersError) throw membersError;
+      if (profileError) {
+        console.error("Could not load the signed-in profile photo:", profileError);
+      }
+
+      const metadata = authData.user.user_metadata;
+      const metadataValue = (keys: string[]) =>
+        keys
+          .map((key) => metadata[key])
+          .find(
+            (value): value is string =>
+              typeof value === "string" && value.trim().length > 0,
+          ) ?? null;
+      if (active) {
+        setAuthenticatedProfile({
+          photo:
+            profile?.photo ??
+            metadataValue(["avatar_url", "picture", "photo_url", "image_url"]),
+          name:
+            profile?.user_name?.trim() ||
+            metadataValue(["full_name", "name", "display_name"]),
+        });
+      }
 
       const conversationIds = [
         ...new Set((memberRows ?? []).map((member) => member.conversation_id)),
@@ -339,13 +380,13 @@ export default function UserHeader({
             </Link>
             <Link
               href={profileHref}
-              aria-label={`Open profile for ${userName}`}
-              title={userName}
+              aria-label={`Open profile for ${displayUserName}`}
+              title={displayUserName}
               className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-slate-100 transition-all hover:border-blue-500 dark:border-slate-700 dark:bg-slate-800"
             >
               <ProfileAvatar
-                profileImage={profileImage ?? null}
-                userName={userName}
+                profileImage={displayProfileImage}
+                userName={displayUserName}
                 userGender={userGender}
                 size={40}
               />
@@ -414,13 +455,13 @@ export default function UserHeader({
             </Link>
             <Link
               href={profileHref}
-              aria-label={`Open profile for ${userName}`}
-              title={userName}
+              aria-label={`Open profile for ${displayUserName}`}
+              title={displayUserName}
               className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
             >
               <ProfileAvatar
-                profileImage={profileImage ?? null}
-                userName={userName}
+                profileImage={displayProfileImage}
+                userName={displayUserName}
                 userGender={userGender}
                 size={36}
               />
