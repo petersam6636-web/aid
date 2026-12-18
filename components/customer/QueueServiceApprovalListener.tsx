@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { normalizeQueueName, verifyQueuePin } from "@/lib/queue/pin";
+import { postQueueServiceApproval } from "@/lib/queue/approval";
 import { createClient } from "@/lib/supabase/client";
 import { useApp } from "@/lib/useApp";
 import type {
@@ -19,7 +19,7 @@ import type {
 
 type ActiveQueue = Pick<
   ServiceQueue,
-  "id" | "name" | "queue_code" | "pin_hash" | "project_id" | "service_id"
+  "id" | "name" | "queue_code" | "project_id" | "service_id"
 >;
 
 type QueueCodeOption = {
@@ -64,7 +64,7 @@ export default function QueueServiceApprovalListener() {
 
       const { data: queueRows, error: queueError } = await supabase
         .from("service_queues")
-        .select("id,name,queue_code,pin_hash,project_id,service_id")
+        .select("id,name,queue_code,project_id,service_id")
         .eq("user_id", userId)
         .eq("served", false)
         .eq("cancelled", false)
@@ -220,24 +220,18 @@ export default function QueueServiceApprovalListener() {
       if (prompt.request.customer_id !== userId) {
         throw new Error("This service request is no longer available.");
       }
-      if (
-        approve &&
-        (selectedCode !== prompt.queue.queue_code ||
-          normalizeQueueName(customerName) !== normalizeQueueName(prompt.queue.name) ||
-          !(await verifyQueuePin(pin, prompt.queue.pin_hash)))
-      ) {
-        throw new Error("The name, PIN or queue code does not match.");
-      }
-
-      const { error: responseError } = await supabase.rpc(
-        "complete_queue_service_request",
-        {
-          p_request_id: prompt.request.id,
-          p_customer_id: userId,
-          p_approved: approve,
-        },
-      );
-      if (responseError) throw responseError;
+      await postQueueServiceApproval({
+        action: "respond",
+        requestId: prompt.request.id,
+        approve,
+        ...(approve
+          ? {
+              customerName,
+              pin,
+              queueCode: selectedCode,
+            }
+          : {}),
+      });
 
       setPrompts((previous) =>
         previous.filter((item) => item.request.id !== prompt.request.id),

@@ -13,6 +13,12 @@ function decodeHex(value: string): Uint8Array | null {
   return bytes;
 }
 
+function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.length);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 export function normalizeQueueName(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }
@@ -72,7 +78,12 @@ export async function verifyQueuePin(
   );
   const derived = new Uint8Array(
     await crypto.subtle.deriveBits(
-      { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+      {
+        name: "PBKDF2",
+        hash: "SHA-256",
+        salt: copyArrayBuffer(salt),
+        iterations,
+      },
       key,
       expected.length * 8,
     ),

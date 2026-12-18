@@ -24,7 +24,7 @@ export type QueueCardData = {
 
 export type QueueCustomerPreview = {
   id: string;
-  userId: string;
+  userId?: string;
   projectId?: string;
   customerName: string;
   photoUrl: string | null;
