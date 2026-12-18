@@ -19,11 +19,9 @@ type QueueSummary = {
   cancelled: boolean;
 };
 
-type RecentlyServedQueue = {
+type RecentlyReceivedQueue = {
   id: string;
-  name: string;
-  service_id: string;
-  served_at: string;
+  created_at: string;
 };
 
 type ProjectDetailsSnapshot = {
@@ -31,7 +29,7 @@ type ProjectDetailsSnapshot = {
   services: ServicesRow[];
   subServices: ServiceSubRow[];
   queues: QueueSummary[];
-  recentlyServed: RecentlyServedQueue[];
+  recentlyReceived: RecentlyReceivedQueue[];
   queueWarning: boolean;
   activityWarning: boolean;
 };
@@ -270,7 +268,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       const serviceIds = serviceRows.map((service) => service.id);
       let subServices: ServiceSubRow[] = [];
       let queues: QueueSummary[] = [];
-      let recentlyServed: RecentlyServedQueue[] = [];
+      let recentlyReceived: RecentlyReceivedQueue[] = [];
       let hasQueueWarning = false;
       let hasActivityWarning = false;
 
@@ -292,13 +290,10 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .limit(5000),
           supabase
             .from("service_queues")
-            .select("id,name,service_id,served_at")
+            .select("id,created_at")
             .eq("project_id", projectId)
-            .eq("served", true)
-            .eq("cancelled", false)
-            .not("served_at", "is", null)
-            .gte("served_at", activityStart.toISOString())
-            .order("served_at", { ascending: false })
+            .gte("created_at", activityStart.toISOString())
+            .order("created_at", { ascending: false })
             .limit(1000),
         ]);
         if (subServiceResult.error) throw subServiceResult.error;
@@ -316,12 +311,12 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
         if (activityResult.error) {
           console.error(
-            "Could not load recently served queue activity:",
+            "Could not load recently received customer activity:",
             activityResult.error.message,
           );
           hasActivityWarning = true;
         } else {
-          recentlyServed = (activityResult.data ?? []) as RecentlyServedQueue[];
+          recentlyReceived = (activityResult.data ?? []) as RecentlyReceivedQueue[];
         }
       }
 
@@ -330,7 +325,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         services: serviceRows,
         subServices,
         queues,
-        recentlyServed,
+        recentlyReceived,
         queueWarning: hasQueueWarning,
         activityWarning: hasActivityWarning,
       };
@@ -707,7 +702,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const services = snapshot?.services ?? [];
   const subServices = snapshot?.subServices ?? [];
   const queues = snapshot?.queues ?? [];
-  const recentlyServed = snapshot?.recentlyServed ?? [];
+  const recentlyReceived = snapshot?.recentlyReceived ?? [];
 
   useEffect(() => {
     if (loading || !project || pendingJoinHandled.current) return;
@@ -765,9 +760,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       start.setHours(start.getHours() - (6 - index));
       const end = new Date(start);
       end.setHours(end.getHours() + 1);
-      const count = recentlyServed.filter((queue) => {
-        const servedAt = new Date(queue.served_at);
-        return servedAt >= start && servedAt < end;
+      const count = recentlyReceived.filter((queue) => {
+        const receivedAt = new Date(queue.created_at);
+        return receivedAt >= start && receivedAt < end;
       }).length;
 
       return {
@@ -776,7 +771,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         label: new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(start),
       };
     });
-  }, [recentlyServed]);
+  }, [recentlyReceived]);
   const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
   const activityPoints = activityBuckets.map((bucket, index) => ({
     ...bucket,
@@ -927,14 +922,14 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               id="recent-activity-heading"
               className="font-semibold text-slate-900 dark:text-white"
             >
-              Customers served
+              Customers received
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Hourly activity for the last 6 hours, including this hour
             </p>
           </div>
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {activityBuckets.reduce((total, bucket) => total + bucket.count, 0)} served
+            {activityBuckets.reduce((total, bucket) => total + bucket.count, 0)} received
           </span>
         </div>
         {activityWarning ? (
@@ -944,7 +939,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         ) : (
           <svg
             role="img"
-            aria-label={`Customers served by hour: ${activityBuckets
+            aria-label={`Customers received by hour: ${activityBuckets
               .map((bucket) => `${bucket.label}: ${bucket.count}`)
               .join(", ")}`}
             viewBox="0 0 700 220"
