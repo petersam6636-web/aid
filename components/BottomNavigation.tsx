@@ -44,7 +44,7 @@ export default function BottomNavigation() {
       : true;
 
   useEffect(() => {
-    if (pathname === "/indox") {
+    if (pathname === "/indox" || pathname === "/inbox") {
       return;
     }
 
@@ -84,6 +84,7 @@ export default function BottomNavigation() {
 
   if (
     pathname === "/indox" ||
+    pathname === "/inbox" ||
     hiddenRouteRoots.some((route) => isRouteOrChild(pathname, route))
   ) {
     return null;

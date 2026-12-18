@@ -194,7 +194,14 @@ function BusinessAvatar({
 export default function ChatPage() {
   const supabase = useMemo(() => createClient(), []);
   const pathname = usePathname();
-  const isCustomerInbox = pathname === "/indox";
+  const isCustomerInbox =
+    pathname === "/indox" || pathname === "/inbox";
+  const isInbox = isCustomerInbox || pathname === "/user/inbox";
+  const inboxHref = isCustomerInbox
+    ? pathname
+    : "/user/inbox";
+  const inboxHomeHref = isCustomerInbox ? "/home" : "/user/queue";
+  const inboxProfileHref = isCustomerInbox ? "/profile" : "/user/settings";
 
   // =========================================
   // MEMBER STATE
@@ -236,6 +243,7 @@ export default function ChatPage() {
   } | null>(null);
 
   const requestId = useRef(0);
+  const autoOpenedProjectId = useRef<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -474,7 +482,7 @@ export default function ChatPage() {
   // OPEN OR CREATE CONVERSATION
   // =========================================
 
-  const handleSelectMember = async (member: LinkedMember) => {
+  const handleSelectMember = useCallback(async (member: LinkedMember) => {
 
     // Track each selection to prevent old requests
     // from replacing a newer selected conversation.
@@ -607,7 +615,29 @@ export default function ChatPage() {
 
     }
 
-  };
+  }, [currentUserId, supabase]);
+
+  useEffect(() => {
+    if (loading) return;
+
+    const requestedProjectId = new URLSearchParams(window.location.search)
+      .get("project");
+    if (!requestedProjectId || autoOpenedProjectId.current === requestedProjectId) {
+      return;
+    }
+
+    const requestedMember = members.find(
+      (member) => member.project_id === requestedProjectId,
+    );
+    if (!requestedMember) return;
+
+    autoOpenedProjectId.current = requestedProjectId;
+    const timer = window.setTimeout(() => {
+      void handleSelectMember(requestedMember);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [handleSelectMember, loading, members]);
 
 
   // =========================================
@@ -667,7 +697,7 @@ export default function ChatPage() {
 
     <main
       className={
-        isCustomerInbox
+        isInbox
           ? "h-[100dvh] w-full overflow-hidden bg-slate-50 p-0 dark:bg-[#0B1220]"
           : "min-h-[calc(100dvh-72px)] bg-slate-50 p-0 dark:bg-[#0B1220] sm:p-4"
       }
@@ -675,7 +705,7 @@ export default function ChatPage() {
 
       <div
         className={`mx-auto flex overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] ${
-          isCustomerInbox
+          isInbox
             ? "h-full min-h-0 w-full max-w-none border-0 shadow-none"
             : "h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] sm:rounded-xl"
         }`}
@@ -700,14 +730,14 @@ export default function ChatPage() {
 
           {/* HEADER */}
 
-          {isCustomerInbox && (
+          {isInbox && (
             <UserHeader
               compact
               showBackButton
-              homeHref="/home"
+              homeHref={inboxHomeHref}
               searchAction={null}
-              inboxHref="/indox"
-              profileHref="/profile"
+              inboxHref={inboxHref}
+              profileHref={inboxProfileHref}
             />
           )}
 

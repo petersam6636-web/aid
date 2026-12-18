@@ -1,8 +1,7 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -19,12 +18,21 @@ type QueueSummary = {
   cancelled: boolean;
 };
 
+type RecentlyServedQueue = {
+  id: string;
+  name: string;
+  service_id: string;
+  served_at: string;
+};
+
 type ProjectDetailsSnapshot = {
   project: ProjectRow;
   services: ServicesRow[];
   subServices: ServiceSubRow[];
   queues: QueueSummary[];
+  recentlyServed: RecentlyServedQueue[];
   queueWarning: boolean;
+  activityWarning: boolean;
 };
 
 type QueueTicket = {
@@ -163,6 +171,7 @@ export function ProjectDetailsSkeleton() {
 
 export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const supabase = useMemo(() => createClient(), []);
   const { userId: appUserId, authReady } = useApp();
   const pendingJoinHandled = useRef(false);
@@ -175,6 +184,10 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [queueWarning, setQueueWarning] = useState(
     () => projectDetailsCache.get(projectId)?.snapshot.queueWarning ?? false,
   );
+  const [activityWarning, setActivityWarning] = useState(
+    () => projectDetailsCache.get(projectId)?.snapshot.activityWarning ?? false,
+  );
+  const [logoImageFailed, setLogoImageFailed] = useState(false);
   const [refreshWarning, setRefreshWarning] = useState("");
   const [error, setError] = useState("");
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
@@ -206,6 +219,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     if (cached) {
       setSnapshot(cached.snapshot);
       setQueueWarning(cached.snapshot.queueWarning);
+      setActivityWarning(cached.snapshot.activityWarning);
       setLoading(false);
       if (
         !forceRefresh &&
@@ -250,10 +264,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       const serviceIds = serviceRows.map((service) => service.id);
       let subServices: ServiceSubRow[] = [];
       let queues: QueueSummary[] = [];
+      let recentlyServed: RecentlyServedQueue[] = [];
       let hasQueueWarning = false;
+      let hasActivityWarning = false;
 
       if (serviceIds.length > 0) {
-        const [subServiceResult, queueResult] = await Promise.all([
+        const activityStart = new Date();
+        activityStart.setMinutes(0, 0, 0);
+        activityStart.setHours(activityStart.getHours() - 6);
+        const [subServiceResult, queueResult, activityResult] = await Promise.all([
           supabase
             .from("service_sub")
             .select("id,service_id,name,description,price,image_url,created_at,updated_at")
@@ -265,6 +284,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .in("service_id", serviceIds)
             .eq("cancelled", false)
             .limit(5000),
+          supabase
+            .from("service_queues")
+            .select("id,name,service_id,served_at")
+            .eq("project_id", projectId)
+            .eq("served", true)
+            .eq("cancelled", false)
+            .not("served_at", "is", null)
+            .gte("served_at", activityStart.toISOString())
+            .order("served_at", { ascending: false })
+            .limit(1000),
         ]);
         if (subServiceResult.error) throw subServiceResult.error;
         subServices = (subServiceResult.data ?? []) as unknown as ServiceSubRow[];
@@ -278,6 +307,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         } else {
           queues = (queueResult.data ?? []) as QueueSummary[];
         }
+
+        if (activityResult.error) {
+          console.error(
+            "Could not load recently served queue activity:",
+            activityResult.error.message,
+          );
+          hasActivityWarning = true;
+        } else {
+          recentlyServed = (activityResult.data ?? []) as RecentlyServedQueue[];
+        }
       }
 
       const nextSnapshot = {
@@ -285,7 +324,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         services: serviceRows,
         subServices,
         queues,
+        recentlyServed,
         queueWarning: hasQueueWarning,
+        activityWarning: hasActivityWarning,
       };
       projectDetailsCache.set(projectId, {
         snapshot: nextSnapshot,
@@ -293,6 +334,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       });
       setSnapshot(nextSnapshot);
       setQueueWarning(hasQueueWarning);
+      setActivityWarning(hasActivityWarning);
     } catch (loadError) {
       console.error("Project details loading error:", loadError);
       if (cached) {
@@ -578,6 +620,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const services = snapshot?.services ?? [];
   const subServices = snapshot?.subServices ?? [];
   const queues = snapshot?.queues ?? [];
+  const recentlyServed = snapshot?.recentlyServed ?? [];
+  const projectHref = pathname.startsWith("/queue/") ? "/queue" : "/home";
 
   useEffect(() => {
     if (loading || !project || pendingJoinHandled.current) return;
@@ -591,16 +635,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     );
     if (!requestedService) {
       setJoinError("That service is no longer available.");
-      router.replace(`/home/${encodeURIComponent(projectId)}`, { scroll: false });
+      router.replace(`${projectHref}/${encodeURIComponent(projectId)}`, { scroll: false });
       return;
     }
 
     void openQueueDialog(requestedService).then((opened) => {
       if (opened) {
-        router.replace(`/home/${encodeURIComponent(projectId)}`, { scroll: false });
+        router.replace(`${projectHref}/${encodeURIComponent(projectId)}`, { scroll: false });
       }
     });
-  }, [loading, openQueueDialog, project, projectId, router, services]);
+  }, [loading, openQueueDialog, project, projectHref, projectId, router, services]);
 
   const serviceStats = useMemo(() => {
     const stats = new Map<string, { waiting: number; served: number }>();
@@ -620,6 +664,28 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       ),
     [serviceStats],
   );
+  const activityBuckets = useMemo(() => {
+    const currentHour = new Date();
+    currentHour.setMinutes(0, 0, 0);
+
+    return Array.from({ length: 7 }, (_, index) => {
+      const start = new Date(currentHour);
+      start.setHours(start.getHours() - (6 - index));
+      const end = new Date(start);
+      end.setHours(end.getHours() + 1);
+      const count = recentlyServed.filter((queue) => {
+        const servedAt = new Date(queue.served_at);
+        return servedAt >= start && servedAt < end;
+      }).length;
+
+      return {
+        hour: start,
+        count,
+        label: new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(start),
+      };
+    });
+  }, [recentlyServed]);
+  const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
 
   if (loading) {
     return <ProjectDetailsSkeleton />;
@@ -629,7 +695,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     return (
       <main className="mx-auto min-h-[65vh] w-full max-w-3xl px-4 py-10 sm:px-6">
         <Link
-          href="/home"
+          href={projectHref}
           className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 dark:text-blue-300"
         >
           <ArrowLeft size={17} />
@@ -667,7 +733,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
       <Link
-        href="/home"
+        href={projectHref}
         className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition hover:text-blue-700 dark:text-slate-300 dark:hover:text-blue-300"
       >
         <ArrowLeft size={17} />
@@ -676,14 +742,12 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
         <div className="relative flex min-h-56 items-center justify-center bg-blue-50 dark:bg-slate-800 sm:min-h-72">
-          {logoUrl ? (
-            <Image
+          {logoUrl && !logoImageFailed ? (
+            <img
               src={logoUrl}
               alt={`${project.business_name} logo`}
-              fill
-              unoptimized
-              sizes="(max-width: 640px) 100vw, 896px"
-              className="object-cover"
+              onError={() => setLogoImageFailed(true)}
+              className="absolute inset-0 h-full w-full object-cover"
             />
           ) : (
             <Store size={56} className="text-blue-600 dark:text-blue-300" />
@@ -712,22 +776,98 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       <section
         aria-label="Current queue status"
-        className="mt-4 flex items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10"
+        className="mt-4 flex flex-col gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10 sm:flex-row sm:items-center sm:justify-between"
       >
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
-          <Users size={24} aria-hidden="true" />
+        <div className="flex items-center gap-4">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+            <Users size={24} aria-hidden="true" />
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
+              People waiting now
+            </p>
+            <p className="mt-0.5 text-3xl font-black leading-none text-slate-950 dark:text-white">
+              {totalWaiting}
+            </p>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              Choose a service below to join its queue.
+            </p>
+          </div>
         </div>
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
-            People waiting now
-          </p>
-          <p className="mt-0.5 text-3xl font-black leading-none text-slate-950 dark:text-white">
-            {totalWaiting}
-          </p>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Choose a service below to join its queue.
-          </p>
+        <div className="flex min-w-0 items-center gap-3 border-t border-blue-200 pt-4 dark:border-blue-500/30 sm:border-t-0 sm:border-l sm:pl-5 sm:pt-0">
+          {logoUrl && !logoImageFailed ? (
+            <img
+              src={logoUrl}
+              alt=""
+              onError={() => setLogoImageFailed(true)}
+              className="h-11 w-11 shrink-0 rounded-xl object-cover"
+            />
+          ) : (
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 dark:bg-[#111C2E] dark:text-blue-300">
+              <Store size={20} aria-hidden="true" />
+            </span>
+          )}
+          <span className="truncate font-semibold text-slate-900 dark:text-white">
+            {project.business_name}
+          </span>
         </div>
+      </section>
+
+      <section
+        aria-labelledby="recent-activity-heading"
+        className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-[#111C2E]"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2
+              id="recent-activity-heading"
+              className="font-semibold text-slate-900 dark:text-white"
+            >
+              Customers served
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Hourly activity for the last 6 hours, including this hour
+            </p>
+          </div>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {activityBuckets.reduce((total, bucket) => total + bucket.count, 0)} served
+          </span>
+        </div>
+        {activityWarning ? (
+          <p role="status" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
+            Recent activity could not be loaded.
+          </p>
+        ) : (
+          <div
+            role="img"
+            aria-label={`Customers served by hour: ${activityBuckets
+              .map((bucket) => `${bucket.label}: ${bucket.count}`)
+              .join(", ")}`}
+            className="mt-5 grid h-36 grid-cols-7 gap-2"
+          >
+            {activityBuckets.map((bucket) => (
+              <div
+                key={bucket.hour.toISOString()}
+                className="flex min-w-0 flex-col items-center justify-end gap-2"
+              >
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {bucket.count}
+                </span>
+                <div className="flex h-20 w-full items-end justify-center">
+                  <div
+                    className="w-full max-w-8 rounded-t-md bg-blue-600 transition-[height] dark:bg-blue-500"
+                    style={{
+                      height: `${Math.max(4, (bucket.count / activityPeak) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <span className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                  {bucket.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {refreshWarning && (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   Clock3,
   Copy,
@@ -53,6 +54,33 @@ function formatQueueDate(date: string) {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(date));
+}
+
+function QueueProjectAvatar({
+  src,
+  businessName,
+}: {
+  src: string | null;
+  businessName: string;
+}) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  if (!src || imageFailed) {
+    return (
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+        <Store size={21} aria-hidden="true" />
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={`${businessName} logo`}
+      onError={() => setImageFailed(true)}
+      className="h-12 w-12 shrink-0 rounded-xl object-cover"
+    />
+  );
 }
 
 export default function CustomerQueueRecords({
@@ -154,18 +182,28 @@ export default function CustomerQueueRecords({
             {content.description}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setLoading(true);
-            void loadRecords();
-          }}
-          disabled={loading}
-          aria-label="Refresh queue records"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
-        </button>
+        {mode === "codes" ? (
+          <Link
+            href="/settings"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+            Back
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              void loadRecords();
+            }}
+            disabled={loading}
+            aria-label="Refresh queue records"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+          </button>
+        )}
       </header>
 
       {!signedIn && !loading && (
@@ -257,17 +295,10 @@ export default function CustomerQueueRecords({
                 className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-[#111C2E] sm:p-5"
               >
                 <div className="flex items-start gap-3">
-                  {queue.project?.business_logo ? (
-                    <img
-                      src={queue.project.business_logo}
-                      alt=""
-                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-                      <Store size={21} aria-hidden="true" />
-                    </span>
-                  )}
+                  <QueueProjectAvatar
+                    src={queue.project?.business_logo ?? null}
+                    businessName={queue.project?.business_name ?? "Business"}
+                  />
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate font-semibold text-slate-900 dark:text-white">
                       {queue.project?.business_name ?? "Business"}
@@ -275,28 +306,38 @@ export default function CustomerQueueRecords({
                     <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
                       {queue.service?.service_name ?? "Service"}
                     </p>
-                    <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                      <Clock3 size={13} aria-hidden="true" />
-                      Joined {formatQueueDate(queue.created_at)}
-                    </p>
+                    {mode !== "codes" && (
+                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                        <Clock3 size={13} aria-hidden="true" />
+                        Joined {formatQueueDate(queue.created_at)}
+                      </p>
+                    )}
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      status === "Served"
-                        ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300"
-                        : status === "Cancelled"
-                          ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                          : status === "Called"
-                            ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-                            : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
-                    }`}
-                  >
-                    {status}
-                  </span>
+                  {mode !== "codes" && (
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                        status === "Served"
+                          ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300"
+                          : status === "Cancelled"
+                            ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            : status === "Called"
+                              ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                              : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+                      }`}
+                    >
+                      {status}
+                    </span>
+                  )}
                 </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {(mode === "active" || mode === "codes") && (
+                {(mode === "active" || mode === "codes") && (
+                  <div
+                    className={
+                      mode === "codes"
+                        ? "mt-3"
+                        : "mt-4 grid gap-3 sm:grid-cols-2"
+                    }
+                  >
                     <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-3 dark:bg-[#0B1220]">
                       <div>
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -306,62 +347,65 @@ export default function CustomerQueueRecords({
                           {queue.queue_code}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyQueueCode(queue.queue_code)}
-                        aria-label={`Copy queue code ${queue.queue_code}`}
-                        className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
-                      >
-                        {copiedCode === queue.queue_code ? (
-                          <Check size={15} aria-hidden="true" />
-                        ) : (
-                          <Copy size={15} aria-hidden="true" />
-                        )}
-                        {copiedCode === queue.queue_code ? "Copied" : "Copy"}
-                      </button>
+                      {mode === "active" && (
+                        <button
+                          type="button"
+                          onClick={() => void copyQueueCode(queue.queue_code)}
+                          aria-label={`Copy queue code ${queue.queue_code}`}
+                          className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          {copiedCode === queue.queue_code ? (
+                            <Check size={15} aria-hidden="true" />
+                          ) : (
+                            <Copy size={15} aria-hidden="true" />
+                          )}
+                          {copiedCode === queue.queue_code ? "Copied" : "Copy"}
+                        </button>
+                      )}
                     </div>
-                  )}
+                      {mode === "active" && !queue.called_at && (
+                        <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                            People waiting
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                            {queue.waitingCount}
+                          </p>
+                        </div>
+                      )}
+                  </div>
+                )}
 
-                  {mode === "active" && !queue.called_at && (
-                    <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                        People waiting
-                      </p>
-                      <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
-                        {queue.waitingCount}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {copiedCode === queue.queue_code && (
+                {mode === "active" && copiedCode === queue.queue_code && (
                   <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
                     Queue code copied.
                   </p>
                 )}
-                {copyError && copyErrorCode === queue.queue_code && (
+                {mode === "active" && copyError && copyErrorCode === queue.queue_code && (
                   <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
                     {copyError}
                   </p>
                 )}
 
-                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
-                  <Link
-                    href="/indox"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    <MessageCircle size={15} aria-hidden="true" />
-                    Chat with business
-                  </Link>
-                  {queue.project && (
+                {mode !== "codes" && (
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
                     <Link
-                      href={`/home/${encodeURIComponent(queue.project_id)}`}
-                      className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      href={`/indox?project=${encodeURIComponent(queue.project_id)}`}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
                     >
-                      View business
+                      <MessageCircle size={15} aria-hidden="true" />
+                      Chat with business
                     </Link>
-                  )}
-                </div>
+                    {queue.project && (
+                      <Link
+                        href={`/queue/${encodeURIComponent(queue.project_id)}`}
+                        className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        View business
+                      </Link>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

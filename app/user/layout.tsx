@@ -1,9 +1,8 @@
 import { Suspense } from "react";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import UserNavigation from "@/components/UserNavigation";
 import { UserWorkspaceProvider } from "@/components/UserWorkspaceProvider";
-import UserHeader from "@/components/ui/UserHeader";
+import UserWorkspaceChrome from "@/components/UserWorkspaceChrome";
 import { createClient } from "@/lib/supabase/server";
 
 function getMetadataText(
@@ -111,23 +110,13 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
 
   return (
     <UserWorkspaceProvider key={user.id} userId={user.id}>
-      <div className="flex min-h-screen">
-        <UserNavigation />
-        <div className="min-w-0 flex-1 lg:pl-64">
-          <UserHeader
-            profileImage={profileImage}
-            userName={userName}
-            userGender={userGender}
-            homeHref="/user/queue"
-            searchAction="/explore"
-            inboxHref="/user/inbox"
-            profileHref="/user/settings"
-          />
-          <div className="mx-auto w-full max-w-[1600px] px-2.5 pb-28 sm:px-4 lg:px-6 lg:pb-10">
-            {children}
-          </div>
-        </div>
-      </div>
+      <UserWorkspaceChrome
+        profileImage={profileImage}
+        userName={userName}
+        userGender={userGender}
+      >
+        {children}
+      </UserWorkspaceChrome>
     </UserWorkspaceProvider>
   );
 }
