@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { hashQueuePin } from "@/lib/queue/pin";
 import { useApp } from "@/lib/useApp";
 import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
 
@@ -42,7 +43,6 @@ type QueueTicket = {
 };
 
 const PROJECT_DETAILS_CACHE_TTL_MS = 30_000;
-const PIN_HASH_ITERATIONS = 120_000;
 const projectDetailsCache = new Map<
   string,
   { snapshot: ProjectDetailsSnapshot; cachedAt: number }
@@ -63,10 +63,6 @@ function generateSixDigitCode(): string {
   }
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "object" && error !== null) {
@@ -84,31 +80,6 @@ function getErrorMessage(error: unknown, fallback: string): string {
     if (parts.length > 0) return `${parts.join(" ")}${code}`;
   }
   return fallback;
-}
-
-async function hashPin(pin: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(pin),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt,
-      iterations: PIN_HASH_ITERATIONS,
-    },
-    key,
-    256,
-  );
-
-  return `pbkdf2_sha256$${PIN_HASH_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(
-    new Uint8Array(bits),
-  )}`;
 }
 
 function formatPrice(price: number | null): string {
@@ -466,7 +437,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         return false;
       }
 
-      if (authReady && !appUserId) {
+      if (!appUserId) {
         const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
         router.push(`/register?next=${encodeURIComponent(next)}`);
         return false;
@@ -474,46 +445,25 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       setCheckingJoinAuth(true);
       try {
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
-        if (authError) throw authError;
-
-        if (!user) {
-          const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
-          router.push(`/register?next=${encodeURIComponent(next)}`);
-          return false;
-        }
-
         const { data: roleData, error: roleError } = await supabase
           .from("roles")
           .select("user_name")
-          .eq("user_id", user.id)
+          .eq("user_id", appUserId)
           .maybeSingle();
         if (roleError) {
           console.error("Could not load the customer profile name:", roleError.message);
         }
 
-        const metadata = user.user_metadata;
-        const metadataName = ["full_name", "name", "display_name"]
-          .map((key) => metadata[key])
-          .find(
-            (value): value is string =>
-              typeof value === "string" && value.trim().length > 0,
-          )
-          ?.trim();
-        const emailName = user.email?.split("@")[0] ?? "";
-        setCustomerName(roleData?.user_name?.trim() || metadataName || emailName);
+        setCustomerName(roleData?.user_name?.trim() || "");
         setCustomerPin("");
         setSelectedService(service);
         return true;
-      } catch (authError) {
-        console.error("Could not verify the customer before joining:", authError);
+      } catch (profileError) {
+        console.error("Could not load the customer profile:", profileError);
         setJoinError(
-          authError instanceof Error
-            ? authError.message
-            : "Your account could not be verified. Please try again.",
+          profileError instanceof Error
+            ? profileError.message
+            : "Your profile could not be loaded. Please try again.",
         );
         return false;
       } finally {
@@ -554,13 +504,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setSubmittingJoin(true);
       setJoinError("");
       try {
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
-        if (authError) throw authError;
-
-        if (!user) {
+        if (!appUserId) {
           const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(selectedService.id)}`;
           router.push(`/register?next=${encodeURIComponent(next)}`);
           return;
@@ -569,7 +513,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         const { data: activeQueue, error: activeQueueError } = await supabase
           .from("service_queues")
           .select("queue_code,service_id")
-          .eq("user_id", user.id)
+          .eq("user_id", appUserId)
           .eq("project_id", projectId)
           .eq("served", false)
           .eq("cancelled", false)
@@ -578,7 +522,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         if (activeQueueError) throw activeQueueError;
 
         if (activeQueue) {
-          const linkWarning = await ensureProjectLink(user.id);
+          const linkWarning = await ensureProjectLink(appUserId);
           setHasActiveProjectQueue(true);
           setCopiedQueueCode(false);
           setQueueCodeCopyError("");
@@ -595,7 +539,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           return;
         }
 
-        const pinHash = await hashPin(customerPin);
+        const pinHash = await hashQueuePin(customerPin);
         let queueEntry: { id: string; queue_code: string } | null = null;
 
         for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -612,7 +556,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           const { data: insertedQueue, error: insertError } = await supabase
             .from("service_queues")
             .insert({
-              user_id: user.id,
+              user_id: appUserId,
               name: trimmedName,
               project_id: projectId,
               service_id: selectedService.id,
@@ -637,7 +581,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           throw new Error("A unique queue code could not be generated. Please retry.");
         }
 
-        const linkWarning = await ensureProjectLink(user.id);
+        const linkWarning = await ensureProjectLink(appUserId);
         setHasActiveProjectQueue(true);
         const currentSnapshot =
           projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
@@ -647,7 +591,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             queues: [
               ...currentSnapshot.queues,
               {
-                user_id: user.id,
+                user_id: appUserId,
                 service_id: selectedService.id,
                 served: false,
                 cancelled: false,
@@ -685,6 +629,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
+      appUserId,
       customerName,
       ensureProjectLink,
       projectId,

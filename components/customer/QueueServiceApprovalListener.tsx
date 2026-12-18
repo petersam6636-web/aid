@@ -9,7 +9,9 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { normalizeQueueName, verifyQueuePin } from "@/lib/queue/pin";
 import { createClient } from "@/lib/supabase/client";
+import { useApp } from "@/lib/useApp";
 import type {
   QueueServiceRequestsRow,
   ServiceQueue,
@@ -17,7 +19,7 @@ import type {
 
 type ActiveQueue = Pick<
   ServiceQueue,
-  "id" | "name" | "queue_code" | "project_id" | "service_id"
+  "id" | "name" | "queue_code" | "pin_hash" | "project_id" | "service_id"
 >;
 
 type QueueCodeOption = {
@@ -36,7 +38,8 @@ type ApprovalPrompt = {
 
 export default function QueueServiceApprovalListener() {
   const supabase = useMemo(() => createClient(), []);
-  const [userId, setUserId] = useState<string | null>(null);
+  const { userId: appUserId, authReady } = useApp();
+  const userId = authReady ? appUserId : "";
   const [prompts, setPrompts] = useState<ApprovalPrompt[]>([]);
   const [queueCodes, setQueueCodes] = useState<QueueCodeOption[]>([]);
   const [selectedCode, setSelectedCode] = useState("");
@@ -47,30 +50,6 @@ export default function QueueServiceApprovalListener() {
   const [error, setError] = useState<string | null>(null);
   const [completionMessage, setCompletionMessage] = useState<string | null>(null);
   const completionTimer = useRef<number | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setUserId(session?.user.id ?? null);
-    });
-
-    void supabase.auth.getUser().then(({ data, error: authError }) => {
-      if (!active) return;
-      if (authError) {
-        console.error("Could not read the customer session for queue approval:", authError);
-        setUserId(null);
-        return;
-      }
-      setUserId(data.user?.id ?? null);
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, [supabase]);
 
   const loadPrompts = useCallback(async () => {
     if (!userId) return;
@@ -85,7 +64,7 @@ export default function QueueServiceApprovalListener() {
 
       const { data: queueRows, error: queueError } = await supabase
         .from("service_queues")
-        .select("id,name,queue_code,project_id,service_id")
+        .select("id,name,queue_code,pin_hash,project_id,service_id")
         .eq("user_id", userId)
         .eq("served", false)
         .eq("cancelled", false)
@@ -170,7 +149,7 @@ export default function QueueServiceApprovalListener() {
   }, [supabase, userId]);
 
   useEffect(() => {
-    if (!userId) {
+    if (!authReady || !userId) {
       setPrompts([]);
       setQueueCodes([]);
       return;
@@ -198,7 +177,7 @@ export default function QueueServiceApprovalListener() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [loadPrompts, supabase, userId]);
+  }, [authReady, loadPrompts, supabase, userId]);
 
   useEffect(() => {
     const prompt = prompts[0];
@@ -238,21 +217,24 @@ export default function QueueServiceApprovalListener() {
     setResponding(true);
     setError(null);
     try {
-      const { error: responseError } = await supabase.functions.invoke(
-        "queue-service-approval",
+      if (prompt.request.customer_id !== userId) {
+        throw new Error("This service request is no longer available.");
+      }
+      if (
+        approve &&
+        (selectedCode !== prompt.queue.queue_code ||
+          normalizeQueueName(customerName) !== normalizeQueueName(prompt.queue.name) ||
+          !(await verifyQueuePin(pin, prompt.queue.pin_hash)))
+      ) {
+        throw new Error("The name, PIN or queue code does not match.");
+      }
+
+      const { error: responseError } = await supabase.rpc(
+        "complete_queue_service_request",
         {
-          body: {
-            action: "respond",
-            requestId: prompt.request.id,
-            approve,
-            ...(approve
-              ? {
-                  customerName,
-                  pin,
-                  queueCode: selectedCode,
-                }
-              : {}),
-          },
+          p_request_id: prompt.request.id,
+          p_customer_id: userId,
+          p_approved: approve,
         },
       );
       if (responseError) throw responseError;

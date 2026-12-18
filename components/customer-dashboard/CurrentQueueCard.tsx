@@ -18,7 +18,9 @@ import {
 } from "lucide-react";
 
 import DashboardCard from "./DashboardCard";
+import { normalizeQueueName, verifyQueuePin } from "@/lib/queue/pin";
 import { createClient } from "@/lib/supabase/client";
+import { useApp } from "@/lib/useApp";
 import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview } from "./types";
 
@@ -27,10 +29,6 @@ type Props = {
   loading: boolean;
   error: string | null;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -187,6 +185,7 @@ export default function CurrentQueueCard({
   error,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
+  const { userId } = useApp();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
@@ -303,13 +302,40 @@ export default function CurrentQueueCard({
     setRequestingQueueId(customer.id);
     setActionFeedback(null);
     try {
-      const { data, error: requestError } = await supabase.functions.invoke(
-        "queue-service-approval",
-        { body: { action: "request", queueId: customer.id } },
-      );
-      if (requestError) throw requestError;
-      if (!isRecord(data) || data.status !== "pending") {
-        throw new Error("The approval request could not be confirmed.");
+      if (!userId || !customer.projectId) {
+        throw new Error("The business account or project could not be confirmed.");
+      }
+
+      const { data: existingRequest, error: lookupError } = await supabase
+        .from("queue_service_requests")
+        .select("id")
+        .eq("queue_id", customer.id)
+        .eq("status", "pending")
+        .maybeSingle();
+      if (lookupError) throw lookupError;
+
+      if (!existingRequest) {
+        const { error: insertError } = await supabase
+          .from("queue_service_requests")
+          .insert({
+            queue_id: customer.id,
+            project_id: customer.projectId,
+            customer_id: customer.userId,
+            owner_id: userId,
+          });
+        if (insertError?.code === "23505") {
+          const { data: concurrentRequest, error: concurrentLookupError } =
+            await supabase
+              .from("queue_service_requests")
+              .select("id")
+              .eq("queue_id", customer.id)
+              .eq("status", "pending")
+              .maybeSingle();
+          if (concurrentLookupError) throw concurrentLookupError;
+          if (!concurrentRequest) throw insertError;
+        } else if (insertError) {
+          throw insertError;
+        }
       }
 
       setRequestStatuses((previous) => ({
@@ -348,19 +374,39 @@ export default function CurrentQueueCard({
     setManualBusy(true);
     setManualError(null);
     try {
-      const { error: serveError } = await supabase.functions.invoke(
-        "queue-service-approval",
-        {
-          body: {
-            action: "manual_serve",
-            queueId: manualCustomer.id,
-            customerName: manualName,
-            pin: manualPin,
-            queueCode: manualQueueCode,
-          },
-        },
-      );
+      const { data: queue, error: queueError } = await supabase
+        .from("service_queues")
+        .select("id,name,queue_code,pin_hash,userMode,served,cancelled")
+        .eq("id", manualCustomer.id)
+        .eq("project_id", manualCustomer.projectId ?? "")
+        .maybeSingle();
+      if (queueError) throw queueError;
+      if (!queue || queue.userMode !== "phoneless") {
+        throw new Error("This queue entry is unavailable for in-person verification.");
+      }
+      if (
+        queue.served ||
+        queue.cancelled ||
+        queue.queue_code !== manualQueueCode ||
+        normalizeQueueName(queue.name) !== normalizeQueueName(manualName) ||
+        !(await verifyQueuePin(manualPin, queue.pin_hash))
+      ) {
+        throw new Error("The name, PIN or queue code does not match.");
+      }
+
+      const { data: updatedQueue, error: serveError } = await supabase
+        .from("service_queues")
+        .update({ served: true, served_at: new Date().toISOString() })
+        .eq("id", queue.id)
+        .eq("served", false)
+        .eq("cancelled", false)
+        .select("id")
+        .maybeSingle();
       if (serveError) throw serveError;
+      if (!updatedQueue) {
+        throw new Error("This queue entry is no longer active.");
+      }
+
       setManualCustomer(null);
       setActionFeedback({
         type: "success",

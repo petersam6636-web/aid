@@ -746,6 +746,7 @@ export default function CustomerDashboardLive() {
           : "waiting";
         return {
           id: person.id,
+          userId: person.user_id,
           projectId: person.project_id,
           customerName: customer?.user_name || person.name || "Customer",
           photoUrl: customer?.photo ?? null,
