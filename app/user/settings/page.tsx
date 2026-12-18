@@ -7,6 +7,7 @@ import { LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { useApp } from "@/lib/useApp";
 import type { ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
+import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 
 const themeOptions: {
   value: ThemePreference;
@@ -94,6 +95,8 @@ export default function UserSettingsPage() {
             })}
           </div>
         </section>
+
+        <ChatPreferencesSettings />
 
         {signOutError && (
           <p

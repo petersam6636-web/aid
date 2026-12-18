@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, KeyRound, UserRound } from "lucide-react";
 import CustomerAuthGate from "@/components/customer/CustomerAuthGate";
+import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 
 const settingsLinks = [
   {
@@ -27,6 +28,8 @@ export default function CustomerSettingsPage() {
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           Manage your queue details and account preferences.
         </p>
+
+        <ChatPreferencesSettings />
 
         <div className="mt-6 space-y-3">
           {settingsLinks.map(({ href, title, description, icon: Icon }) => (

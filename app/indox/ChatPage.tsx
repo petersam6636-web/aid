@@ -5,19 +5,25 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useOptimistic,
   useRef,
   useState,
+  useTransition,
 } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import {
   ArrowLeft,
+  Download,
+  FileText,
+  Image as ImageIcon,
   MessageCircle,
   Search,
-  MoreHorizontal,
+  Paperclip,
   Send,
   Trash2,
+  X,
   Store,
   MapPin,
   LoaderCircle,
@@ -32,50 +38,50 @@ import {
   getLinkedMembers,
   type LinkedMember,
 } from "@/lib/chat/linked-members";
+import { playReceiveSound, playSendSound, unlockChatSounds } from "@/lib/chat/chat-sounds";
+import {
+  getChatPreferences,
+  subscribeToChatPreferences,
+  type ChatPreferences,
+} from "@/lib/chat/preferences";
 import type { ChatMessage, Json, OpenChatResponse } from "@/types";
 
+type MessageAttachment = {
+  name: string;
+  url: string | null;
+  path: string | null;
+  type: string;
+  size: number;
+  pending: boolean;
+};
+
+type ConversationSummary = {
+  unreadCount: number;
+  lastMessage: string;
+  lastMessageAt: string | null;
+};
+
+type OptimisticMessageAction =
+  | { type: "add"; message: ChatMessage }
+  | { type: "remove"; messageId: string };
+
+const MAX_CHAT_FILES = 10;
 
 function isJsonRecord(
-  value: Json,
+  value: unknown,
 ): value is { [key: string]: Json | undefined } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readString(value: Json | undefined): string | null {
+function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-function readNullableString(value: Json | undefined): string | null {
+function readNullableString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function readLinkedMember(value: Json): LinkedMember | null {
-  if (!isJsonRecord(value)) return null;
-
-  const userId = readString(value.user_id);
-  const projectId = readString(value.project_id);
-  const businessName = readString(value.business_name);
-  const linkedAt = readString(value.linked_at);
-  if (!userId || !projectId || !businessName || !linkedAt) return null;
-
-  return {
-    user_id: userId,
-    project_id: projectId,
-    business_name: businessName,
-    business_logo: readNullableString(value.business_logo),
-    category: readString(value.category) ?? "Business",
-    service_name: readNullableString(value.service_name),
-    description: readNullableString(value.description),
-    city: readNullableString(value.city),
-    town: readNullableString(value.town),
-    suburb: readNullableString(value.suburb),
-    country: readNullableString(value.country),
-    conversation_id: readNullableString(value.conversation_id),
-    linked_at: linkedAt,
-  };
-}
-
-function readChatMessage(value: Json): ChatMessage | null {
+function readChatMessage(value: unknown): ChatMessage | null {
   if (!isJsonRecord(value)) return null;
 
   const id = readString(value.id);
@@ -105,11 +111,17 @@ function readChatMessage(value: Json): ChatMessage | null {
   };
 }
 
-function readOpenChatResponse(value: Json): OpenChatResponse | null {
+function readOpenChatResponse(value: unknown): OpenChatResponse | null {
   if (!isJsonRecord(value)) return null;
 
   const conversationId = readString(value.conversation_id);
-  if (!conversationId || !Array.isArray(value.messages)) return null;
+  if (
+    !conversationId ||
+    !Array.isArray(value.messages) ||
+    !value.messages.every((message) => message === null || isJsonRecord(message))
+  ) {
+    return null;
+  }
 
   return {
     conversation_id: conversationId,
@@ -117,6 +129,110 @@ function readOpenChatResponse(value: Json): OpenChatResponse | null {
       const parsed = readChatMessage(message);
       return parsed ? [parsed] : [];
     }),
+  };
+}
+
+function readMessageAttachments(value: Json | null): MessageAttachment[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!isJsonRecord(item)) return [];
+    const name = readString(item.name);
+    if (!name) return [];
+    return [{
+      name,
+      url: readNullableString(item.url),
+      path: readNullableString(item.path),
+      type: readString(item.type) ?? "application/octet-stream",
+      size: typeof item.size === "number" ? item.size : 0,
+      pending: item.pending === true,
+    }];
+  });
+}
+
+function getMessagePreview(message: ChatMessage): string {
+  if (message.content?.trim()) return message.content.trim();
+  const attachments = readMessageAttachments(message.attachments);
+  if (attachments.some((attachment) => attachment.type.startsWith("image/"))) {
+    return "Photo";
+  }
+  return attachments.length > 0 ? "Sent an attachment" : "";
+}
+
+async function loadConversationSummaries(
+  supabase: ReturnType<typeof createClient>,
+  members: LinkedMember[],
+  userId: string,
+  visibilityColumn: "user_deleted" | "link_deleted",
+): Promise<Record<string, ConversationSummary>> {
+  const conversationIds = [
+    ...new Set(
+      members.flatMap((member) =>
+        member.conversation_id ? [member.conversation_id] : [],
+      ),
+    ),
+  ];
+
+  const summaries = await Promise.all(
+    conversationIds.map(async (conversationId) => {
+      const [lastMessageResult, unreadResult] = await Promise.all([
+        supabase
+          .from("messages")
+          .select("id,conversation_id,sender_id,content,is_read,attachments,user_deleted,link_deleted,created_at")
+          .eq("conversation_id", conversationId)
+          .eq(visibilityColumn, false)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .eq("conversation_id", conversationId)
+          .neq("sender_id", userId)
+          .eq("is_read", false)
+          .eq(visibilityColumn, false),
+      ]);
+      if (lastMessageResult.error) throw lastMessageResult.error;
+      if (unreadResult.error) throw unreadResult.error;
+
+      const message = lastMessageResult.data
+        ? readChatMessage(lastMessageResult.data)
+        : null;
+      return [
+        conversationId,
+        {
+          unreadCount: unreadResult.count ?? 0,
+          lastMessage: message ? getMessagePreview(message) : "",
+          lastMessageAt: message?.created_at ?? null,
+        },
+      ] as const;
+    }),
+  );
+
+  return Object.fromEntries(summaries);
+}
+
+async function uploadChatFile(
+  supabase: ReturnType<typeof createClient>,
+  file: File,
+  conversationId: string,
+  userId: string,
+): Promise<MessageAttachment> {
+  const safeName = file.name.replace(/[^\w.-]/g, "_");
+  const path = `chat/${conversationId}/${userId}/${crypto.randomUUID()}-${safeName}`;
+  const { error } = await supabase.storage.from("attachments").upload(path, file, {
+    contentType: file.type || "application/octet-stream",
+    upsert: false,
+  });
+  if (error) throw error;
+
+  const { data } = supabase.storage.from("attachments").getPublicUrl(path);
+  return {
+    name: file.name,
+    url: data.publicUrl,
+    path,
+    type: file.type || "application/octet-stream",
+    size: file.size,
+    pending: false,
   };
 }
 
@@ -199,7 +315,7 @@ export default function ChatPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [businessProjectId, setBusinessProjectId] = useState<string | null>(null);
 
-  const [selectedProjectId, setSelectedProjectId] =
+  const [selectedMemberUserId, setSelectedMemberUserId] =
     useState<string | null>(null);
 
   const [search, setSearch] = useState("");
@@ -218,6 +334,23 @@ export default function ChatPage() {
     useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [optimisticMessages, updateOptimisticMessages] = useOptimistic(
+    messages,
+    (current, action: OptimisticMessageAction) => {
+      if (action.type === "remove") {
+        return current.filter((message) => message.id !== action.messageId);
+      }
+      if (current.some((message) => message.id === action.message.id)) {
+        return current;
+      }
+      return [...current, action.message].sort(
+        (left, right) =>
+          new Date(left.created_at).getTime() -
+          new Date(right.created_at).getTime(),
+      );
+    },
+  );
+  const [, startTransition] = useTransition();
 
   const [chatLoading, setChatLoading] = useState(false);
 
@@ -225,12 +358,15 @@ export default function ChatPage() {
   const [messageDraft, setMessageDraft] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [messageSummaries, setMessageSummaries] = useState<
+    Record<string, ConversationSummary>
+  >({});
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [chatPreferences, setChatPreferences] =
+    useState<ChatPreferences>(() => getChatPreferences());
   const [openMessageActionsId, setOpenMessageActionsId] = useState<string | null>(null);
-  const [messageDeletion, setMessageDeletion] = useState<{
-    messageId: string;
-    permanently: boolean;
-  } | null>(null);
-  const [deletingMessage, setDeletingMessage] = useState(false);
   const [deleteMessageError, setDeleteMessageError] = useState<string | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
@@ -244,10 +380,14 @@ export default function ChatPage() {
   const requestId = useRef(0);
   const autoOpenedProjectId = useRef<string | null>(null);
   const refreshedConversationKey = useRef<string | null>(null);
+  const selectedConversationIdRef = useRef<string | null>(null);
+  const realtimeMessageIds = useRef(new Set<string>());
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const longPressTimer = useRef<number | null>(null);
+  const summaryRequestId = useRef(0);
 
   useEffect(
     () => () => {
@@ -260,11 +400,152 @@ export default function ChatPage() {
 
   const visibleMessages = useMemo(
     () =>
-      messages.filter(
+      optimisticMessages.filter(
         (message) => message[messageVisibilityColumn] !== true,
       ),
-    [messageVisibilityColumn, messages],
+    [messageVisibilityColumn, optimisticMessages],
   );
+
+  useEffect(() => {
+    const syncPreferences = () => setChatPreferences(getChatPreferences());
+    syncPreferences();
+    return subscribeToChatPreferences(syncPreferences);
+  }, []);
+
+  useEffect(() => {
+    selectedConversationIdRef.current = conversationId;
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!currentUserId || members.length === 0) return;
+    const conversationIds = [
+      ...new Set(
+        members.flatMap((member) =>
+          member.conversation_id ? [member.conversation_id] : [],
+        ),
+      ),
+    ];
+    if (conversationIds.length === 0) return;
+
+    const channels = conversationIds.map((id) =>
+      supabase
+        .channel(`chat-messages:${currentUserId}:${id}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "messages",
+            filter: `conversation_id=eq.${id}`,
+          },
+          (payload) => {
+            const message = readChatMessage(payload.new);
+            if (!message) return;
+
+            if (payload.eventType === "INSERT") {
+              if (realtimeMessageIds.current.has(message.id)) return;
+              realtimeMessageIds.current.add(message.id);
+              if (realtimeMessageIds.current.size > 500) {
+                const oldestId = realtimeMessageIds.current.values().next().value;
+                if (oldestId) realtimeMessageIds.current.delete(oldestId);
+              }
+
+              if (message[messageVisibilityColumn] === true) return;
+              const isSelected =
+                selectedConversationIdRef.current === message.conversation_id;
+              const isIncoming = message.sender_id !== currentUserId;
+              const shownMessage =
+                isIncoming && isSelected
+                  ? { ...message, is_read: true }
+                  : message;
+
+              if (isSelected) {
+                setMessages((previous) =>
+                  previous.some((item) => item.id === message.id)
+                    ? previous
+                    : [...previous, shownMessage].sort(
+                        (left, right) =>
+                          new Date(left.created_at).getTime() -
+                          new Date(right.created_at).getTime(),
+                      ),
+                );
+              }
+
+              if (isIncoming && isSelected && !message.is_read) {
+                void supabase
+                  .from("messages")
+                  .update({ is_read: true })
+                  .eq("id", message.id)
+                  .then(({ error: markReadError }) => {
+                    if (markReadError) {
+                      console.error(
+                        "Could not mark incoming chat message as read:",
+                        markReadError,
+                      );
+                    }
+                  });
+              }
+
+              setMessageSummaries((previous) => ({
+                ...previous,
+                [message.conversation_id]: {
+                  unreadCount: isIncoming
+                    ? isSelected
+                      ? 0
+                      : (previous[message.conversation_id]?.unreadCount ?? 0) + 1
+                    : previous[message.conversation_id]?.unreadCount ?? 0,
+                  lastMessage: getMessagePreview(message),
+                  lastMessageAt: message.created_at,
+                },
+              }));
+              if (isIncoming) {
+                void unlockChatSounds().then(playReceiveSound);
+              }
+              window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+              return;
+            }
+
+            if (payload.eventType === "UPDATE") {
+              if (message[messageVisibilityColumn] === true) {
+                setMessages((previous) =>
+                  previous.filter((item) => item.id !== message.id),
+                );
+              } else {
+                setMessages((previous) =>
+                  previous.map((item) =>
+                    item.id === message.id ? message : item,
+                  ),
+                );
+              }
+
+              void loadConversationSummaries(
+                supabase,
+                members,
+                currentUserId,
+                messageVisibilityColumn,
+              )
+                .then(setMessageSummaries)
+                .catch((summaryError: unknown) => {
+                  console.error("Could not refresh chat unread counts:", summaryError);
+                });
+              window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+            }
+          },
+        )
+        .subscribe(),
+    );
+
+    return () => {
+      channels.forEach((channel) => {
+        void supabase.removeChannel(channel);
+      });
+    };
+  }, [
+    currentUserId,
+    members,
+    messageVisibilityColumn,
+    supabase,
+  ]);
 
 
   // =========================================
@@ -286,6 +567,7 @@ export default function ChatPage() {
         setCurrentUserId(null);
         setBusinessProjectId(null);
         setMembers([]);
+        setMessageSummaries({});
         setAuthRequired(true);
         return;
       }
@@ -300,6 +582,7 @@ export default function ChatPage() {
         setCurrentUserId(null);
         setBusinessProjectId(null);
         setMembers([]);
+        setMessageSummaries({});
         setAuthRequired(true);
         return;
       }
@@ -307,10 +590,13 @@ export default function ChatPage() {
       setAuthRequired(false);
       setCurrentUserId(authData.user.id);
 
+      let loadedMembers: LinkedMember[];
       if (isCustomerInbox) {
         setBusinessProjectId(null);
-        setMembers(
-          await getLinkedMembers(supabase, authData.user.id, forceRefresh),
+        loadedMembers = await getLinkedMembers(
+          supabase,
+          authData.user.id,
+          forceRefresh,
         );
       } else {
         const { data: project, error: projectError } = await supabase
@@ -323,15 +609,30 @@ export default function ChatPage() {
           throw new Error("The business project could not be found.");
         }
         setBusinessProjectId(project.id);
-        setMembers(
-          await getProjectMembers(
-            supabase,
-            authData.user.id,
-            project.id,
-            forceRefresh,
-          ),
+        loadedMembers = await getProjectMembers(
+          supabase,
+          authData.user.id,
+          project.id,
+          forceRefresh,
         );
       }
+      setMembers(loadedMembers);
+      setMessageSummaries({});
+      const request = ++summaryRequestId.current;
+      void loadConversationSummaries(
+        supabase,
+        loadedMembers,
+        authData.user.id,
+        messageVisibilityColumn,
+      )
+        .then((summaries) => {
+          if (summaryRequestId.current === request) {
+            setMessageSummaries(summaries);
+          }
+        })
+        .catch((summaryError: unknown) => {
+          console.error("Could not load inbox message previews:", summaryError);
+        });
     } catch (fetchError) {
       setAuthRequired(false);
       console.error("Could not load linked chat members:", fetchError);
@@ -341,10 +642,11 @@ export default function ChatPage() {
           : "Could not load your connected businesses.",
       );
       setMembers([]);
+      setMessageSummaries({});
     } finally {
       setLoading(false);
     }
-  }, [isCustomerInbox, supabase]);
+  }, [isCustomerInbox, messageVisibilityColumn, supabase]);
 
 
   // =========================================
@@ -355,75 +657,58 @@ export default function ChatPage() {
     void fetchMembers();
   }, [fetchMembers]);
 
-  useEffect(() => {
-    if (!isInbox || !currentUserId) return;
-
-    let active = true;
-    const markAllIncomingAsRead = async () => {
-      const { data: membershipRows, error: membershipsError } = await supabase
-        .from("conversation_members")
-        .select("conversation_id")
-        .eq("user_id", currentUserId);
-      if (membershipsError) throw membershipsError;
-
-      const conversationIds = [
-        ...new Set((membershipRows ?? []).map((row) => row.conversation_id)),
-      ];
-      if (conversationIds.length > 0) {
-        const { error: updateError } = await supabase
-          .from("messages")
-          .update({ is_read: true })
-          .in("conversation_id", conversationIds)
-          .neq("sender_id", currentUserId)
-          .eq(messageVisibilityColumn, false)
-          .eq("is_read", false);
-        if (updateError) throw updateError;
-      }
-
-      if (active) {
-        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-      }
-    };
-
-    void markAllIncomingAsRead().catch((readError: unknown) => {
-      console.error("Could not mark inbox messages as read:", readError);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [currentUserId, isInbox, messageVisibilityColumn, supabase]);
-
-
   // =========================================
   // FILTER BUSINESSES
   // =========================================
 
   const filteredMembers = useMemo(() => {
     const query = search.trim().toLowerCase();
+    return members
+      .filter((member) => {
+        const summary = member.conversation_id
+          ? messageSummaries[member.conversation_id]
+          : undefined;
+        if (unreadOnly && (!summary || summary.unreadCount === 0)) {
+          return false;
+        }
+        if (!query) return true;
 
-    if (!query) return members;
+        const location = [
+          member.city,
+          member.town,
+          member.suburb,
+          member.country,
+        ]
+          .filter(Boolean)
+          .join(" ");
 
-    return members.filter((member) => {
-
-      const location = [
-        member.city,
-        member.town,
-        member.suburb,
-        member.country,
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      return (
-        member.business_name?.toLowerCase().includes(query) ||
-        member.category?.toLowerCase().includes(query) ||
-        member.description?.toLowerCase().includes(query) ||
-        location.toLowerCase().includes(query)
-      );
-
-    });
-  }, [members, search]);
+        return (
+          member.business_name?.toLowerCase().includes(query) ||
+          member.category?.toLowerCase().includes(query) ||
+          member.description?.toLowerCase().includes(query) ||
+          location.toLowerCase().includes(query) ||
+          summary?.lastMessage.toLowerCase().includes(query)
+        );
+      })
+      .sort((left, right) => {
+        const leftSummary = left.conversation_id
+          ? messageSummaries[left.conversation_id]
+          : undefined;
+        const rightSummary = right.conversation_id
+          ? messageSummaries[right.conversation_id]
+          : undefined;
+        const leftTimestamp = leftSummary?.lastMessageAt ?? left.linked_at;
+        const rightTimestamp = rightSummary?.lastMessageAt ?? right.linked_at;
+        return new Date(rightTimestamp).getTime() - new Date(leftTimestamp).getTime();
+      });
+  }, [members, messageSummaries, search, unreadOnly]);
+  const unreadConversationCount = useMemo(
+    () =>
+      Object.values(messageSummaries).filter(
+        (summary) => summary.unreadCount > 0,
+      ).length,
+    [messageSummaries],
+  );
 
 
   // =========================================
@@ -432,25 +717,36 @@ export default function ChatPage() {
 
   const selectedMember = useMemo(() => {
     return members.find(
-      (member) => member.project_id === selectedProjectId
+      (member) => member.user_id === selectedMemberUserId
     ) ?? null;
-  }, [members, selectedProjectId]);
+  }, [members, selectedMemberUserId]);
   const selectedPresence =
     presenceSnapshot?.conversationId === conversationId &&
     presenceSnapshot.memberId === selectedMember?.user_id
       ? presenceSnapshot
       : null;
   const selectedMemberOnline = selectedPresence?.online ?? false;
-  const selectedPresenceLabel = selectedPresence
-    ? selectedPresence.available
-      ? selectedMemberOnline
-        ? "Online"
-        : "Offline"
-      : "Status unavailable"
-    : "Checking status...";
+  const selectedPresenceLabel = !chatPreferences.showOnlineStatus
+    ? "Online status hidden"
+    : selectedPresence
+      ? selectedPresence.available
+        ? selectedMemberOnline
+          ? "Online"
+          : "Offline"
+        : "Status unavailable"
+      : "Checking status...";
 
   useEffect(() => {
     if (!conversationId || !currentUserId || !selectedMember) return;
+    if (!chatPreferences.showOnlineStatus) {
+      setPresenceSnapshot({
+        conversationId,
+        memberId: selectedMember.user_id,
+        online: false,
+        available: false,
+      });
+      return;
+    }
 
     const channel = supabase.channel(`chat-presence:${conversationId}`, {
       config: { presence: { key: currentUserId } },
@@ -497,7 +793,13 @@ export default function ChatPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [conversationId, currentUserId, selectedMember, supabase]);
+  }, [
+    chatPreferences.showOnlineStatus,
+    conversationId,
+    currentUserId,
+    selectedMember,
+    supabase,
+  ]);
 
 
   // =========================================
@@ -511,10 +813,11 @@ export default function ChatPage() {
 
     const currentRequest = ++requestId.current;
 
-    setSelectedProjectId(member.project_id);
+    setSelectedMemberUserId(member.user_id);
 
     setMobileChatOpen(true);
 
+    selectedConversationIdRef.current = null;
     setConversationId(null);
 
     setMessages([]);
@@ -629,8 +932,21 @@ export default function ChatPage() {
       // =====================================
 
       setConversationId(result.conversation_id);
+      selectedConversationIdRef.current = result.conversation_id;
 
       setMessages(messagesToShow);
+      setSelectedMemberUserId(member.user_id);
+      const lastMessage = messagesToShow
+        .filter((message) => message[messageVisibilityColumn] !== true)
+        .at(-1);
+      setMessageSummaries((previous) => ({
+        ...previous,
+        [result.conversation_id]: {
+          unreadCount: 0,
+          lastMessage: lastMessage ? getMessagePreview(lastMessage) : "",
+          lastMessageAt: lastMessage?.created_at ?? null,
+        },
+      }));
       window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
 
 
@@ -638,7 +954,7 @@ export default function ChatPage() {
 
       setMembers((previous) =>
         previous.map((item) =>
-          item.project_id === member.project_id
+          item.user_id === member.user_id
             ? {
                 ...item,
                 conversation_id: result.conversation_id,
@@ -690,58 +1006,59 @@ export default function ChatPage() {
     }, 550);
   };
 
-  const handleMessageDelete = async () => {
-    if (!messageDeletion || !currentUserId || deletingMessage) return;
-    const message = messages.find(
-      (item) => item.id === messageDeletion.messageId,
-    );
-    if (!message) {
-      setMessageDeletion(null);
-      return;
-    }
-    if (messageDeletion.permanently && message.sender_id !== currentUserId) {
+  const handleMessageDelete = (message: ChatMessage, permanently: boolean) => {
+    if (!currentUserId) return;
+    if (permanently && message.sender_id !== currentUserId) {
       setDeleteMessageError("You can only permanently delete messages you sent.");
       return;
     }
 
-    setDeletingMessage(true);
     setDeleteMessageError(null);
-    try {
-      const updates = messageDeletion.permanently
+    setOpenMessageActionsId(null);
+    startTransition(() => {
+      updateOptimisticMessages({ type: "remove", messageId: message.id });
+    });
+    setMessages((previous) =>
+      previous.filter((item) => item.id !== message.id),
+    );
+
+    void (async () => {
+      try {
+        const updates = permanently
         ? { user_deleted: true, link_deleted: true }
         : { [messageVisibilityColumn]: true };
-      let deleteQuery = supabase
-        .from("messages")
-        .update(updates)
-        .eq("id", message.id);
-      if (messageDeletion.permanently) {
-        deleteQuery = deleteQuery.eq("sender_id", currentUserId);
-      }
+        let deleteQuery = supabase
+          .from("messages")
+          .update(updates)
+          .eq("id", message.id);
+        if (permanently) {
+          deleteQuery = deleteQuery.eq("sender_id", currentUserId);
+        }
 
-      const { data, error: deleteError } = await deleteQuery.select("id");
-      if (deleteError) throw deleteError;
-      if (!data?.length) {
-        throw new Error("This message could not be deleted. Refresh and try again.");
-      }
+        const { data, error: deleteError } = await deleteQuery.select("id");
+        if (deleteError) throw deleteError;
+        if (!data?.length) {
+          throw new Error("This message could not be deleted. Refresh and try again.");
+        }
 
-      setMessages((previous) =>
-        previous.map((item) =>
-          item.id === message.id ? { ...item, ...updates } : item,
-        ),
-      );
-      setMessageDeletion(null);
-      setOpenMessageActionsId(null);
-      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-    } catch (deleteFailure) {
-      console.error("Could not delete chat message:", deleteFailure);
-      setDeleteMessageError(
-        deleteFailure instanceof Error
-          ? deleteFailure.message
-          : "The message could not be deleted. Please try again.",
-      );
-    } finally {
-      setDeletingMessage(false);
-    }
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        void fetchMembers(true);
+      } catch (deleteFailure) {
+        console.error("Could not delete chat message:", deleteFailure);
+        setMessages((previous) =>
+          [...previous, message].sort(
+            (left, right) =>
+              new Date(left.created_at).getTime() -
+              new Date(right.created_at).getTime(),
+          ),
+        );
+        setDeleteMessageError(
+          deleteFailure instanceof Error
+            ? deleteFailure.message
+            : "The message could not be deleted. Please try again.",
+        );
+      }
+    })();
   };
 
   const handleSendMessage = async (
@@ -749,48 +1066,127 @@ export default function ChatPage() {
   ) => {
     event.preventDefault();
     const content = messageDraft.trim();
-    if (!content || !conversationId || !currentUserId || sendingMessage) return;
+    if (
+      (!content && selectedFiles.length === 0) ||
+      !conversationId ||
+      !currentUserId ||
+      sendingMessage
+    ) return;
 
     const targetConversationId = conversationId;
+    const previousSummary = messageSummaries[targetConversationId];
+    const filesToSend = selectedFiles;
+    const optimisticId = `optimistic-${crypto.randomUUID()}`;
+    const createdAt = new Date().toISOString();
+    const optimisticMessage: ChatMessage = {
+      id: optimisticId,
+      conversation_id: targetConversationId,
+      sender_id: currentUserId,
+      content: content || null,
+      is_read: false,
+      attachments: filesToSend.map((file) => ({
+        name: file.name,
+        url: null,
+        path: null,
+        type: file.type || "application/octet-stream",
+        size: file.size,
+        pending: true,
+      })),
+      user_deleted: false,
+      link_deleted: false,
+      created_at: createdAt,
+    };
+    setMessageDraft("");
+    setSelectedFiles([]);
     setSendingMessage(true);
     setSendError(null);
+    setFileError(null);
+    void unlockChatSounds().then(playSendSound);
+    setMessageSummaries((previous) => ({
+      ...previous,
+      [targetConversationId]: {
+        unreadCount: previous[targetConversationId]?.unreadCount ?? 0,
+        lastMessage:
+          getMessagePreview(optimisticMessage) || "Message sending...",
+        lastMessageAt: createdAt,
+      },
+    }));
 
-    try {
-      const { data, error: insertError } = await supabase
-        .from("messages")
-        .insert({
-          conversation_id: targetConversationId,
-          sender_id: currentUserId,
-          content,
-          is_read: false,
-          user_deleted: false,
-          link_deleted: false,
-        })
-        .select("id,conversation_id,sender_id,content,is_read,attachments,user_deleted,link_deleted,created_at")
-        .single();
-
-      if (insertError) throw insertError;
-
-      if (conversationId === targetConversationId) {
-        setMessages((previous) =>
-          previous.some((message) => message.id === data.id)
-            ? previous
-            : [...previous, data],
+    startTransition(async () => {
+      updateOptimisticMessages({ type: "add", message: optimisticMessage });
+      try {
+        const uploadedAttachments = await Promise.all(
+          filesToSend.map((file) =>
+            uploadChatFile(supabase, file, targetConversationId, currentUserId),
+          ),
         );
-        setMessageDraft("");
+        const { data, error: insertError } = await supabase
+          .from("messages")
+          .insert({
+            conversation_id: targetConversationId,
+            sender_id: currentUserId,
+            content: content || null,
+            attachments: uploadedAttachments,
+            is_read: false,
+            user_deleted: false,
+            link_deleted: false,
+          })
+          .select("id,conversation_id,sender_id,content,is_read,attachments,user_deleted,link_deleted,created_at")
+          .single();
+
+        if (insertError) throw insertError;
+
+        if (selectedConversationIdRef.current === targetConversationId) {
+          setMessages((previous) =>
+            [
+              ...previous.filter((message) => message.id !== optimisticId),
+              data,
+            ].sort(
+              (left, right) =>
+                new Date(left.created_at).getTime() -
+                new Date(right.created_at).getTime(),
+            ),
+          );
+        }
+        setMessageSummaries((previous) => ({
+          ...previous,
+          [targetConversationId]: {
+            unreadCount: previous[targetConversationId]?.unreadCount ?? 0,
+            lastMessage: getMessagePreview(data),
+            lastMessageAt: data.created_at,
+          },
+        }));
         window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-        messageInputRef.current?.focus();
+        if (selectedConversationIdRef.current === targetConversationId) {
+          messageInputRef.current?.focus();
+        }
+      } catch (sendFailure) {
+        console.error("Could not send chat message:", sendFailure);
+        if (selectedConversationIdRef.current === targetConversationId) {
+          setMessages((previous) =>
+            previous.filter((message) => message.id !== optimisticId),
+          );
+        }
+        setMessageDraft(content);
+        setSelectedFiles(filesToSend);
+        setSendError(
+          sendFailure instanceof Error
+            ? sendFailure.message
+            : "Your message could not be sent. Please try again.",
+        );
+        setMessageSummaries((previous) => {
+          const next = { ...previous };
+          if (previousSummary) {
+            next[targetConversationId] = previousSummary;
+          } else {
+            delete next[targetConversationId];
+          }
+          return next;
+        });
+      } finally {
+        setSendingMessage(false);
       }
-    } catch (sendFailure) {
-      console.error("Could not send chat message:", sendFailure);
-      setSendError(
-        sendFailure instanceof Error
-          ? sendFailure.message
-          : "Your message could not be sent. Please try again.",
-      );
-    } finally {
-      setSendingMessage(false);
-    }
+    });
   };
 
   useEffect(() => {
@@ -799,9 +1195,13 @@ export default function ChatPage() {
     const searchParams = new URLSearchParams(window.location.search);
     const requestedConversationId = searchParams.get("conversationId");
     const requestedProjectId = searchParams.get("project");
+    const requestedCustomerId =
+      searchParams.get("customer") || searchParams.get("member");
     const requestKey = requestedConversationId
       ? `conversation:${requestedConversationId}`
-      : requestedProjectId
+      : requestedCustomerId
+        ? `customer:${requestedCustomerId}`
+        : requestedProjectId
         ? `project:${requestedProjectId}`
         : null;
     if (!requestKey || autoOpenedProjectId.current === requestKey) {
@@ -812,7 +1212,9 @@ export default function ChatPage() {
       ? members.find(
           (member) => member.conversation_id === requestedConversationId,
         )
-      : members.find((member) => member.project_id === requestedProjectId);
+      : requestedCustomerId
+        ? members.find((member) => member.user_id === requestedCustomerId)
+        : members.find((member) => member.project_id === requestedProjectId);
     if (!requestedMember) {
       if (
         requestedConversationId &&
@@ -944,19 +1346,25 @@ export default function ChatPage() {
 
               <div>
                 <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Chats
+                  Messages
                 </h1>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Your connected businesses
+                  {unreadConversationCount > 0
+                    ? `${unreadConversationCount} unread conversation${unreadConversationCount === 1 ? "" : "s"}`
+                    : isCustomerInbox
+                      ? "Your connected businesses"
+                      : "Your customers"}
                 </p>
               </div>
 
             </div>
 
-            <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-              {members.length}
-            </span>
+            {unreadConversationCount > 0 && (
+              <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-green-600 px-2 text-xs font-bold text-white">
+                {unreadConversationCount > 99 ? "99+" : unreadConversationCount}
+              </span>
+            )}
 
           </div>
 
@@ -976,10 +1384,37 @@ export default function ChatPage() {
                 type="text"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search businesses..."
+                placeholder={isCustomerInbox ? "Search businesses..." : "Search customers..."}
                 className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-500 dark:text-white dark:placeholder:text-slate-400"
               />
 
+            </div>
+
+            <div className="mt-2 flex gap-2" role="group" aria-label="Filter conversations">
+              <button
+                type="button"
+                aria-pressed={!unreadOnly}
+                onClick={() => setUnreadOnly(false)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  !unreadOnly
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-100 text-slate-600 dark:bg-[#253247] dark:text-slate-300"
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly(true)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  unreadOnly
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-100 text-slate-600 dark:bg-[#253247] dark:text-slate-300"
+                }`}
+              >
+                Unread{unreadConversationCount > 0 ? ` ${unreadConversationCount}` : ""}
+              </button>
             </div>
 
           </div>
@@ -1095,12 +1530,20 @@ export default function ChatPage() {
             {!loading && !error && filteredMembers.map((member) => {
 
               const isSelected =
-                selectedProjectId === member.project_id;
+                selectedMemberUserId === member.user_id;
+              const summary = member.conversation_id
+                ? messageSummaries[member.conversation_id]
+                : undefined;
+              const preview =
+                summary?.lastMessage ||
+                (member.service_name
+                  ? `Service: ${member.service_name}`
+                  : member.category || "Business");
 
               return (
 
                 <button
-                  key={member.project_id}
+                  key={member.user_id}
                   type="button"
                   onClick={() => handleSelectMember(member)}
                   className={`
@@ -1125,10 +1568,12 @@ export default function ChatPage() {
                       {member.business_name}
                     </h3>
 
-                    <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                      {member.service_name
-                        ? `Service: ${member.service_name}`
-                        : member.category || "Business"}
+                    <p className={`mt-1 truncate text-xs ${
+                      summary?.unreadCount
+                        ? "font-semibold text-slate-800 dark:text-slate-100"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}>
+                      {preview}
                     </p>
 
                     {getLocation(member) && (
@@ -1143,6 +1588,22 @@ export default function ChatPage() {
 
                     )}
 
+                  </div>
+
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    {summary?.lastMessageAt && (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                        {formatMessageTime(summary.lastMessageAt)}
+                      </span>
+                    )}
+                    {summary && summary.unreadCount > 0 && (
+                      <span
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-green-600 px-1.5 text-[10px] font-bold leading-none text-white"
+                        aria-label={`${summary.unreadCount} unread messages`}
+                      >
+                        {summary.unreadCount > 99 ? "99+" : summary.unreadCount}
+                      </span>
+                    )}
                   </div>
 
                 </button>
@@ -1225,14 +1686,6 @@ export default function ChatPage() {
 
                 </div>
 
-                <button
-                  type="button"
-                  aria-label="More options"
-                  className="rounded-full p-2 text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#253247]"
-                >
-                  <MoreHorizontal size={21} />
-                </button>
-
               </header>
 
 
@@ -1297,6 +1750,15 @@ export default function ChatPage() {
                   )}
 
 
+                  {deleteMessageError && (
+                    <p
+                      role="alert"
+                      className="rounded-xl bg-red-50 px-4 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                    >
+                      {deleteMessageError}
+                    </p>
+                  )}
+
                   {/* EMPTY CHAT */}
 
                   {!chatLoading && !chatError && visibleMessages.length === 0 && (
@@ -1348,21 +1810,6 @@ export default function ChatPage() {
                           onTouchCancel={clearLongPressTimer}
                         >
 
-                          <button
-                            type="button"
-                            aria-label="Message actions"
-                            onClick={() =>
-                              setOpenMessageActionsId((current) =>
-                                current === message.id ? null : message.id,
-                              )
-                            }
-                            className={`absolute -top-2 z-10 rounded-full bg-white p-1.5 text-slate-500 opacity-100 shadow transition-opacity hover:text-slate-900 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 dark:bg-[#253247] dark:text-slate-200 ${
-                              isMine ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2"
-                            }`}
-                          >
-                            <MoreHorizontal size={15} />
-                          </button>
-
                           {openMessageActionsId === message.id && (
                             <div
                               className={`absolute bottom-full z-20 mb-2 min-w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#111C2E] ${
@@ -1371,14 +1818,7 @@ export default function ChatPage() {
                             >
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setMessageDeletion({
-                                    messageId: message.id,
-                                    permanently: false,
-                                  });
-                                  setDeleteMessageError(null);
-                                  setOpenMessageActionsId(null);
-                                }}
+                                onClick={() => handleMessageDelete(message, false)}
                                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#253247]"
                               >
                                 <Trash2 size={14} />
@@ -1387,14 +1827,7 @@ export default function ChatPage() {
                               {isMine && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setMessageDeletion({
-                                      messageId: message.id,
-                                      permanently: true,
-                                    });
-                                    setDeleteMessageError(null);
-                                    setOpenMessageActionsId(null);
-                                  }}
+                                  onClick={() => handleMessageDelete(message, true)}
                                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10"
                                 >
                                   <Trash2 size={14} />
@@ -1411,9 +1844,56 @@ export default function ChatPage() {
                                 : "rounded-tl-sm bg-white text-slate-800 dark:bg-[#111C2E] dark:text-slate-100"
                             }`}
                           >
-                            <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                              {message.content || "Attachment"}
-                            </p>
+                            {message.content?.trim() && (
+                              <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                                {message.content}
+                              </p>
+                            )}
+                            {readMessageAttachments(message.attachments).map(
+                              (attachment, index) => (
+                                <div
+                                  key={`${message.id}-${index}`}
+                                  className={message.content ? "mt-2" : ""}
+                                >
+                                  {attachment.url &&
+                                  attachment.type.startsWith("image/") ? (
+                                    <a
+                                      href={attachment.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="block overflow-hidden rounded-lg"
+                                    >
+                                      <img
+                                        src={attachment.url}
+                                        alt={attachment.name}
+                                        className="max-h-64 max-w-full rounded-lg object-cover"
+                                      />
+                                    </a>
+                                  ) : attachment.url ? (
+                                    <a
+                                      href={attachment.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
+                                        isMine
+                                          ? "bg-blue-700/70 text-white"
+                                          : "bg-slate-100 text-slate-700 dark:bg-[#253247] dark:text-slate-100"
+                                      }`}
+                                    >
+                                      <FileText size={16} className="shrink-0" />
+                                      <span className="min-w-0 flex-1 truncate">
+                                        {attachment.name}
+                                      </span>
+                                      <Download size={15} className="shrink-0" />
+                                    </a>
+                                  ) : (
+                                    <p className="text-xs opacity-70">
+                                      Uploading {attachment.name}...
+                                    </p>
+                                  )}
+                                </div>
+                              ),
+                            )}
 
                             <div className="mt-1 flex items-center justify-end gap-1">
                               <span className={`text-[10px] ${
@@ -1454,7 +1934,68 @@ export default function ChatPage() {
                       {sendError}
                     </p>
                   )}
+                  {fileError && (
+                    <p
+                      role="alert"
+                      className="mb-2 rounded-xl bg-red-50 px-4 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                    >
+                      {fileError}
+                    </p>
+                  )}
+                  {selectedFiles.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      {selectedFiles.map((file, index) => (
+                        <span
+                          key={`${file.name}-${file.lastModified}-${index}`}
+                          className="inline-flex max-w-full items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs text-blue-800 dark:bg-[#172A46] dark:text-blue-200"
+                        >
+                          <Paperclip size={13} className="shrink-0" />
+                          <span className="max-w-44 truncate">{file.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${file.name}`}
+                            onClick={() =>
+                              setSelectedFiles((previous) =>
+                                previous.filter((_, fileIndex) => fileIndex !== index),
+                              )
+                            }
+                            className="rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                          >
+                            <X size={13} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(event) => {
+                      const chosenFiles = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = "";
+                      setFileError(null);
+                      setSelectedFiles((previous) => {
+                        if (previous.length + chosenFiles.length > MAX_CHAT_FILES) {
+                          setFileError(`You can attach up to ${MAX_CHAT_FILES} files per message.`);
+                          return previous;
+                        }
+                        return [...previous, ...chosenFiles];
+                      });
+                    }}
+                  />
                   <div className="flex items-center gap-2 rounded-[28px] border border-white/80 bg-white/85 p-2 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl focus-within:ring-2 focus-within:ring-blue-500/40 dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)] sm:gap-3">
+                    <button
+                      type="button"
+                      aria-label="Attach files"
+                      title={`Attach up to ${MAX_CHAT_FILES} files`}
+                      disabled={chatLoading || !conversationId || sendingMessage}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-300 dark:hover:bg-[#253247] dark:hover:text-blue-300"
+                    >
+                      <Paperclip size={19} />
+                    </button>
                     <input
                       ref={messageInputRef}
                       type="text"
@@ -1472,7 +2013,7 @@ export default function ChatPage() {
                       disabled={
                         chatLoading ||
                         !conversationId ||
-                        !messageDraft.trim() ||
+                        (!messageDraft.trim() && selectedFiles.length === 0) ||
                         sendingMessage
                       }
                       aria-label="Send message"
@@ -1530,69 +2071,6 @@ export default function ChatPage() {
         </section>
 
       </div>
-
-      {messageDeletion && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !deletingMessage) {
-              setMessageDeletion(null);
-              setDeleteMessageError(null);
-            }
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-message-title"
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
-          >
-            <h2
-              id="delete-message-title"
-              className="text-base font-bold text-slate-900 dark:text-white"
-            >
-              {messageDeletion.permanently
-                ? "Delete this message permanently?"
-                : "Delete this message for you?"}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
-              {messageDeletion.permanently
-                ? "This removes the message from both sides of the conversation."
-                : "The other person can still see this message."}
-            </p>
-            {deleteMessageError && (
-              <p
-                role="alert"
-                className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
-              >
-                {deleteMessageError}
-              </p>
-            )}
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={deletingMessage}
-                onClick={() => {
-                  setMessageDeletion(null);
-                  setDeleteMessageError(null);
-                }}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-[#253247]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deletingMessage}
-                onClick={() => void handleMessageDelete()}
-                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"
-              >
-                {deletingMessage ? "Deleting..." : "Delete"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
 
     </main>
 
