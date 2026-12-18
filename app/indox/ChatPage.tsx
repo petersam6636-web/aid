@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import {
   ArrowLeft,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import UserHeader from "@/components/ui/UserHeader";
 import type { ChatMessage, Json, OpenChatResponse } from "@/types";
 
 
@@ -191,6 +193,8 @@ function BusinessAvatar({
 
 export default function ChatPage() {
   const supabase = useMemo(() => createClient(), []);
+  const pathname = usePathname();
+  const isCustomerInbox = pathname === "/indox";
 
   // =========================================
   // MEMBER STATE
@@ -224,6 +228,12 @@ export default function ChatPage() {
   const [chatError, setChatError] = useState<string | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [presenceSnapshot, setPresenceSnapshot] = useState<{
+    conversationId: string;
+    memberId: string;
+    online: boolean;
+    available: boolean;
+  } | null>(null);
 
   const requestId = useRef(0);
 
@@ -396,6 +406,69 @@ export default function ChatPage() {
       (member) => member.project_id === selectedProjectId
     ) ?? null;
   }, [members, selectedProjectId]);
+  const selectedPresence =
+    presenceSnapshot?.conversationId === conversationId &&
+    presenceSnapshot.memberId === selectedMember?.user_id
+      ? presenceSnapshot
+      : null;
+  const selectedMemberOnline = selectedPresence?.online ?? false;
+  const selectedPresenceLabel = selectedPresence
+    ? selectedPresence.available
+      ? selectedMemberOnline
+        ? "Online"
+        : "Offline"
+      : "Status unavailable"
+    : "Checking status...";
+
+  useEffect(() => {
+    if (!conversationId || !currentUserId || !selectedMember) return;
+
+    const channel = supabase.channel(`chat-presence:${conversationId}`, {
+      config: { presence: { key: currentUserId } },
+    });
+
+    const updatePresence = () => {
+      const state = channel.presenceState();
+      setPresenceSnapshot({
+        conversationId,
+        memberId: selectedMember.user_id,
+        online: Boolean(state[selectedMember.user_id]?.length),
+        available: true,
+      });
+    };
+
+    channel.on("presence", { event: "sync" }, updatePresence);
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({
+          user_id: currentUserId,
+          online_at: new Date().toISOString(),
+        }).then((trackStatus) => {
+          if (trackStatus !== "ok") {
+            console.error("Could not publish chat presence:", trackStatus);
+            setPresenceSnapshot({
+              conversationId,
+              memberId: selectedMember.user_id,
+              online: false,
+              available: false,
+            });
+          }
+        });
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        console.error("Chat presence is unavailable:", status);
+        setPresenceSnapshot({
+          conversationId,
+          memberId: selectedMember.user_id,
+          online: false,
+          available: false,
+        });
+      }
+    });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId, currentUserId, selectedMember, supabase]);
 
 
   // =========================================
@@ -471,6 +544,27 @@ export default function ChatPage() {
       const result = readOpenChatResponse(data);
       if (!result) throw new Error("The conversation response was invalid.");
 
+      const unreadMessageIds = result.messages
+        .filter((message) => message.sender_id !== loginUserId && !message.is_read)
+        .map((message) => message.id);
+      let messagesToShow = result.messages;
+      if (unreadMessageIds.length > 0) {
+        const { error: markReadError } = await supabase
+          .from("messages")
+          .update({ is_read: true })
+          .in("id", unreadMessageIds);
+
+        if (markReadError) {
+          console.error("Could not mark incoming chat messages as read:", markReadError);
+        } else {
+          const unreadIds = new Set(unreadMessageIds);
+          messagesToShow = result.messages.map((message) =>
+            unreadIds.has(message.id) ? { ...message, is_read: true } : message,
+          );
+          window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        }
+      }
+
 
       // =====================================
       // STORE CONVERSATION
@@ -478,11 +572,7 @@ export default function ChatPage() {
 
       setConversationId(result.conversation_id);
 
-      setMessages(
-        Array.isArray(result.messages)
-          ? result.messages
-          : []
-      );
+      setMessages(messagesToShow);
 
 
       // Update the member's conversation ID locally.
@@ -576,9 +666,21 @@ export default function ChatPage() {
 
   return (
 
-    <main className="min-h-[calc(100dvh-72px)] bg-slate-50 p-0 dark:bg-[#0B1220] sm:p-4">
+    <main
+      className={
+        isCustomerInbox
+          ? "h-[100dvh] w-full overflow-hidden bg-slate-50 p-0 dark:bg-[#0B1220]"
+          : "min-h-[calc(100dvh-72px)] bg-slate-50 p-0 dark:bg-[#0B1220] sm:p-4"
+      }
+    >
 
-      <div className="mx-auto flex h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] sm:rounded-xl">
+      <div
+        className={`mx-auto flex overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] ${
+          isCustomerInbox
+            ? "h-full min-h-0 w-full max-w-none border-0 shadow-none"
+            : "h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] sm:rounded-xl"
+        }`}
+      >
 
 
         {/* =================================================
@@ -598,6 +700,17 @@ export default function ChatPage() {
         >
 
           {/* HEADER */}
+
+          {isCustomerInbox && (
+            <UserHeader
+              compact
+              showBackButton
+              homeHref="/home"
+              searchAction={null}
+              inboxHref="/indox"
+              profileHref="/profile"
+            />
+          )}
 
           <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50 px-5 dark:border-[#253247] dark:bg-[#080F1C]">
 
@@ -840,7 +953,7 @@ export default function ChatPage() {
                   CHAT HEADER
               ===================================== */}
 
-              <header className="flex h-[76px] shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+              <header className="flex h-[82px] shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
 
                 <div className="flex min-w-0 items-center gap-3">
 
@@ -868,6 +981,19 @@ export default function ChatPage() {
                       {selectedMember.service_name
                         ? `Service: ${selectedMember.service_name}`
                         : selectedMember.category || "Business"}
+                    </p>
+                    <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          selectedPresence?.available
+                            ? selectedMemberOnline
+                              ? "bg-green-500"
+                              : "bg-slate-400"
+                            : "bg-amber-400"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {selectedPresenceLabel}
                     </p>
 
                   </div>
@@ -1033,9 +1159,9 @@ export default function ChatPage() {
                   FUNCTIONALITY WILL BE ADDED LATER
               ===================================== */}
 
-              <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5 sm:py-4">
+              <div className="shrink-0 bg-transparent p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-5 sm:pb-6">
 
-                <div className="flex items-center gap-2 sm:gap-3">
+                <div className="mx-auto flex max-w-4xl items-center gap-2 rounded-[28px] border border-white/80 bg-white/85 p-2 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)] sm:gap-3">
 
                   <button
                     type="button"

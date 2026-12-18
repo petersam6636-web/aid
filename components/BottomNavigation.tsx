@@ -44,6 +44,10 @@ export default function BottomNavigation() {
       : true;
 
   useEffect(() => {
+    if (pathname === "/indox") {
+      return;
+    }
+
     if (hiddenRouteRoots.some((route) => isRouteOrChild(pathname, route))) {
       return;
     }
@@ -78,7 +82,10 @@ export default function BottomNavigation() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, [pathname]);
 
-  if (hiddenRouteRoots.some((route) => isRouteOrChild(pathname, route))) {
+  if (
+    pathname === "/indox" ||
+    hiddenRouteRoots.some((route) => isRouteOrChild(pathname, route))
+  ) {
     return null;
   }
 

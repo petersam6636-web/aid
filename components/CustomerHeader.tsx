@@ -17,6 +17,10 @@ const customerRouteRoots = [
 export default function CustomerHeader() {
   const pathname = usePathname();
 
+  if (pathname === "/indox") {
+    return null;
+  }
+
   if (!customerRouteRoots.some((route) => pathname.startsWith(route))) {
     return null;
   }
