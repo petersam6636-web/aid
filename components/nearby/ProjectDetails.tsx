@@ -121,9 +121,11 @@ function formatPrice(price: number | null): string {
 }
 
 function getLocation(project: ProjectRow): string {
-  return [project.suburb, project.town, project.city, project.country]
-    .filter(Boolean)
-    .join(", ") || "Location not provided";
+  return (
+    [project.suburb, project.village, project.town, project.city]
+      .find((place) => place?.trim())
+      ?.trim() || "Location not provided"
+  );
 }
 
 export function ProjectDetailsSkeleton() {

@@ -79,9 +79,8 @@ function toProjectListing(
     category: project.category,
     description: project.description,
     location:
-      [project.suburb, project.town, project.city, project.country]
-        .filter(Boolean)
-        .join(", ") || "Location not provided",
+      [project.suburb, project.village, project.town, project.city]
+        .find((place) => place?.trim())?.trim() || "Location not provided",
     distanceMeters: project.distance_meters,
     latitude: project.latitude,
     longitude: project.longitude,

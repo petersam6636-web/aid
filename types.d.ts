@@ -679,6 +679,14 @@ export type Database = {
         };
         Returns: Json;
       };
+      send_multiple_messages: {
+        Args: {
+          p_message: Json;
+          p_user_id: string;
+          p_member_ids: string[];
+        };
+        Returns: Json;
+      };
       update_my_role_to_user: {
         Args: Record<PropertyKey, never>;
         Returns: boolean;

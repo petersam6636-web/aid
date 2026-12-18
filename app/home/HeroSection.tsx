@@ -30,6 +30,8 @@ type BusinessInfo = {
   country: string | null;
   city: string | null;
   town: string | null;
+  village: string | null;
+  suburb: string | null;
 };
 
 type ServiceRecord = {
@@ -151,9 +153,11 @@ function formatPrice(price: number | null): string {
 }
 
 function getLocation(business: BusinessInfo): string {
-  return [business.town, business.city, business.country]
-    .filter(Boolean)
-    .join(", ") || "Location available on request";
+  return (
+    [business.suburb, business.village, business.town, business.city]
+      .find((place) => place?.trim())
+      ?.trim() || "Location available on request"
+  );
 }
 
 function getStorageImageUrl(
@@ -220,7 +224,9 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
             description,
             country,
             city,
-            town
+            town,
+            village,
+            suburb
           )
         `)
         .order("created_at", { ascending: false })

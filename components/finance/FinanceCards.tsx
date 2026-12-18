@@ -1081,7 +1081,7 @@ export function SalesChartCard({
   const peakSales = Math.max(0, ...daily.map((item) => item.sales));
 
   return (
-    <section className={`${cardClass} flex h-full flex-col border-blue-100/80 bg-blue-50/40 dark:border-blue-500/15 dark:bg-blue-500/[0.03]`}>
+    <section className={`${cardClass} flex h-full min-h-[330px] flex-col border-blue-100/80 bg-blue-50/40 dark:border-blue-500/15 dark:bg-blue-500/[0.03]`}>
       <CardTitle
         title="Sales performance"
         subtitle="Daily sales · Last 7 days · Peak day = 100%"
@@ -1218,7 +1218,7 @@ export function FinancialChartCard({
   );
 
   return (
-    <section className={`${cardClass} flex h-full flex-col border-orange-100/80 bg-orange-50/35 dark:border-orange-500/15 dark:bg-orange-500/[0.03]`}>
+    <section className={`${cardClass} flex h-full min-h-[330px] flex-col border-orange-100/80 bg-orange-50/35 dark:border-orange-500/15 dark:bg-orange-500/[0.03]`}>
       <CardTitle
         title="Today's breakdown"
         subtitle="Income and expenses"
@@ -1230,7 +1230,7 @@ export function FinancialChartCard({
       ) : error ? (
         <ErrorBlock message={error} />
       ) : totals.income === 0 && totals.expenses === 0 ? (
-        <div className="mt-auto flex min-h-40 flex-col items-center justify-center py-4">
+        <div className="mt-auto flex min-h-40 flex-col items-center justify-end pb-1 pt-3">
           <div
             role="status"
             className="mx-auto inline-flex items-center justify-center rounded-full border border-dashed border-orange-200 bg-white/70 px-4 py-2 text-xs font-medium text-slate-500 dark:border-orange-500/25 dark:bg-slate-900/40 dark:text-slate-400"

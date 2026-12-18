@@ -15,9 +15,12 @@ import { usePathname } from "next/navigation";
 
 import {
   ArrowLeft,
+  Check,
   Download,
   FileText,
   MessageCircle,
+  Megaphone,
+  MoreHorizontal,
   Search,
   Paperclip,
   Send,
@@ -367,6 +370,13 @@ export default function ChatPage() {
     useState<ChatPreferences>(() => getChatPreferences());
   const [openMessageActionsId, setOpenMessageActionsId] = useState<string | null>(null);
   const [deleteMessageError, setDeleteMessageError] = useState<string | null>(null);
+  const [announcementMenuOpen, setAnnouncementMenuOpen] = useState(false);
+  const [announcementDialogOpen, setAnnouncementDialogOpen] = useState(false);
+  const [announcementDraft, setAnnouncementDraft] = useState("");
+  const [announcementStatus, setAnnouncementStatus] = useState<{
+    type: "pending" | "success" | "error";
+    message: string;
+  } | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [presenceSnapshot, setPresenceSnapshot] = useState<{
@@ -385,8 +395,16 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const announcementInputRef = useRef<HTMLTextAreaElement>(null);
   const longPressTimer = useRef<number | null>(null);
   const summaryRequestId = useRef(0);
+
+  useEffect(() => {
+    const textarea = announcementInputRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 280)}px`;
+  }, [announcementDraft, announcementDialogOpen]);
 
   useEffect(
     () => () => {
@@ -1200,6 +1218,104 @@ export default function ChatPage() {
     });
   };
 
+  const handleSendAnnouncement = () => {
+    const content = announcementDraft.trim();
+    const projectId = businessProjectId;
+    if (!content || !projectId || !currentUserId) return;
+
+    setAnnouncementDialogOpen(false);
+    setAnnouncementMenuOpen(false);
+    setAnnouncementDraft("");
+    setAnnouncementStatus({
+      type: "pending",
+      message: "Sending announcement to your linked customers…",
+    });
+
+    void (async () => {
+      try {
+        const { data: links, error: linksError } = await supabase
+          .from("links")
+          .select("link_user_id")
+          .eq("user_id", currentUserId);
+        if (linksError) throw linksError;
+
+        const memberIds = [
+          ...new Set(
+            (links ?? [])
+              .map((link) => link.link_user_id)
+              .filter((memberId) => memberId && memberId !== currentUserId),
+          ),
+        ];
+        if (memberIds.length === 0) {
+          setAnnouncementStatus({
+            type: "error",
+            message: "There are no linked customers to send this announcement to.",
+          });
+          return;
+        }
+
+        const { data, error: sendError } = await supabase.rpc(
+          "send_multiple_messages",
+          {
+            p_message: {
+              content,
+              attachments: [],
+              is_read: false,
+              user_deleted: false,
+              link_deleted: false,
+            },
+            p_user_id: projectId,
+            p_member_ids: memberIds,
+          },
+        );
+        if (sendError) throw sendError;
+        if (!isJsonRecord(data)) {
+          throw new Error("The announcement service returned an invalid response.");
+        }
+
+        const sent =
+          typeof data.sent === "number" ? data.sent : null;
+        const failed =
+          typeof data.failed === "number" ? data.failed : null;
+        if (sent === null || failed === null) {
+          throw new Error("The announcement result did not include delivery counts.");
+        }
+        if (sent === 0) {
+          const failureDetail =
+            Array.isArray(data.data) &&
+            data.data.some(
+              (item) =>
+                isJsonRecord(item) &&
+                typeof item.error === "string" &&
+                item.error.trim(),
+            );
+          throw new Error(
+            failureDetail
+              ? "The announcement could not be delivered to any linked customers."
+              : "No linked customers received the announcement.",
+          );
+        }
+
+        setAnnouncementStatus({
+          type: failed > 0 ? "error" : "success",
+          message:
+            failed > 0
+              ? `Announcement sent to ${sent} customer${sent === 1 ? "" : "s"}; ${failed} delivery${failed === 1 ? "" : "ies"} failed.`
+              : `Announcement sent to ${sent} linked customer${sent === 1 ? "" : "s"}.`,
+        });
+      } catch (sendFailure) {
+        console.error("Could not send business announcement:", sendFailure);
+        setAnnouncementStatus({
+          type: "error",
+          message:
+            sendFailure instanceof Error
+              ? sendFailure.message
+              : "The announcement could not be sent.",
+        });
+      }
+    })();
+  };
+
   useEffect(() => {
     if (loading) return;
 
@@ -1371,11 +1487,44 @@ export default function ChatPage() {
 
             </div>
 
-            {unreadConversationCount > 0 && (
-              <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-blue-600 px-2 text-xs font-bold text-white">
-                {unreadConversationCount > 99 ? "99+" : unreadConversationCount}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {unreadConversationCount > 0 && (
+                <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-blue-600 px-2 text-xs font-bold text-white">
+                  {unreadConversationCount > 99 ? "99+" : unreadConversationCount}
+                </span>
+              )}
+              {!isCustomerInbox && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label="More inbox actions"
+                    aria-expanded={announcementMenuOpen}
+                    onClick={() =>
+                      setAnnouncementMenuOpen((isOpen) => !isOpen)
+                    }
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-200 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#253247] dark:hover:text-white"
+                  >
+                    <MoreHorizontal size={20} />
+                  </button>
+                  {announcementMenuOpen && (
+                    <div className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#111C2E]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnnouncementMenuOpen(false);
+                          setAnnouncementStatus(null);
+                          setAnnouncementDialogOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-[#172A46] dark:hover:text-blue-300"
+                      >
+                        <Megaphone size={16} />
+                        Send announcement
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
           </div>
 
@@ -2085,6 +2234,129 @@ export default function ChatPage() {
         </section>
 
       </div>
+
+      {announcementDialogOpen && !isCustomerInbox && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setAnnouncementDialogOpen(false);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="announcement-title"
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-700 sm:p-5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <Megaphone size={19} aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="announcement-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Send announcement
+                </h2>
+                <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                  This will be sent to all customers linked to your business.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close announcement"
+                onClick={() => setAnnouncementDialogOpen(false)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#253247]"
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <div className="p-4 sm:p-5">
+              <label
+                htmlFor="announcement-message"
+                className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Message
+              </label>
+              <textarea
+                ref={announcementInputRef}
+                id="announcement-message"
+                value={announcementDraft}
+                onChange={(event) => setAnnouncementDraft(event.target.value)}
+                placeholder="Write an update for your customers..."
+                maxLength={4000}
+                rows={3}
+                className="max-h-[280px] min-h-24 w-full resize-none overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500"
+              />
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-slate-400">
+                  Sent to every linked customer
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAnnouncementDialogOpen(false)}
+                    className="min-h-10 rounded-xl px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#253247]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!announcementDraft.trim() || !businessProjectId}
+                    onClick={handleSendAnnouncement}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send size={14} aria-hidden="true" />
+                    Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {announcementStatus && !announcementDialogOpen && (
+        <div
+          role={announcementStatus.type === "error" ? "alert" : "status"}
+          aria-live={announcementStatus.type === "error" ? "assertive" : "polite"}
+          className={`fixed bottom-5 left-1/2 z-[100] flex w-[min(92vw,28rem)] -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-xl md:bottom-6 ${
+            announcementStatus.type === "error"
+              ? "border-red-200 bg-white text-red-700 dark:border-red-500/30 dark:bg-[#111C2E] dark:text-red-200"
+              : announcementStatus.type === "success"
+                ? "border-blue-200 bg-white text-slate-800 dark:border-blue-500/30 dark:bg-[#111C2E] dark:text-slate-100"
+                : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+          }`}
+        >
+          {announcementStatus.type === "pending" && (
+            <LoaderCircle
+              size={17}
+              className="mt-0.5 shrink-0 animate-spin text-blue-600"
+              aria-hidden="true"
+            />
+          )}
+          {announcementStatus.type === "success" && (
+            <Check size={17} className="mt-0.5 shrink-0 text-blue-600" aria-hidden="true" />
+          )}
+          {announcementStatus.type === "error" && (
+            <CircleAlert size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
+          )}
+          <p className="min-w-0 flex-1 leading-5">{announcementStatus.message}</p>
+          {announcementStatus.type !== "pending" && (
+            <button
+              type="button"
+              aria-label="Dismiss announcement status"
+              onClick={() => setAnnouncementStatus(null)}
+              className="shrink-0 rounded-full p-1 text-current opacity-70 hover:bg-slate-100 hover:opacity-100 dark:hover:bg-[#253247]"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
 
     </main>
 
