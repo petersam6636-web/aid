@@ -205,6 +205,8 @@ export default function ChatPage() {
 
   const [error, setError] = useState<string | null>(null);
 
+  const [authRequired, setAuthRequired] = useState(false);
+
   // =========================================
   // CHAT STATE
   // =========================================
@@ -232,8 +234,22 @@ export default function ChatPage() {
   const fetchMembers = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setAuthRequired(false);
 
     try {
+      const {
+        data: sessionData,
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setCurrentUserId(null);
+        setMembers([]);
+        setAuthRequired(true);
+        return;
+      }
+
       const {
         data: authData,
         error: authError,
@@ -241,11 +257,13 @@ export default function ChatPage() {
 
       if (authError) throw authError;
       if (!authData.user) {
-        setError("Please sign in to view your chats.");
+        setCurrentUserId(null);
         setMembers([]);
+        setAuthRequired(true);
         return;
       }
 
+      setAuthRequired(false);
       setCurrentUserId(authData.user.id);
 
       const { data, error: fetchError } = await supabase.rpc(
@@ -261,6 +279,7 @@ export default function ChatPage() {
         return member ? [member] : [];
       }));
     } catch (fetchError) {
+      setAuthRequired(false);
       console.error("Could not load linked chat members:", fetchError);
       setError(
         fetchError instanceof Error
@@ -600,30 +619,34 @@ export default function ChatPage() {
             )}
 
 
-            {!loading && error && (
+            {!loading && (authRequired || error) && (
 
               <div className="flex flex-col items-center px-6 py-16 text-center">
 
                 <CircleAlert
                   size={34}
-                  className="mb-3 text-red-500"
+                  className={`mb-3 ${authRequired ? "text-blue-500" : "text-red-500"}`}
                 />
 
                 <h3 className="font-semibold text-slate-900 dark:text-white">
-                  Could not load businesses
+                  {authRequired ? "Sign in to view chats" : "Could not load businesses"}
                 </h3>
 
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  {error}
+                  {authRequired
+                    ? "Sign in to see your conversations with connected businesses."
+                    : error}
                 </p>
 
-                <button
-                  type="button"
-                  onClick={fetchMembers}
-                  className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-                >
-                  Try again
-                </button>
+                {!authRequired && (
+                  <button
+                    type="button"
+                    onClick={fetchMembers}
+                    className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                  >
+                    Try again
+                  </button>
+                )}
 
               </div>
 
