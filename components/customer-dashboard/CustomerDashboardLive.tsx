@@ -34,14 +34,14 @@ type QueueRow = Pick<
   | "name"
   | "project_id"
   | "service_id"
-  | "queue_code"
   | "served"
   | "served_at"
   | "created_at"
   | "cancelled"
   | "cancelled_at"
   | "called_at"
->;
+> &
+  Partial<Pick<ServiceQueue, "queue_code">>;
 type BusinessRow = Pick<
   BusinessProfile,
   | "id"
@@ -178,7 +178,7 @@ async function loadDashboardData(
     ? supabase
         .from("service_queues")
         .select(
-          "id, user_id, name, project_id, service_id, queue_code, served, served_at, created_at, cancelled, cancelled_at, called_at",
+          "id, user_id, name, project_id, service_id, served, served_at, created_at, cancelled, cancelled_at, called_at",
         )
         .eq("project_id", projectId)
         .order("created_at", { ascending: false })
@@ -322,7 +322,7 @@ async function loadDashboardData(
 
     currentQueue = {
       id: currentQueueRow.id,
-      queueCode: currentQueueRow.queue_code,
+      queueCode: currentQueueRow.queue_code ?? "",
       serviceName: service?.service_name ?? "Service",
       businessName: business?.business_name ?? "Business",
       createdAt: currentQueueRow.created_at,
@@ -465,7 +465,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Ama Osei",
         photoUrl: "/avatars/female.svg",
         phoneNumber: null,
-        queueCode: "Q-021",
         serviceName: "Consultation",
         joinedAt: minutesAgo(140),
         served: false,
@@ -476,7 +475,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Kofi Mensah",
         photoUrl: "/avatars/male.svg",
         phoneNumber: null,
-        queueCode: "Q-022",
         serviceName: "Standard haircut",
         joinedAt: minutesAgo(115),
         served: false,
@@ -487,7 +485,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Abena Boateng",
         photoUrl: "/avatars/female.svg",
         phoneNumber: null,
-        queueCode: "Q-023",
         serviceName: "Hair wash",
         joinedAt: minutesAgo(95),
         served: false,
@@ -498,7 +495,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Kwame Asare",
         photoUrl: "/avatars/male.svg",
         phoneNumber: null,
-        queueCode: "Q-024",
         serviceName: "Vehicle service",
         joinedAt: minutesAgo(80),
         served: false,
@@ -509,7 +505,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Efua Owusu",
         photoUrl: "/avatars/female.svg",
         phoneNumber: null,
-        queueCode: "Q-025",
         serviceName: "Consultation",
         joinedAt: minutesAgo(60),
         served: false,
@@ -520,7 +515,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Kojo Appiah",
         photoUrl: "/avatars/male.svg",
         phoneNumber: null,
-        queueCode: "Q-026",
         serviceName: "Standard haircut",
         joinedAt: minutesAgo(45),
         served: false,
@@ -531,7 +525,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Akosua Agyeman",
         photoUrl: "/avatars/female.svg",
         phoneNumber: null,
-        queueCode: "Q-027",
         serviceName: "Hair wash",
         joinedAt: minutesAgo(25),
         served: false,
@@ -542,7 +535,6 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
         customerName: "Yaw Frimpong",
         photoUrl: "/avatars/male.svg",
         phoneNumber: null,
-        queueCode: "Q-028",
         serviceName: "Standard haircut",
         joinedAt: minutesAgo(8),
         served: false,
@@ -757,7 +749,6 @@ export default function CustomerDashboardLive() {
           customerName: customer?.user_name || person.name || "Customer",
           photoUrl: customer?.photo ?? null,
           phoneNumber: customer?.phone_number ?? null,
-          queueCode: person.queue_code,
           serviceName: serviceById.get(person.service_id) ?? "Service",
           joinedAt: person.created_at,
           served: person.served,

@@ -1304,7 +1304,7 @@ export default function ChatPage() {
     <main
       className={
         isInbox
-          ? "h-[100dvh] w-full overflow-hidden bg-slate-50 p-0 dark:bg-[#0B1220]"
+          ? "h-[100dvh] w-full overflow-hidden bg-slate-50 p-0 dark:bg-[#0B1220] md:overflow-visible"
           : "min-h-[calc(100dvh-72px)] bg-slate-50 p-0 dark:bg-[#0B1220] sm:p-4"
       }
     >
@@ -1312,7 +1312,7 @@ export default function ChatPage() {
       <div
         className={`mx-auto flex overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] ${
           isInbox
-            ? "h-full min-h-0 w-full max-w-none border-0 shadow-none"
+            ? "h-full min-h-0 w-full max-w-none border-0 shadow-none md:overflow-visible"
             : "h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] sm:rounded-xl"
         }`}
       >
@@ -1330,7 +1330,7 @@ export default function ChatPage() {
             bg-white
             dark:border-[#253247]
             dark:bg-[#111C2E]
-            md:flex md:w-[235px] lg:w-[260px]
+            md:flex md:h-[calc(100%+15px)] md:w-[235px] lg:w-[260px]
           `}
         >
 

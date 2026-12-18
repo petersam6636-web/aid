@@ -1,10 +1,8 @@
 
-import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
   MessageCircle,
-  UserRound,
 } from "lucide-react";
 
 import DashboardCard from "./DashboardCard";
@@ -68,41 +66,26 @@ export default function MessagesCard({
         </div>
       ) : (
         <div className="space-y-1">
-          {messages.slice(0, 5).map((message) => (
+          {messages.slice(0, 4).map((message) => (
             <Link
               key={message.id}
               href={
                 message.href ??
                 `${inboxHref}?conversationId=${encodeURIComponent(message.conversationId)}`
               }
-              className="group flex items-center gap-3 rounded-xl p-2.5 transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
+              aria-label={`Message from ${message.senderName}: ${message.preview}`}
+              className="group flex min-w-0 items-center gap-2 rounded-xl p-2.5 transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
-              <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-                {message.senderPhoto ? (
-                  <Image
-                    src={message.senderPhoto}
-                    alt={message.senderName}
-                    width={44}
-                    height={44}
-                    unoptimized
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <UserRound size={19} />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="truncate whitespace-nowrap text-xs font-bold text-slate-900 dark:text-white">
-                  {message.senderName}
-                </p>
-
-                <p className="mt-1 truncate whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400">
+              <MessageCircle
+                size={15}
+                aria-hidden="true"
+                className="shrink-0 text-blue-600 dark:text-blue-400"
+              />
+              <p className="min-w-0 flex-1 truncate whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">
                   {message.preview}
-                </p>
-              </div>
+              </p>
 
-              <div className="flex shrink-0 flex-col items-end gap-1.5">
+              <div className="flex shrink-0 items-center">
                 {message.unreadCount !== undefined &&
                   message.unreadCount > 0 && (
                     <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[10px] font-bold text-white">
@@ -111,16 +94,6 @@ export default function MessagesCard({
                         : message.unreadCount}
                     </span>
                   )}
-
-                <span className="text-[9px] text-slate-400">
-                  {new Date(message.createdAt).toLocaleDateString(
-                    "en-GH",
-                    {
-                      day: "numeric",
-                      month: "short",
-                    }
-                  )}
-                </span>
               </div>
             </Link>
           ))}

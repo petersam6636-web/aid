@@ -27,7 +27,6 @@ export type QueueCustomerPreview = {
   customerName: string;
   photoUrl: string | null;
   phoneNumber: string | null;
-  queueCode: string;
   serviceName: string;
   joinedAt: string;
   served: boolean;

@@ -347,7 +347,7 @@ export default function CustomerQueueRecords({
                           {queue.queue_code}
                         </p>
                       </div>
-                      {mode === "active" && (
+                      {mode !== "history" && (
                         <button
                           type="button"
                           onClick={() => void copyQueueCode(queue.queue_code)}
@@ -376,12 +376,12 @@ export default function CustomerQueueRecords({
                   </div>
                 )}
 
-                {mode === "active" && copiedCode === queue.queue_code && (
+                {mode !== "history" && copiedCode === queue.queue_code && (
                   <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
                     Queue code copied.
                   </p>
                 )}
-                {mode === "active" && copyError && copyErrorCode === queue.queue_code && (
+                {mode !== "history" && copyError && copyErrorCode === queue.queue_code && (
                   <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
                     {copyError}
                   </p>

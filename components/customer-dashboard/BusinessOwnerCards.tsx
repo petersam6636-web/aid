@@ -225,7 +225,7 @@ export function QueueWaitCard({
                   {customer.customerName}
                 </p>
                 <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
-                  {customer.queueCode} · {customer.serviceName}
+                  {customer.serviceName}
                 </p>
                 <p className="mt-0.5 text-[9px] text-slate-400">
                   Joined{" "}
@@ -290,7 +290,7 @@ export function CalledCustomersCard({
                   {customer.customerName}
                 </p>
                 <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
-                  {customer.queueCode} · {customer.serviceName}
+                  {customer.serviceName}
                 </p>
               </div>
             </div>

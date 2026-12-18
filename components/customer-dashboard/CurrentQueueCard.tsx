@@ -101,7 +101,6 @@ function QueueCustomerRow({
         </div>
 
         <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
-          {customer.queueCode} <span aria-hidden="true">·</span>{" "}
           {customer.serviceName}
         </p>
 
