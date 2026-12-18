@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, MapPin, Store, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, MapPin, Store, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useApp } from "@/lib/useApp";
 import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
@@ -184,6 +184,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [submittingJoin, setSubmittingJoin] = useState(false);
   const [joinError, setJoinError] = useState("");
   const [queueTicket, setQueueTicket] = useState<QueueTicket | null>(null);
+  const [copiedQueueCode, setCopiedQueueCode] = useState(false);
+  const [queueCodeCopyError, setQueueCodeCopyError] = useState("");
+
+  const copyQueueCode = async () => {
+    if (!queueTicket) return;
+
+    setQueueCodeCopyError("");
+    try {
+      await navigator.clipboard.writeText(queueTicket.queueCode);
+      setCopiedQueueCode(true);
+    } catch (copyError) {
+      console.error("Could not copy the queue code:", copyError);
+      setCopiedQueueCode(false);
+      setQueueCodeCopyError("Could not copy automatically. Select and copy the code above.");
+    }
+  };
 
   const loadProject = useCallback(async (forceRefresh = false) => {
     const cached = projectDetailsCache.get(projectId);
@@ -443,6 +459,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
         if (activeQueue) {
           const linkWarning = await ensureProjectLink(user.id);
+          setCopiedQueueCode(false);
+          setQueueCodeCopyError("");
           setQueueTicket({
             queueCode: activeQueue.queue_code,
             serviceName: selectedService.service_name,
@@ -517,6 +535,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           setSnapshot(updatedSnapshot);
         }
 
+        setCopiedQueueCode(false);
+        setQueueCodeCopyError("");
         setQueueTicket({
           queueCode: queueEntry.queue_code,
           serviceName: selectedService.service_name,
@@ -937,10 +957,35 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               <p className="text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-200">
                 Queue code
               </p>
-              <p className="mt-1 font-mono text-3xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
-                {queueTicket.queueCode}
-              </p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="font-mono text-3xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
+                  {queueTicket.queueCode}
+                </p>
+                <button
+                  type="button"
+                  aria-label={`Copy queue code ${queueTicket.queueCode}`}
+                  onClick={() => void copyQueueCode()}
+                  className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-400/30 dark:bg-[#111C2E] dark:text-blue-200 dark:hover:bg-[#172A46]"
+                >
+                  {copiedQueueCode ? (
+                    <Check size={16} aria-hidden="true" />
+                  ) : (
+                    <Copy size={16} aria-hidden="true" />
+                  )}
+                  {copiedQueueCode ? "Copied" : "Copy"}
+                </button>
+              </div>
             </div>
+            {copiedQueueCode && (
+              <p role="status" className="mt-2 text-sm text-green-700 dark:text-green-300">
+                Queue code copied.
+              </p>
+            )}
+            {queueCodeCopyError && (
+              <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">
+                {queueCodeCopyError}
+              </p>
+            )}
             <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
               Your PIN was hashed before storage. Keep it private for future
               queue verification.

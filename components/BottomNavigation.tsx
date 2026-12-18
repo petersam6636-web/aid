@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Home, Inbox, ListChecks, UserRound } from "lucide-react";
+import { History, Home, Inbox, ListChecks, Settings } from "lucide-react";
 
 const navigationItems = [
   { name: "Home", href: "/home", icon: Home },
-  { name: "Explore", href: "/explore", icon: Compass },
   { name: "Queue", href: "/queue", icon: ListChecks },
   { name: "Inbox", href: "/indox", icon: Inbox },
-  { name: "Profile", href: "/profile", icon: UserRound },
+  { name: "History", href: "/history", icon: History },
+  { name: "Settings", href: "/settings", icon: Settings },
 ];
 
 const hiddenRouteRoots = ["/register", "/forget", "/auth", "/admin", "/user"];
@@ -92,9 +92,7 @@ export default function BottomNavigation() {
   const activeIndex =
     currentIndex >= 0
       ? currentIndex
-      : isRouteOrChild(activePathname, "/settings")
-        ? navigationItems.findIndex((item) => item.name === "Profile")
-        : -1;
+      : -1;
   const activeItem = navigationItems[activeIndex];
   const ActiveIcon = activeItem?.icon;
 

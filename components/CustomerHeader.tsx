@@ -7,6 +7,7 @@ const customerRouteRoots = [
   "/home",
   "/explore",
   "/queue",
+  "/history",
   "/profile",
   "/indox",
   "/inbox",

@@ -40,6 +40,7 @@ type LinkedMember = {
   business_name: string;
   business_logo: string | null;
   category: string;
+  service_name: string | null;
   description: string | null;
   city: string | null;
   town: string | null;
@@ -78,6 +79,7 @@ function readLinkedMember(value: Json): LinkedMember | null {
     business_name: businessName,
     business_logo: readNullableString(value.business_logo),
     category: readString(value.category) ?? "Business",
+    service_name: readNullableString(value.service_name),
     description: readNullableString(value.description),
     city: readNullableString(value.city),
     town: readNullableString(value.town),
@@ -275,10 +277,61 @@ export default function ChatPage() {
         throw new Error("The linked-members response was not a list.");
       }
 
-      setMembers(data.flatMap((value) => {
+      const linkedMembers = data.flatMap((value) => {
         const member = readLinkedMember(value);
         return member ? [member] : [];
-      }));
+      });
+
+      if (linkedMembers.length === 0) {
+        setMembers([]);
+        return;
+      }
+
+      const projectIds = [...new Set(
+        linkedMembers.map((member) => member.project_id),
+      )];
+      const { data: queueRows, error: queueError } = await supabase
+        .from("service_queues")
+        .select("project_id,service_id,created_at")
+        .eq("user_id", authData.user.id)
+        .eq("cancelled", false)
+        .in("project_id", projectIds)
+        .order("created_at", { ascending: false });
+      if (queueError) throw queueError;
+
+      const latestServiceByProject = new Map<string, string>();
+      for (const queue of queueRows ?? []) {
+        if (!latestServiceByProject.has(queue.project_id)) {
+          latestServiceByProject.set(queue.project_id, queue.service_id);
+        }
+      }
+
+      const serviceIds = [...new Set(latestServiceByProject.values())];
+      if (serviceIds.length === 0) {
+        setMembers(linkedMembers);
+        return;
+      }
+
+      const { data: serviceRows, error: servicesError } = await supabase
+        .from("services")
+        .select("id,service_name")
+        .in("id", serviceIds);
+      if (servicesError) throw servicesError;
+
+      const serviceNames = new Map(
+        (serviceRows ?? []).map((service) => [service.id, service.service_name]),
+      );
+      setMembers(
+        linkedMembers.map((member) => {
+          const serviceId = latestServiceByProject.get(member.project_id);
+          return {
+            ...member,
+            service_name: serviceId
+              ? serviceNames.get(serviceId) ?? null
+              : null,
+          };
+        }),
+      );
     } catch (fetchError) {
       setAuthRequired(false);
       console.error("Could not load linked chat members:", fetchError);
@@ -735,7 +788,9 @@ export default function ChatPage() {
                     </h3>
 
                     <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                      {member.category || "Business"}
+                      {member.service_name
+                        ? `Service: ${member.service_name}`
+                        : member.category || "Business"}
                     </p>
 
                     {getLocation(member) && (
@@ -810,7 +865,9 @@ export default function ChatPage() {
                     </h2>
 
                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      {selectedMember.category || "Business"}
+                      {selectedMember.service_name
+                        ? `Service: ${selectedMember.service_name}`
+                        : selectedMember.category || "Business"}
                     </p>
 
                   </div>

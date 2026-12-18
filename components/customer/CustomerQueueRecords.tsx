@@ -1,0 +1,368 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  Check,
+  Clock3,
+  Copy,
+  LoaderCircle,
+  MessageCircle,
+  RefreshCw,
+  Store,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { fetchCustomerQueueRecords, type CustomerQueueRecord } from "@/lib/customer/queue-records";
+
+type QueueRecordsMode = "active" | "history" | "codes";
+
+const pageContent: Record<
+  QueueRecordsMode,
+  { title: string; description: string; emptyTitle: string; emptyText: string }
+> = {
+  active: {
+    title: "Your queue",
+    description: "See your active queue entries and how busy each service is.",
+    emptyTitle: "No active queues",
+    emptyText: "When you join a business queue, your entry will appear here.",
+  },
+  history: {
+    title: "Queue history",
+    description: "Review the services you have completed or cancelled.",
+    emptyTitle: "No queue history yet",
+    emptyText: "Completed and cancelled queue entries will appear here.",
+  },
+  codes: {
+    title: "Queue codes",
+    description: "Find and copy the queue codes for services you have joined.",
+    emptyTitle: "No queue codes yet",
+    emptyText: "Your queue codes will be saved here after you join a queue.",
+  },
+};
+
+function getQueueStatus(queue: CustomerQueueRecord) {
+  if (queue.served) return "Served";
+  if (queue.cancelled) return "Cancelled";
+  if (queue.called_at) return "Called";
+  return "Waiting";
+}
+
+function formatQueueDate(date: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+export default function CustomerQueueRecords({
+  mode,
+}: {
+  mode: QueueRecordsMode;
+}) {
+  const supabase = useMemo(() => createClient(), []);
+  const [records, setRecords] = useState<CustomerQueueRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [signedIn, setSignedIn] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [copyErrorCode, setCopyErrorCode] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const loadRecords = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setCopyError(null);
+
+    try {
+      const {
+        data: sessionData,
+        error: sessionError,
+      } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setSignedIn(false);
+        setRecords([]);
+        return;
+      }
+
+      const {
+        data: authData,
+        error: authError,
+      } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) {
+        setSignedIn(false);
+        setRecords([]);
+        return;
+      }
+
+      const nextRecords = await fetchCustomerQueueRecords(
+        supabase,
+        authData.user.id,
+      );
+      setSignedIn(true);
+      setRecords(nextRecords);
+    } catch (loadError) {
+      console.error("Could not load customer queue records:", loadError);
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Your queue records could not be loaded.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    void loadRecords();
+  }, [loadRecords]);
+
+  const visibleRecords = useMemo(
+    () =>
+      records.filter((queue) => {
+        if (mode === "active") return !queue.served && !queue.cancelled;
+        if (mode === "history") return queue.served || queue.cancelled;
+        return true;
+      }),
+    [mode, records],
+  );
+
+  const copyQueueCode = async (queueCode: string) => {
+    setCopyErrorCode(null);
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(queueCode);
+      setCopiedCode(queueCode);
+    } catch (copyFailure) {
+      console.error("Could not copy the queue code:", copyFailure);
+      setCopiedCode(null);
+      setCopyErrorCode(queueCode);
+      setCopyError("Could not copy automatically. Select and copy the code.");
+    }
+  };
+
+  const content = pageContent[mode];
+
+  return (
+    <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-3xl px-4 pb-32 pt-6 sm:px-6">
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            {content.title}
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            {content.description}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadRecords()}
+          disabled={loading}
+          aria-label="Refresh queue records"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+        </button>
+      </header>
+
+      {!signedIn && !loading && (
+        <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10">
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            Sign in to view your queue
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Queue entries and their codes are only available to your account.
+          </p>
+          <Link
+            href={`/register?next=${encodeURIComponent(
+              mode === "codes"
+                ? "/settings/queue-codes"
+                : mode === "history"
+                  ? "/history"
+                  : "/queue",
+            )}`}
+            className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Sign in
+          </Link>
+        </section>
+      )}
+
+      {error && !loading && (
+        <section
+          role="alert"
+          className="mt-6 flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+        >
+          <AlertCircle size={19} className="mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadRecords()}
+              className="mt-3 font-semibold underline underline-offset-2"
+            >
+              Try again
+            </button>
+          </div>
+        </section>
+      )}
+
+      {loading && (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-3 py-20 text-sm text-slate-500 dark:text-slate-400"
+        >
+          <LoaderCircle size={20} className="animate-spin text-blue-600" />
+          Loading your queue records...
+        </div>
+      )}
+
+      {signedIn && !loading && !error && visibleRecords.length === 0 && (
+        <section className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111C2E]">
+          <Store
+            size={32}
+            className="mx-auto mb-3 text-slate-400"
+            aria-hidden="true"
+          />
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            {content.emptyTitle}
+          </h2>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500 dark:text-slate-400">
+            {content.emptyText}
+          </p>
+          {mode === "active" && (
+            <Link
+              href="/home"
+              className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Explore businesses
+            </Link>
+          )}
+        </section>
+      )}
+
+      {signedIn && !loading && !error && visibleRecords.length > 0 && (
+        <div className="mt-6 space-y-3">
+          {visibleRecords.map((queue) => {
+            const status = getQueueStatus(queue);
+            return (
+              <article
+                key={queue.id}
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-[#111C2E] sm:p-5"
+              >
+                <div className="flex items-start gap-3">
+                  {queue.project?.business_logo ? (
+                    <img
+                      src={queue.project.business_logo}
+                      alt=""
+                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                      <Store size={21} aria-hidden="true" />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate font-semibold text-slate-900 dark:text-white">
+                      {queue.project?.business_name ?? "Business"}
+                    </h2>
+                    <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
+                      {queue.service?.service_name ?? "Service"}
+                    </p>
+                    <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                      <Clock3 size={13} aria-hidden="true" />
+                      Joined {formatQueueDate(queue.created_at)}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      status === "Served"
+                        ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300"
+                        : status === "Cancelled"
+                          ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          : status === "Called"
+                            ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                            : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+                    }`}
+                  >
+                    {status}
+                  </span>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {(mode === "active" || mode === "codes") && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-3 dark:bg-[#0B1220]">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Queue code
+                        </p>
+                        <p className="mt-1 font-mono text-lg font-bold tracking-widest text-slate-900 dark:text-white">
+                          {queue.queue_code}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyQueueCode(queue.queue_code)}
+                        aria-label={`Copy queue code ${queue.queue_code}`}
+                        className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        {copiedCode === queue.queue_code ? (
+                          <Check size={15} aria-hidden="true" />
+                        ) : (
+                          <Copy size={15} aria-hidden="true" />
+                        )}
+                        {copiedCode === queue.queue_code ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  )}
+
+                  {mode === "active" && !queue.called_at && (
+                    <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                        People waiting
+                      </p>
+                      <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                        {queue.waitingCount}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {copiedCode === queue.queue_code && (
+                  <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
+                    Queue code copied.
+                  </p>
+                )}
+                {copyError && copyErrorCode === queue.queue_code && (
+                  <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
+                    {copyError}
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
+                  <Link
+                    href="/indox"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <MessageCircle size={15} aria-hidden="true" />
+                    Chat with business
+                  </Link>
+                  {queue.project && (
+                    <Link
+                      href={`/home/${encodeURIComponent(queue.project_id)}`}
+                      className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      View business
+                    </Link>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </main>
+  );
+}
