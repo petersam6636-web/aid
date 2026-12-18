@@ -985,21 +985,21 @@ export default function ChatPage() {
                 />
 
                 <h3 className="font-semibold text-slate-900 dark:text-white">
-                  {authRequired ? "Sign in to view chats" : "Could not load businesses"}
+                  {authRequired ? "You are not logged in" : "Could not load businesses"}
                 </h3>
 
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                   {authRequired
-                    ? "Sign in to see your conversations with connected businesses."
+                    ? "Log in to access your conversations with connected businesses."
                     : error}
                 </p>
 
                 {authRequired ? (
                   <Link
-                    href="/register?next=%2Findox"
+                    href={`/register?next=${encodeURIComponent(inboxHref)}`}
                     className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
                   >
-                    Sign in or create an account
+                    Log in or create an account
                   </Link>
                 ) : (
                   <button

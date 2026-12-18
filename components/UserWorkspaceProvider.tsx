@@ -375,6 +375,7 @@ export function UserWorkspaceProvider({
           .in("conversation_id", conversationIds)
           .neq("sender_id", userId)
           .eq("is_read", false)
+          .eq("user_deleted", false)
           .order("created_at", { ascending: false })
           .limit(5);
         if (messagesError) throw messagesError;

@@ -175,6 +175,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const supabase = useMemo(() => createClient(), []);
   const { userId: appUserId, authReady } = useApp();
   const pendingJoinHandled = useRef(false);
+  const unauthenticatedRedirectStarted = useRef(false);
   const [snapshot, setSnapshot] = useState<ProjectDetailsSnapshot | null>(
     () => projectDetailsCache.get(projectId)?.snapshot ?? null,
   );
@@ -695,8 +696,20 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   );
 
   useEffect(() => {
+    if (!authReady) return;
+    if (!appUserId) {
+      if (!unauthenticatedRedirectStarted.current) {
+        unauthenticatedRedirectStarted.current = true;
+        const destination = `${pathname}${window.location.search}`;
+        router.replace(
+          `/register?next=${encodeURIComponent(destination)}`,
+        );
+      }
+      return;
+    }
+
     void loadProject();
-  }, [loadProject]);
+  }, [appUserId, authReady, loadProject, pathname, router]);
 
   const project = snapshot?.project ?? null;
   const services = snapshot?.services ?? [];
@@ -705,7 +718,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const recentlyReceived = snapshot?.recentlyReceived ?? [];
 
   useEffect(() => {
-    if (loading || !project || pendingJoinHandled.current) return;
+    if (
+      !authReady ||
+      !appUserId ||
+      loading ||
+      !project ||
+      pendingJoinHandled.current
+    ) {
+      return;
+    }
 
     const requestedServiceId = new URLSearchParams(window.location.search).get("join");
     if (!requestedServiceId) return;
@@ -725,7 +746,17 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         router.replace(`${projectHref}/${encodeURIComponent(projectId)}`, { scroll: false });
       }
     });
-  }, [loading, openQueueDialog, project, projectHref, projectId, router, services]);
+  }, [
+    appUserId,
+    authReady,
+    loading,
+    openQueueDialog,
+    project,
+    projectHref,
+    projectId,
+    router,
+    services,
+  ]);
 
   const serviceStats = useMemo(() => {
     const stats = new Map<string, { waiting: number; served: number }>();
@@ -786,7 +817,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     .join(" ");
   const activityArea = `${activityLine} L 680 174 L 58 174 Z`;
 
-  if (loading) {
+  if (!authReady || !appUserId || loading) {
     return <ProjectDetailsSkeleton />;
   }
 

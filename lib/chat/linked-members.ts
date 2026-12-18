@@ -209,10 +209,11 @@ export async function getProjectMembers(
         .from("conversation_members")
         .select("user_id,conversation_id")
         .eq("project_id", projectId)
-        .in("user_id", customerIds),
+        .in("user_id", customerIds)
+        .order("created_at", { ascending: false }),
       supabase
         .from("service_queues")
-        .select("user_id,service_id,created_at")
+        .select("user_id,service_id,name,created_at")
         .eq("project_id", projectId)
         .eq("cancelled", false)
         .in("user_id", customerIds)
@@ -234,13 +235,23 @@ export async function getProjectMembers(
         );
       }
     });
-    const latestServiceByUser = new Map<string, string>();
+    const latestQueueByUser = new Map<
+      string,
+      { serviceId: string; queueName: string }
+    >();
     (queuesResult.data ?? []).forEach((queue) => {
-      if (!latestServiceByUser.has(queue.user_id)) {
-        latestServiceByUser.set(queue.user_id, queue.service_id);
+      if (!latestQueueByUser.has(queue.user_id)) {
+        latestQueueByUser.set(queue.user_id, {
+          serviceId: queue.service_id,
+          queueName: queue.name,
+        });
       }
     });
-    const serviceIds = [...new Set(latestServiceByUser.values())];
+    const serviceIds = [
+      ...new Set(
+        [...latestQueueByUser.values()].map((queue) => queue.serviceId),
+      ),
+    ];
     const servicesResult =
       serviceIds.length > 0
         ? await supabase
@@ -263,14 +274,17 @@ export async function getProjectMembers(
       const link = linkByCustomer.get(customerId);
       if (!link) return [];
       const role = roleByUser.get(customerId);
-      const serviceId = latestServiceByUser.get(customerId);
+      const latestQueue = latestQueueByUser.get(customerId);
+      const profileName = role?.user_name?.trim();
       return [{
         user_id: customerId,
         project_id: projectId,
-        business_name: role?.user_name?.trim() || "Customer",
+        business_name: latestQueue?.queueName?.trim() || profileName || "Customer",
         business_logo: role?.photo ?? null,
         category: "Customer",
-        service_name: serviceId ? serviceNames.get(serviceId) ?? null : null,
+        service_name: latestQueue
+          ? serviceNames.get(latestQueue.serviceId) ?? null
+          : null,
         description: null,
         city: null,
         town: null,

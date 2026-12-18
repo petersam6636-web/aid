@@ -209,10 +209,10 @@ export default function CustomerQueueRecords({
       {!signedIn && !loading && (
         <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10">
           <h2 className="font-semibold text-slate-900 dark:text-white">
-            Sign in to view your queue
+            You are not logged in
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Queue entries and their codes are only available to your account.
+            Log in to access your queue entries and saved queue codes.
           </p>
           <Link
             href={`/register?next=${encodeURIComponent(
@@ -224,7 +224,7 @@ export default function CustomerQueueRecords({
             )}`}
             className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
           >
-            Sign in
+            Log in or create an account
           </Link>
         </section>
       )}
