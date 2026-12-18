@@ -173,8 +173,7 @@ export default function UserHeader({
         channel.subscribe((status) => {
           if (
             status === "CHANNEL_ERROR" ||
-            status === "TIMED_OUT" ||
-            status === "CLOSED"
+            status === "TIMED_OUT"
           ) {
             console.error("Unread message updates are unavailable:", status);
             if (active) setUnreadCountError(true);

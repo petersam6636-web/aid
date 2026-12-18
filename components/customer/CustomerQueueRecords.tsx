@@ -70,16 +70,14 @@ export default function CustomerQueueRecords({
   const [copyError, setCopyError] = useState<string | null>(null);
 
   const loadRecords = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setCopyError(null);
-
     try {
       const {
         data: sessionData,
         error: sessionError,
       } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
+      setError(null);
+      setCopyError(null);
       if (!sessionData.session) {
         setSignedIn(false);
         setRecords([]);
@@ -158,7 +156,10 @@ export default function CustomerQueueRecords({
         </div>
         <button
           type="button"
-          onClick={() => void loadRecords()}
+          onClick={() => {
+            setLoading(true);
+            void loadRecords();
+          }}
           disabled={loading}
           aria-label="Refresh queue records"
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:bg-slate-800"
@@ -200,7 +201,10 @@ export default function CustomerQueueRecords({
             <p>{error}</p>
             <button
               type="button"
-              onClick={() => void loadRecords()}
+              onClick={() => {
+                setLoading(true);
+                void loadRecords();
+              }}
               className="mt-3 font-semibold underline underline-offset-2"
             >
               Try again

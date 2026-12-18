@@ -245,10 +245,6 @@ export default function ChatPage() {
   // =========================================
 
   const fetchMembers = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setAuthRequired(false);
-
     try {
       const {
         data: sessionData,
@@ -256,6 +252,9 @@ export default function ChatPage() {
       } = await supabase.auth.getSession();
 
       if (sessionError) throw sessionError;
+      setLoading(true);
+      setError(null);
+      setAuthRequired(false);
       if (!sessionData.session) {
         setCurrentUserId(null);
         setMembers([]);
@@ -561,7 +560,6 @@ export default function ChatPage() {
           messagesToShow = result.messages.map((message) =>
             unreadIds.has(message.id) ? { ...message, is_read: true } : message,
           );
-          window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
         }
       }
 
@@ -573,6 +571,7 @@ export default function ChatPage() {
       setConversationId(result.conversation_id);
 
       setMessages(messagesToShow);
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
 
 
       // Update the member's conversation ID locally.
@@ -815,7 +814,10 @@ export default function ChatPage() {
                 ) : (
                   <button
                     type="button"
-                    onClick={fetchMembers}
+                    onClick={() => {
+                      setLoading(true);
+                      void fetchMembers();
+                    }}
                     className="mt-5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
                   >
                     Try again
