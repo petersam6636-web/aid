@@ -24,9 +24,11 @@ export type QueueCardData = {
 
 export type QueueCustomerPreview = {
   id: string;
+  projectId?: string;
   customerName: string;
   photoUrl: string | null;
   phoneNumber: string | null;
+  userMode?: "phone" | "phoneless";
   serviceName: string;
   joinedAt: string;
   served: boolean;

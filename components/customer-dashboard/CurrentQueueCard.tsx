@@ -1,11 +1,16 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowUpRight,
+  Check,
   Clock3,
+  LoaderCircle,
+  ShieldCheck,
   Phone,
+  Send,
   Ticket,
   UserRound,
   Users,
@@ -13,6 +18,8 @@ import {
 } from "lucide-react";
 
 import DashboardCard from "./DashboardCard";
+import { createClient } from "@/lib/supabase/client";
+import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview } from "./types";
 
 type Props = {
@@ -20,6 +27,10 @@ type Props = {
   loading: boolean;
   error: string | null;
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -51,9 +62,17 @@ function formatJoinedAt(value: string) {
 function QueueCustomerRow({
   customer,
   index,
+  approvalStatus,
+  isRequesting,
+  onRequestApproval,
+  onManualServe,
 }: {
   customer: QueueCustomerPreview;
   index: number;
+  approvalStatus?: QueueServiceRequestStatus;
+  isRequesting: boolean;
+  onRequestApproval: (customer: QueueCustomerPreview) => void;
+  onManualServe: (customer: QueueCustomerPreview) => void;
 }) {
   const phoneHref = customer.phoneNumber?.replace(/[^\d+]/g, "");
   const statusClass =
@@ -121,6 +140,43 @@ function QueueCustomerRow({
           )}
         </div>
       </div>
+      {customer.projectId && customer.userMode === "phone" && (
+        approvalStatus === "approved" ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+            <Check size={12} />
+            Approved
+          </span>
+        ) : approvalStatus === "pending" ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+            <LoaderCircle size={12} className="animate-spin" />
+            Waiting
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={isRequesting}
+            onClick={() => onRequestApproval(customer)}
+            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[10px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
+          >
+            {isRequesting ? (
+              <LoaderCircle size={12} className="animate-spin" />
+            ) : (
+              <Send size={12} />
+            )}
+            Request approval
+          </button>
+        )
+      )}
+      {customer.projectId && customer.userMode === "phoneless" && (
+        <button
+          type="button"
+          onClick={() => onManualServe(customer)}
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <ShieldCheck size={12} />
+          Verify
+        </button>
+      )}
     </li>
   );
 }
@@ -130,11 +186,35 @@ export default function CurrentQueueCard({
   loading,
   error,
 }: Props) {
+  const supabase = useMemo(() => createClient(), []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
+  const [requestStatuses, setRequestStatuses] = useState<
+    Record<string, QueueServiceRequestStatus>
+  >({});
+  const [requestingQueueId, setRequestingQueueId] = useState<string | null>(null);
+  const [manualCustomer, setManualCustomer] =
+    useState<QueueCustomerPreview | null>(null);
+  const [manualName, setManualName] = useState("");
+  const [manualPin, setManualPin] = useState("");
+  const [manualQueueCode, setManualQueueCode] = useState("");
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [manualBusy, setManualBusy] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const activeCustomers = customers.filter((customer) => !customer.served);
   const visibleCustomers = activeCustomers.slice(0, 5);
+  const activeQueueIdsKey = activeCustomers
+    .map((customer) => customer.id)
+    .join(",");
+  const activeQueueIds = useMemo(
+    () => (activeQueueIdsKey ? activeQueueIdsKey.split(",") : []),
+    [activeQueueIdsKey],
+  );
+  const projectId = activeCustomers.find((customer) => customer.projectId)?.projectId;
 
   useEffect(() => {
     if (!dialogOpen) return;
@@ -160,6 +240,144 @@ export default function CurrentQueueCard({
   const openDialog = () => {
     setDialogVisible(false);
     setDialogOpen(true);
+  };
+
+  const refreshRequestStatuses = useCallback(async () => {
+    if (activeQueueIds.length === 0) {
+      setRequestStatuses({});
+      return;
+    }
+
+    const { data, error: requestError } = await supabase
+      .from("queue_service_requests")
+      .select("queue_id,status")
+      .in("queue_id", activeQueueIds);
+    if (requestError) throw requestError;
+
+    const nextStatuses: Record<string, QueueServiceRequestStatus> = {};
+    for (const request of data ?? []) {
+      if (request.status === "pending" || request.status === "approved" || request.status === "declined") {
+        nextStatuses[request.queue_id] = request.status;
+      }
+    }
+    setRequestStatuses(nextStatuses);
+  }, [activeQueueIds, supabase]);
+
+  useEffect(() => {
+    if (!projectId || activeQueueIds.length === 0) return;
+    let active = true;
+    const refresh = () => {
+      void refreshRequestStatuses().catch((requestError: unknown) => {
+        if (active) {
+          console.error("Could not load queue approval status:", requestError);
+        }
+      });
+    };
+
+    refresh();
+    const channel = supabase
+      .channel(`queue-service-requests-owner:${projectId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "queue_service_requests",
+          filter: `project_id=eq.${projectId}`,
+        },
+        refresh,
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live queue approval updates are unavailable:", status);
+        }
+      });
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [activeQueueIds, projectId, refreshRequestStatuses, supabase]);
+
+  const requestCustomerApproval = async (customer: QueueCustomerPreview) => {
+    setRequestingQueueId(customer.id);
+    setActionFeedback(null);
+    try {
+      const { data, error: requestError } = await supabase.functions.invoke(
+        "queue-service-approval",
+        { body: { action: "request", queueId: customer.id } },
+      );
+      if (requestError) throw requestError;
+      if (!isRecord(data) || data.status !== "pending") {
+        throw new Error("The approval request could not be confirmed.");
+      }
+
+      setRequestStatuses((previous) => ({
+        ...previous,
+        [customer.id]: "pending",
+      }));
+      setActionFeedback({
+        type: "success",
+        message: `Approval request sent to ${customer.customerName}.`,
+      });
+    } catch (requestError) {
+      console.error("Could not request queue service approval:", requestError);
+      setActionFeedback({
+        type: "error",
+        message:
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not send the approval request.",
+      });
+    } finally {
+      setRequestingQueueId(null);
+    }
+  };
+
+  const openManualServe = (customer: QueueCustomerPreview) => {
+    setManualCustomer(customer);
+    setManualName(customer.customerName);
+    setManualPin("");
+    setManualQueueCode("");
+    setManualError(null);
+  };
+
+  const handleManualServe = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!manualCustomer || manualBusy) return;
+    setManualBusy(true);
+    setManualError(null);
+    try {
+      const { error: serveError } = await supabase.functions.invoke(
+        "queue-service-approval",
+        {
+          body: {
+            action: "manual_serve",
+            queueId: manualCustomer.id,
+            customerName: manualName,
+            pin: manualPin,
+            queueCode: manualQueueCode,
+          },
+        },
+      );
+      if (serveError) throw serveError;
+      setManualCustomer(null);
+      setActionFeedback({
+        type: "success",
+        message: `${manualName.trim()} was verified and marked as served.`,
+      });
+      setManualPin("");
+      setManualQueueCode("");
+    } catch (serveError) {
+      console.error("Could not verify phoneless queue customer:", serveError);
+      setManualError(
+        serveError instanceof Error
+          ? serveError.message
+          : "The customer could not be verified.",
+      );
+    } finally {
+      setManualBusy(false);
+    }
   };
 
   return (
@@ -222,6 +440,10 @@ export default function CurrentQueueCard({
                 key={customer.id}
                 customer={customer}
                 index={index}
+                approvalStatus={requestStatuses[customer.id]}
+                isRequesting={requestingQueueId === customer.id}
+                onRequestApproval={requestCustomerApproval}
+                onManualServe={openManualServe}
               />
             ))}
           </ol>
@@ -282,11 +504,179 @@ export default function CurrentQueueCard({
                     key={customer.id}
                     customer={customer}
                     index={index}
+                    approvalStatus={requestStatuses[customer.id]}
+                    isRequesting={requestingQueueId === customer.id}
+                    onRequestApproval={requestCustomerApproval}
+                    onManualServe={openManualServe}
                   />
                 ))}
               </ol>
             </div>
           </section>
+        </div>
+      )}
+
+      {manualCustomer && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !manualBusy) {
+              setManualCustomer(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manual-queue-verify-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <ShieldCheck size={19} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="manual-queue-verify-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Verify customer
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Enter the details provided by {manualCustomer.customerName}.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => setManualCustomer(null)}
+                aria-label="Close verification"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+
+            <form onSubmit={handleManualServe} className="space-y-4 p-4">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Customer name
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  value={manualName}
+                  onChange={(event) => setManualName(event.target.value)}
+                  required
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    6-digit PIN
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={manualPin}
+                    onChange={(event) =>
+                      setManualPin(event.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Queue code
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={manualQueueCode}
+                    onChange={(event) =>
+                      setManualQueueCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+              </div>
+
+              {manualError && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-xs leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                >
+                  <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                  {manualError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={manualBusy}
+                  onClick={() => setManualCustomer(null)}
+                  className="min-h-10 rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    manualBusy ||
+                    !manualName.trim() ||
+                    manualPin.length !== 6 ||
+                    manualQueueCode.length !== 6
+                  }
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {manualBusy ? (
+                    <LoaderCircle size={15} className="animate-spin" />
+                  ) : (
+                    <ShieldCheck size={15} />
+                  )}
+                  Verify and serve
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {actionFeedback && (
+        <div
+          role={actionFeedback.type === "error" ? "alert" : "status"}
+          aria-live={actionFeedback.type === "error" ? "assertive" : "polite"}
+          className={`fixed bottom-5 left-1/2 z-[120] flex w-[min(92vw,28rem)] -translate-x-1/2 items-start gap-2 rounded-xl border bg-white px-4 py-3 text-sm shadow-xl dark:bg-[#101827] ${
+            actionFeedback.type === "error"
+              ? "border-red-200 text-red-700 dark:border-red-500/30 dark:text-red-200"
+              : "border-blue-200 text-slate-800 dark:border-blue-500/30 dark:text-slate-100"
+          }`}
+        >
+          {actionFeedback.type === "success" ? (
+            <Check size={17} className="mt-0.5 shrink-0 text-blue-600" />
+          ) : (
+            <AlertCircle size={17} className="mt-0.5 shrink-0" />
+          )}
+          <p className="min-w-0 flex-1 leading-5">{actionFeedback.message}</p>
+          <button
+            type="button"
+            aria-label="Dismiss queue action message"
+            onClick={() => setActionFeedback(null)}
+            className="shrink-0 rounded-full p-1 opacity-70 hover:bg-slate-100 hover:opacity-100 dark:hover:bg-slate-800"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
     </>

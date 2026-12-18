@@ -357,6 +357,19 @@ export type ServiceQueuesRow = {
 
 export type QueueUserMode = "phone" | "phoneless";
 
+export type QueueServiceRequestStatus = "pending" | "approved" | "declined";
+
+export type QueueServiceRequestsRow = {
+  id: string;
+  queue_id: string;
+  project_id: string;
+  customer_id: string;
+  owner_id: string;
+  status: QueueServiceRequestStatus;
+  created_at: string;
+  responded_at: string | null;
+};
+
 /* =========================
    PROJECT-USER LINKS
    Supabase table: links
@@ -563,6 +576,26 @@ export type Database = {
         ]
       >;
 
+      /* QUEUE SERVICE REQUESTS */
+      queue_service_requests: Table<
+        QueueServiceRequestsRow,
+        "queue_id" | "project_id" | "customer_id" | "owner_id",
+        [
+          Relationship<
+            "queue_service_requests_project_id_fkey",
+            ["project_id"],
+            "project",
+            ["id"]
+          >,
+          Relationship<
+            "queue_service_requests_queue_id_fkey",
+            ["queue_id"],
+            "service_queues",
+            ["id"]
+          >
+        ]
+      >;
+
       /* ROLES */
       roles: Table<
         RolesRow,
@@ -686,6 +719,14 @@ export type Database = {
           p_member_ids: string[];
         };
         Returns: Json;
+      };
+      complete_queue_service_request: {
+        Args: {
+          p_request_id: string;
+          p_customer_id: string;
+          p_approved: boolean;
+        };
+        Returns: undefined;
       };
       update_my_role_to_user: {
         Args: Record<PropertyKey, never>;

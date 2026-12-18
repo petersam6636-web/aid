@@ -746,9 +746,11 @@ export default function CustomerDashboardLive() {
           : "waiting";
         return {
           id: person.id,
+          projectId: person.project_id,
           customerName: customer?.user_name || person.name || "Customer",
           photoUrl: customer?.photo ?? null,
           phoneNumber: customer?.phone_number ?? null,
+          userMode: person.userMode,
           serviceName: serviceById.get(person.service_id) ?? "Service",
           joinedAt: person.created_at,
           served: person.served,
