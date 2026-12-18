@@ -1,23 +1,9 @@
-import { Suspense } from "react";
-import ProjectDetails, {
-  ProjectDetailsSkeleton,
-} from "@/components/nearby/ProjectDetails";
+import ProjectDetailsRoute from "@/components/nearby/ProjectDetailsRoute";
 
 type ProjectPageProps = {
   params: Promise<{ projectId: string }>;
 };
 
 export default function ProjectPage({ params }: ProjectPageProps) {
-  return (
-    <Suspense
-      fallback={<ProjectDetailsSkeleton />}
-    >
-      <ProjectPageContent params={params} />
-    </Suspense>
-  );
-}
-
-async function ProjectPageContent({ params }: ProjectPageProps) {
-  const { projectId } = await params;
-  return <ProjectDetails key={projectId} projectId={projectId} />;
+  return <ProjectDetailsRoute params={params} />;
 }
