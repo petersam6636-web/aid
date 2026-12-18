@@ -372,7 +372,9 @@ export function useNearbyProjects({
         data: { user },
         error: authError,
       } = await supabase.auth.getUser();
-      if (authError) throw authError;
+      if (authError && authError.name !== "AuthSessionMissingError") {
+        throw authError;
+      }
       const currentUserId = user?.id ?? null;
 
       let page: FetchedPage;

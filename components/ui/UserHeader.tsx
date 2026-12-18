@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, ArrowLeft, Bell, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -70,6 +70,7 @@ export default function UserHeader({
   showBackButton = false,
 }: HeaderProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const supabase = useMemo(() => createClient(), []);
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadCountError, setUnreadCountError] = useState(false);
@@ -81,6 +82,8 @@ export default function UserHeader({
     userName ?? authenticatedProfile?.name ?? "My Profile";
   const displayProfileImage =
     profileImage ?? authenticatedProfile?.photo ?? null;
+  const inboxIsActive = pathname === inboxHref;
+  const profileIsActive = pathname === profileHref;
 
   useEffect(() => {
     window.dispatchEvent(
@@ -356,6 +359,7 @@ export default function UserHeader({
           <div className="flex items-center justify-end gap-3">
             <Link
               href={inboxHref}
+              aria-current={inboxIsActive ? "page" : undefined}
               aria-label={inboxLabel}
               title={
                 unreadCountError
@@ -364,7 +368,11 @@ export default function UserHeader({
                     ? `${unreadCount} unread messages`
                     : "Notifications"
               }
-              className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition-all hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 dark:border-slate-800 dark:text-slate-300 dark:hover:border-blue-500/30 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+              className={`relative flex h-11 w-11 items-center justify-center rounded-xl border transition-all ${
+                inboxIsActive
+                  ? "border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+                  : "border-slate-200 text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 dark:border-slate-800 dark:text-slate-300 dark:hover:border-blue-500/30 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+              }`}
             >
               <Bell size={21} strokeWidth={1.9} />
               {unreadCount > 0 && (
@@ -380,9 +388,14 @@ export default function UserHeader({
             </Link>
             <Link
               href={profileHref}
+              aria-current={profileIsActive ? "page" : undefined}
               aria-label={`Open profile for ${displayUserName}`}
               title={displayUserName}
-              className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-slate-100 transition-all hover:border-blue-500 dark:border-slate-700 dark:bg-slate-800"
+              className={`flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 bg-slate-100 transition-all hover:border-blue-500 dark:bg-slate-800 ${
+                profileIsActive
+                  ? "border-blue-500 dark:border-blue-400"
+                  : "border-slate-200 dark:border-slate-700"
+              }`}
             >
               <ProfileAvatar
                 profileImage={displayProfileImage}
@@ -431,6 +444,7 @@ export default function UserHeader({
           <div className="flex shrink-0 items-center gap-2">
             <Link
               href={inboxHref}
+              aria-current={inboxIsActive ? "page" : undefined}
               aria-label={inboxLabel}
               title={
                 unreadCountError
@@ -439,7 +453,11 @@ export default function UserHeader({
                     ? `${unreadCount} unread messages`
                     : "Notifications"
               }
-              className="relative flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                inboxIsActive
+                  ? "bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-300"
+                  : "text-slate-600 hover:bg-blue-50 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+              }`}
             >
               <Bell size={21} strokeWidth={1.9} />
               {unreadCount > 0 && (
@@ -455,9 +473,14 @@ export default function UserHeader({
             </Link>
             <Link
               href={profileHref}
+              aria-current={profileIsActive ? "page" : undefined}
               aria-label={`Open profile for ${displayUserName}`}
               title={displayUserName}
-              className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
+              className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 bg-slate-100 dark:bg-slate-800 ${
+                profileIsActive
+                  ? "border-blue-500 dark:border-blue-400"
+                  : "border-slate-200 dark:border-slate-700"
+              }`}
             >
               <ProfileAvatar
                 profileImage={displayProfileImage}

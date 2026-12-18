@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useNearbyProjects } from "@/hooks/useNearbyProjects";
+import { useApp } from "@/lib/useApp";
 import type { Database, NearbyProject } from "@/types";
 
 type Coordinates = { latitude: number; longitude: number };
@@ -130,9 +132,20 @@ function ProjectCard({
   project: ProjectListing;
   layout?: "carousel" | "grid";
 }) {
+  const router = useRouter();
+  const { userId, authReady } = useApp();
+
   return (
     <Link
       href={`/home/${encodeURIComponent(project.id)}`}
+      onClick={(event) => {
+        if (authReady && !userId) {
+          event.preventDefault();
+          router.push(
+            `/register?next=${encodeURIComponent(`/home/${project.id}`)}`,
+          );
+        }
+      }}
       className={`group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-900/5 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/50 ${
         layout === "carousel"
           ? "w-[245px] shrink-0 snap-start sm:w-[275px]"

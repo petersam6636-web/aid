@@ -30,7 +30,7 @@ export default function CustomerHeader() {
       homeHref="/home"
       searchAction={null}
       inboxHref="/indox"
-      profileHref="/profile"
+      profileHref="/settings"
     />
   );
 }

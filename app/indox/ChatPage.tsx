@@ -186,7 +186,7 @@ export default function ChatPage() {
     ? pathname
     : "/user/inbox";
   const inboxHomeHref = isCustomerInbox ? "/home" : "/user/queue";
-  const inboxProfileHref = isCustomerInbox ? "/profile" : "/user/settings";
+  const inboxProfileHref = isCustomerInbox ? "/settings" : "/user/settings";
   const messageVisibilityColumn = isCustomerInbox
     ? "link_deleted"
     : "user_deleted";
@@ -197,6 +197,7 @@ export default function ChatPage() {
 
   const [members, setMembers] = useState<LinkedMember[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [businessProjectId, setBusinessProjectId] = useState<string | null>(null);
 
   const [selectedProjectId, setSelectedProjectId] =
     useState<string | null>(null);
@@ -283,6 +284,7 @@ export default function ChatPage() {
       setAuthRequired(false);
       if (!sessionData.session) {
         setCurrentUserId(null);
+        setBusinessProjectId(null);
         setMembers([]);
         setAuthRequired(true);
         return;
@@ -296,6 +298,7 @@ export default function ChatPage() {
       if (authError) throw authError;
       if (!authData.user) {
         setCurrentUserId(null);
+        setBusinessProjectId(null);
         setMembers([]);
         setAuthRequired(true);
         return;
@@ -305,6 +308,7 @@ export default function ChatPage() {
       setCurrentUserId(authData.user.id);
 
       if (isCustomerInbox) {
+        setBusinessProjectId(null);
         setMembers(
           await getLinkedMembers(supabase, authData.user.id, forceRefresh),
         );
@@ -318,6 +322,7 @@ export default function ChatPage() {
         if (!project) {
           throw new Error("The business project could not be found.");
         }
+        setBusinessProjectId(project.id);
         setMembers(
           await getProjectMembers(
             supabase,
@@ -549,17 +554,39 @@ export default function ChatPage() {
       // CALL SUPABASE FUNCTION
       // =====================================
 
-      const { data, error: rpcError } = await supabase.rpc(
-        "get_or_create_chat",
-        {
-          p_login_user_id: loginUserId,
-          p_member_user_id: member.user_id,
-          p_project_id: member.project_id,
-        }
-      );
+      const conversationProjectId = isCustomerInbox
+        ? member.project_id
+        : businessProjectId;
+      if (!conversationProjectId) {
+        throw new Error("The business project could not be identified.");
+      }
 
-      if (rpcError) {
-        throw new Error(rpcError.message);
+      let chatResponse: Json;
+      if (!isCustomerInbox && member.conversation_id) {
+        const { data: messageRows, error: messagesError } = await supabase
+          .from("messages")
+          .select(
+            "id,conversation_id,sender_id,content,is_read,attachments,user_deleted,link_deleted,created_at",
+          )
+          .eq("conversation_id", member.conversation_id)
+          .order("created_at", { ascending: true });
+        if (messagesError) throw messagesError;
+
+        chatResponse = {
+          conversation_id: member.conversation_id,
+          messages: messageRows ?? [],
+        };
+      } else {
+        const { data, error: rpcError } = await supabase.rpc(
+          "get_or_create_chat",
+          {
+            p_login_user_id: loginUserId,
+            p_member_user_id: member.user_id,
+            p_project_id: conversationProjectId,
+          },
+        );
+        if (rpcError) throw new Error(rpcError.message);
+        chatResponse = data;
       }
 
 
@@ -568,7 +595,7 @@ export default function ChatPage() {
       if (currentRequest !== requestId.current) return;
 
 
-      const result = readOpenChatResponse(data);
+      const result = readOpenChatResponse(chatResponse);
       if (!result) throw new Error("The conversation response was invalid.");
 
       const unreadMessageIds = result.messages
@@ -640,7 +667,13 @@ export default function ChatPage() {
 
     }
 
-  }, [currentUserId, messageVisibilityColumn, supabase]);
+  }, [
+    businessProjectId,
+    currentUserId,
+    isCustomerInbox,
+    messageVisibilityColumn,
+    supabase,
+  ]);
 
   const clearLongPressTimer = () => {
     if (longPressTimer.current !== null) {

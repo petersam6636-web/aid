@@ -15,6 +15,7 @@ import {
   Layers3,
 } from "lucide-react";
 import type { Database } from "@/types";
+import { useApp } from "@/lib/useApp";
 
 type HeroSectionProps = {
   supabase: SupabaseClient<Database>;
@@ -189,6 +190,7 @@ function createSlides(services: HeroService[]): HeroSlide[] {
 
 export default function HeroSection({ supabase }: HeroSectionProps) {
   const router = useRouter();
+  const { userId, authReady } = useApp();
   const [slides, setSlides] = useState<HeroSlide[]>(FALLBACK_SLIDES);
   const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -376,7 +378,12 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
 
   const handleExplore = () => {
     if (currentSlide.projectId) {
-      router.push(`/home/${encodeURIComponent(currentSlide.projectId)}`);
+      const projectPath = `/home/${encodeURIComponent(currentSlide.projectId)}`;
+      if (authReady && !userId) {
+        router.push(`/register?next=${encodeURIComponent(projectPath)}`);
+      } else {
+        router.push(projectPath);
+      }
       return;
     }
 
