@@ -74,6 +74,14 @@ export default function UserHeader({
   const [unreadCountError, setUnreadCountError] = useState(false);
 
   useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("buzaid:unread-count", {
+        detail: { count: unreadCount, unavailable: unreadCountError },
+      }),
+    );
+  }, [unreadCount, unreadCountError]);
+
+  useEffect(() => {
     let active = true;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let subscribedConversationIds = "";

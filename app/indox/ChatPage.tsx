@@ -16,9 +16,6 @@ import {
   MessageCircle,
   Search,
   MoreHorizontal,
-  Paperclip,
-  Image as ImageIcon,
-  Smile,
   Send,
   Store,
   MapPin,
@@ -233,6 +230,9 @@ export default function ChatPage() {
   const [chatLoading, setChatLoading] = useState(false);
 
   const [chatError, setChatError] = useState<string | null>(null);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [presenceSnapshot, setPresenceSnapshot] = useState<{
@@ -246,6 +246,7 @@ export default function ChatPage() {
   const autoOpenedProjectId = useRef<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageInputRef = useRef<HTMLInputElement>(null);
 
 
   // =========================================
@@ -371,6 +372,44 @@ export default function ChatPage() {
   useEffect(() => {
     void fetchMembers();
   }, [fetchMembers]);
+
+  useEffect(() => {
+    if (!isInbox || !currentUserId) return;
+
+    let active = true;
+    const markAllIncomingAsRead = async () => {
+      const { data: membershipRows, error: membershipsError } = await supabase
+        .from("conversation_members")
+        .select("conversation_id")
+        .eq("user_id", currentUserId);
+      if (membershipsError) throw membershipsError;
+
+      const conversationIds = [
+        ...new Set((membershipRows ?? []).map((row) => row.conversation_id)),
+      ];
+      if (conversationIds.length > 0) {
+        const { error: updateError } = await supabase
+          .from("messages")
+          .update({ is_read: true })
+          .in("conversation_id", conversationIds)
+          .neq("sender_id", currentUserId)
+          .eq("is_read", false);
+        if (updateError) throw updateError;
+      }
+
+      if (active) {
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+      }
+    };
+
+    void markAllIncomingAsRead().catch((readError: unknown) => {
+      console.error("Could not mark inbox messages as read:", readError);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, isInbox, supabase]);
 
 
   // =========================================
@@ -498,6 +537,8 @@ export default function ChatPage() {
     setMessages([]);
 
     setChatError(null);
+    setSendError(null);
+    setMessageDraft("");
 
     setChatLoading(true);
 
@@ -616,6 +657,53 @@ export default function ChatPage() {
     }
 
   }, [currentUserId, supabase]);
+
+  const handleSendMessage = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    const content = messageDraft.trim();
+    if (!content || !conversationId || !currentUserId || sendingMessage) return;
+
+    const targetConversationId = conversationId;
+    setSendingMessage(true);
+    setSendError(null);
+
+    try {
+      const { data, error: insertError } = await supabase
+        .from("messages")
+        .insert({
+          conversation_id: targetConversationId,
+          sender_id: currentUserId,
+          content,
+          is_read: false,
+        })
+        .select("id,conversation_id,sender_id,content,is_read,attachments,created_at")
+        .single();
+
+      if (insertError) throw insertError;
+
+      if (conversationId === targetConversationId) {
+        setMessages((previous) =>
+          previous.some((message) => message.id === data.id)
+            ? previous
+            : [...previous, data],
+        );
+        setMessageDraft("");
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        messageInputRef.current?.focus();
+      }
+    } catch (sendFailure) {
+      console.error("Could not send chat message:", sendFailure);
+      setSendError(
+        sendFailure instanceof Error
+          ? sendFailure.message
+          : "Your message could not be sent. Please try again.",
+      );
+    } finally {
+      setSendingMessage(false);
+    }
+  };
 
   useEffect(() => {
     if (loading) return;
@@ -1186,60 +1274,51 @@ export default function ChatPage() {
               </div>
 
 
-              {/* =====================================
-                  CHAT INPUT - DESIGN ONLY
-                  FUNCTIONALITY WILL BE ADDED LATER
-              ===================================== */}
-
               <div className="shrink-0 bg-transparent p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-5 sm:pb-6">
-
-                <div className="mx-auto flex max-w-4xl items-center gap-2 rounded-[28px] border border-white/80 bg-white/85 p-2 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)] sm:gap-3">
-
-                  <button
-                    type="button"
-                    disabled
-                    aria-label="Attach file"
-                    className="shrink-0 rounded-full p-2 text-slate-500 disabled:opacity-60 dark:text-slate-300"
-                  >
-                    <Paperclip size={22} />
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled
-                    aria-label="Attach image"
-                    className="shrink-0 rounded-full p-2 text-slate-500 disabled:opacity-60 dark:text-slate-300"
-                  >
-                    <ImageIcon size={22} />
-                  </button>
-
-                  <div className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-xl bg-white px-3 dark:bg-[#253247] sm:px-4">
-
-                    <Smile
-                      size={21}
-                      className="shrink-0 text-slate-400 dark:text-slate-400"
-                    />
-
+                <form
+                  onSubmit={handleSendMessage}
+                  className="mx-auto max-w-4xl"
+                >
+                  {sendError && (
+                    <p
+                      role="alert"
+                      className="mb-2 rounded-xl bg-red-50 px-4 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                    >
+                      {sendError}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2 rounded-[28px] border border-white/80 bg-white/85 p-2 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl focus-within:ring-2 focus-within:ring-blue-500/40 dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)] sm:gap-3">
                     <input
+                      ref={messageInputRef}
                       type="text"
-                      disabled
+                      value={messageDraft}
+                      onChange={(event) => setMessageDraft(event.target.value)}
+                      maxLength={4000}
+                      autoComplete="off"
+                      aria-label="Type a message"
                       placeholder="Type a message..."
-                      className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed dark:text-white dark:placeholder:text-slate-400"
+                      disabled={chatLoading || !conversationId || sendingMessage}
+                      className="h-11 min-w-0 flex-1 rounded-full bg-transparent px-4 text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:text-white dark:placeholder:text-slate-400"
                     />
-
+                    <button
+                      type="submit"
+                      disabled={
+                        chatLoading ||
+                        !conversationId ||
+                        !messageDraft.trim() ||
+                        sendingMessage
+                      }
+                      aria-label="Send message"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-md shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {sendingMessage ? (
+                        <LoaderCircle size={18} className="animate-spin" />
+                      ) : (
+                        <Send size={18} />
+                      )}
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    disabled
-                    aria-label="Send message"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-60"
-                  >
-                    <Send size={18} />
-                  </button>
-
-                </div>
-
+                </form>
               </div>
 
             </>

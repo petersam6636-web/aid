@@ -29,6 +29,8 @@ function isRouteOrChild(pathname: string, route: string) {
 
 export default function BottomNavigation() {
   const pathname = usePathname();
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCountUnavailable, setUnreadCountUnavailable] = useState(false);
   const [navigationVisibility, setNavigationVisibility] = useState({
     pathname: "",
     isVisible: true,
@@ -42,6 +44,22 @@ export default function BottomNavigation() {
     navigationVisibility.pathname === pathname
       ? navigationVisibility.isVisible
       : true;
+
+  useEffect(() => {
+    const handleUnreadCount = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        count: number;
+        unavailable: boolean;
+      }>).detail;
+      setUnreadCount(detail.count);
+      setUnreadCountUnavailable(detail.unavailable);
+    };
+
+    window.addEventListener("buzaid:unread-count", handleUnreadCount);
+    return () => {
+      window.removeEventListener("buzaid:unread-count", handleUnreadCount);
+    };
+  }, []);
 
   useEffect(() => {
     if (pathname === "/indox" || pathname === "/inbox") {
@@ -146,10 +164,16 @@ export default function BottomNavigation() {
               href={item.href}
               prefetch
               onClick={() => setPendingNavigation({ pathname, href: item.href })}
-              aria-label={item.name}
+              aria-label={
+                item.href === "/indox" && unreadCount > 0
+                  ? `${item.name}, ${unreadCount} unread messages`
+                  : item.href === "/indox" && unreadCountUnavailable
+                    ? `${item.name}, unread count unavailable`
+                    : item.name
+              }
               aria-current={isActive ? "page" : undefined}
               tabIndex={isVisible ? 0 : -1}
-              className={`relative z-10 flex h-full items-center justify-center rounded-2xl transition-colors duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`relative z-30 flex h-full items-center justify-center rounded-2xl transition-colors duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                 isActive
                   ? "text-transparent"
                   : "text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-300"
@@ -157,6 +181,19 @@ export default function BottomNavigation() {
             >
               <Icon size={23} strokeWidth={isActive ? 2.1 : 1.8} />
               <span className="sr-only">{item.name}</span>
+              {item.href === "/indox" && unreadCount > 0 && (
+                <span className="absolute right-1 top-1 z-30 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#101B2D]">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+              {item.href === "/indox" &&
+                unreadCount === 0 &&
+                unreadCountUnavailable && (
+                  <span
+                    className="absolute right-1 top-1 z-30 h-2.5 w-2.5 rounded-full bg-amber-500"
+                    aria-hidden="true"
+                  />
+                )}
             </Link>
           );
         })}

@@ -172,6 +172,7 @@ export function ProjectDetailsSkeleton() {
 export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const projectHref = pathname.startsWith("/queue/") ? "/queue" : "/home";
   const supabase = useMemo(() => createClient(), []);
   const { userId: appUserId, authReady } = useApp();
   const pendingJoinHandled = useRef(false);
@@ -195,10 +196,14 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [customerPin, setCustomerPin] = useState("");
   const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
   const [submittingJoin, setSubmittingJoin] = useState(false);
+  const [checkingProjectQueue, setCheckingProjectQueue] = useState(false);
+  const [hasActiveProjectQueue, setHasActiveProjectQueue] = useState(false);
+  const [projectQueueCheckError, setProjectQueueCheckError] = useState<string | null>(null);
   const [joinError, setJoinError] = useState("");
   const [queueTicket, setQueueTicket] = useState<QueueTicket | null>(null);
   const [copiedQueueCode, setCopiedQueueCode] = useState(false);
   const [queueCodeCopyError, setQueueCodeCopyError] = useState("");
+  const [projectQueueCheckAttempt, setProjectQueueCheckAttempt] = useState(0);
 
   const copyQueueCode = async () => {
     if (!queueTicket) return;
@@ -353,6 +358,54 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     }
   }, [projectId, supabase]);
 
+  useEffect(() => {
+    if (!authReady) return;
+
+    let active = true;
+    const loadActiveQueue = async () => {
+      setCheckingProjectQueue(Boolean(appUserId));
+      setProjectQueueCheckError(null);
+
+      if (!appUserId) {
+        setHasActiveProjectQueue(false);
+        setCheckingProjectQueue(false);
+        return;
+      }
+
+      try {
+        const { data, error: queueError } = await supabase
+          .from("service_queues")
+          .select("id")
+          .eq("user_id", appUserId)
+          .eq("project_id", projectId)
+          .eq("served", false)
+          .eq("cancelled", false)
+          .limit(1)
+          .maybeSingle();
+
+        if (queueError) throw queueError;
+        if (active) setHasActiveProjectQueue(Boolean(data));
+      } catch (queueError) {
+        console.error("Could not check the customer's existing project queue:", queueError);
+        if (active) {
+          setHasActiveProjectQueue(false);
+          setProjectQueueCheckError(
+            queueError instanceof Error
+              ? queueError.message
+              : "Could not check whether you already joined this business.",
+          );
+        }
+      } finally {
+        if (active) setCheckingProjectQueue(false);
+      }
+    };
+
+    void loadActiveQueue();
+    return () => {
+      active = false;
+    };
+  }, [appUserId, authReady, projectId, projectQueueCheckAttempt, supabase]);
+
   const ensureProjectLink = useCallback(
     async (linkUserId: string): Promise<string | null> => {
       const projectOwnerId = snapshot?.project.user_id;
@@ -398,8 +451,24 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     async (service: ServicesRow): Promise<boolean> => {
       setJoinError("");
 
+      if (checkingProjectQueue || projectQueueCheckError) {
+        setJoinError(
+          projectQueueCheckError
+            ? "We couldn't confirm your queue status. Retry the check before joining."
+            : "Checking whether you already joined this business...",
+        );
+        return false;
+      }
+
+      if (hasActiveProjectQueue) {
+        setJoinError(
+          "You already have an active queue at this business. Complete or leave it before joining another service.",
+        );
+        return false;
+      }
+
       if (authReady && !appUserId) {
-        const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
+        const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
         router.push(`/register?next=${encodeURIComponent(next)}`);
         return false;
       }
@@ -413,7 +482,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         if (authError) throw authError;
 
         if (!user) {
-          const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
+          const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
           router.push(`/register?next=${encodeURIComponent(next)}`);
           return false;
         }
@@ -452,7 +521,17 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         setCheckingJoinAuth(false);
       }
     },
-    [appUserId, authReady, projectId, router, supabase],
+    [
+      appUserId,
+      authReady,
+      checkingProjectQueue,
+      hasActiveProjectQueue,
+      projectHref,
+      projectId,
+      projectQueueCheckError,
+      router,
+      supabase,
+    ],
   );
 
   const submitQueueJoin = useCallback(
@@ -483,16 +562,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         if (authError) throw authError;
 
         if (!user) {
-          const next = `/home/${encodeURIComponent(projectId)}?join=${encodeURIComponent(selectedService.id)}`;
+          const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(selectedService.id)}`;
           router.push(`/register?next=${encodeURIComponent(next)}`);
           return;
         }
 
         const { data: activeQueue, error: activeQueueError } = await supabase
           .from("service_queues")
-          .select("queue_code")
+          .select("queue_code,service_id")
           .eq("user_id", user.id)
-          .eq("service_id", selectedService.id)
+          .eq("project_id", projectId)
           .eq("served", false)
           .eq("cancelled", false)
           .limit(1)
@@ -501,12 +580,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
         if (activeQueue) {
           const linkWarning = await ensureProjectLink(user.id);
+          setHasActiveProjectQueue(true);
           setCopiedQueueCode(false);
           setQueueCodeCopyError("");
           setQueueTicket({
             queueCode: activeQueue.queue_code,
-            serviceName: selectedService.service_name,
-            title: "You already have an active queue entry",
+            serviceName:
+              snapshot?.services.find(
+                (service) => service.id === activeQueue.service_id,
+              )?.service_name ?? selectedService.service_name,
+            title: "You already joined this business",
             notice: linkWarning,
           });
           setSelectedService(null);
@@ -556,6 +639,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         }
 
         const linkWarning = await ensureProjectLink(user.id);
+        setHasActiveProjectQueue(true);
         const currentSnapshot =
           projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
         if (currentSnapshot) {
@@ -604,6 +688,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       customerName,
       ensureProjectLink,
       projectId,
+      projectHref,
       router,
       selectedService,
       snapshot,
@@ -621,7 +706,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const subServices = snapshot?.subServices ?? [];
   const queues = snapshot?.queues ?? [];
   const recentlyServed = snapshot?.recentlyServed ?? [];
-  const projectHref = pathname.startsWith("/queue/") ? "/queue" : "/home";
 
   useEffect(() => {
     if (loading || !project || pendingJoinHandled.current) return;
@@ -686,6 +770,18 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     });
   }, [recentlyServed]);
   const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
+  const activityPoints = activityBuckets.map((bucket, index) => ({
+    ...bucket,
+    percentage: Math.round((bucket.count / activityPeak) * 100),
+    x: 58 + (index / Math.max(1, activityBuckets.length - 1)) * 622,
+  }));
+  const activityLine = activityPoints
+    .map((point, index) => {
+      const y = 174 - (point.percentage / 100) * 150;
+      return `${index === 0 ? "M" : "L"} ${point.x} ${y}`;
+    })
+    .join(" ");
+  const activityArea = `${activityLine} L 680 174 L 58 174 Z`;
 
   if (loading) {
     return <ProjectDetailsSkeleton />;
@@ -838,35 +934,79 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             Recent activity could not be loaded.
           </p>
         ) : (
-          <div
+          <svg
             role="img"
             aria-label={`Customers served by hour: ${activityBuckets
               .map((bucket) => `${bucket.label}: ${bucket.count}`)
               .join(", ")}`}
-            className="mt-5 grid h-36 grid-cols-7 gap-2"
+            viewBox="0 0 700 220"
+            preserveAspectRatio="none"
+            className="mt-4 h-48 w-full overflow-visible"
           >
-            {activityBuckets.map((bucket) => (
-              <div
-                key={bucket.hour.toISOString()}
-                className="flex min-w-0 flex-col items-center justify-end gap-2"
-              >
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  {bucket.count}
-                </span>
-                <div className="flex h-20 w-full items-end justify-center">
-                  <div
-                    className="w-full max-w-8 rounded-t-md bg-blue-600 transition-[height] dark:bg-blue-500"
-                    style={{
-                      height: `${Math.max(4, (bucket.count / activityPeak) * 100)}%`,
-                    }}
+            <defs>
+              <linearGradient id="queue-activity-fill" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="#2563EB" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#2563EB" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {[100, 75, 50, 25, 0].map((tick) => {
+              const y = 24 + ((100 - tick) / 100) * 150;
+              return (
+                <g key={tick}>
+                  <text
+                    x="0"
+                    y={y + 4}
+                    className="fill-slate-500 text-[11px] dark:fill-slate-400"
+                  >
+                    {tick}%
+                  </text>
+                  <line
+                    x1="52"
+                    x2="690"
+                    y1={y}
+                    y2={y}
+                    stroke="currentColor"
+                    strokeDasharray={tick === 0 ? undefined : "3 5"}
+                    className="text-slate-200 dark:text-slate-700"
+                    strokeWidth="1"
                   />
-                </div>
-                <span className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                  {bucket.label}
-                </span>
-              </div>
-            ))}
-          </div>
+                </g>
+              );
+            })}
+            <path d={activityArea} fill="url(#queue-activity-fill)" />
+            <path
+              d={activityLine}
+              fill="none"
+              stroke="#2563EB"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="3"
+              vectorEffect="non-scaling-stroke"
+            />
+            {activityPoints.map((point) => {
+              const y = 174 - (point.percentage / 100) * 150;
+              return (
+                <g key={point.hour.toISOString()}>
+                  <circle
+                    cx={point.x}
+                    cy={y}
+                    r="4"
+                    fill="#2563EB"
+                    stroke="white"
+                    strokeWidth="2"
+                  />
+                  <text
+                    x={point.x}
+                    y="207"
+                    textAnchor="middle"
+                    className="fill-slate-500 text-[10px] dark:fill-slate-400"
+                  >
+                    {point.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
         )}
       </section>
 
@@ -882,6 +1022,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             className="ml-2 font-semibold underline underline-offset-2"
           >
             Retry
+          </button>
+        </p>
+      )}
+
+      {projectQueueCheckError && (
+        <p
+          role="alert"
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+        >
+          We couldn&apos;t verify whether you already joined this business.
+          <button
+            type="button"
+            onClick={() => setProjectQueueCheckAttempt((attempt) => attempt + 1)}
+            className="ml-2 font-semibold underline underline-offset-2"
+          >
+            Check again
           </button>
         </p>
       )}
@@ -977,12 +1133,35 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                   )}
                   <button
                     type="button"
-                    disabled={checkingJoinAuth || submittingJoin}
+                    disabled={
+                      !authReady ||
+                      checkingJoinAuth ||
+                      submittingJoin ||
+                      checkingProjectQueue ||
+                      hasActiveProjectQueue ||
+                      Boolean(projectQueueCheckError)
+                    }
                     onClick={() => void openQueueDialog(service)}
                     className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {checkingJoinAuth ? "Checking account..." : "Join this queue"}
+                    {checkingProjectQueue
+                      ? "Checking your queue..."
+                      : projectQueueCheckError
+                        ? "Queue check unavailable"
+                        : hasActiveProjectQueue
+                          ? "Already joined this business"
+                          : checkingJoinAuth
+                            ? "Checking account..."
+                            : "Join this queue"}
                   </button>
+                  {hasActiveProjectQueue && (
+                    <Link
+                      href="/queue"
+                      className="mt-2 inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-blue-200 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-500/30 dark:text-blue-300 dark:hover:bg-blue-500/10"
+                    >
+                      View your active queue
+                    </Link>
+                  )}
                 </article>
               );
             })}
