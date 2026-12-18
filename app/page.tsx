@@ -12,7 +12,8 @@ export default async function IndexPage() {
   } = await supabase.auth.getUser();
 
   if (authError && authError.name !== "AuthSessionMissingError") {
-    throw authError;
+    console.error("Could not verify the session on the app entry page:", authError);
+    redirect("/home");
   }
 
   if (user) {
@@ -22,7 +23,10 @@ export default async function IndexPage() {
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (roleError) throw roleError;
+    if (roleError) {
+      console.error("Could not load the account role on the app entry page:", roleError);
+      redirect("/home");
+    }
     if (role?.role === "user") {
       redirect(`/user?id=${encodeURIComponent(user.id)}`);
     }
