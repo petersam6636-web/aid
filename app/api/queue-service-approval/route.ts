@@ -1,16 +1,6 @@
 import { NextResponse } from "next/server";
-import { verifyQueuePin } from "@/lib/queue/pin";
 import { createClient } from "@/lib/supabase/server";
-
-type RequestBody = {
-  action?: unknown;
-  queueId?: unknown;
-  requestId?: unknown;
-  customerName?: unknown;
-  pin?: unknown;
-  queueCode?: unknown;
-  approve?: unknown;
-};
+import { verifyQueuePin } from "@/lib/queue/verify-pin";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
