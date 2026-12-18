@@ -247,6 +247,15 @@ export default function ChatPage() {
   const messageInputRef = useRef<HTMLInputElement>(null);
   const longPressTimer = useRef<number | null>(null);
 
+  useEffect(
+    () => () => {
+      if (longPressTimer.current !== null) {
+        window.clearTimeout(longPressTimer.current);
+      }
+    },
+    [],
+  );
+
   const visibleMessages = useMemo(
     () =>
       messages.filter(
@@ -487,6 +496,7 @@ export default function ChatPage() {
     setChatError(null);
     setSendError(null);
     setMessageDraft("");
+    setOpenMessageActionsId(null);
 
     setChatLoading(true);
 
@@ -1292,7 +1302,7 @@ export default function ChatPage() {
                                 current === message.id ? null : message.id,
                               )
                             }
-                            className={`absolute -top-2 z-10 rounded-full bg-white p-1.5 text-slate-500 opacity-0 shadow transition-opacity hover:text-slate-900 group-hover:opacity-100 focus:opacity-100 dark:bg-[#253247] dark:text-slate-200 ${
+                            className={`absolute -top-2 z-10 rounded-full bg-white p-1.5 text-slate-500 opacity-100 shadow transition-opacity hover:text-slate-900 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 dark:bg-[#253247] dark:text-slate-200 ${
                               isMine ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2"
                             }`}
                           >
