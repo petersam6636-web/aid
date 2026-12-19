@@ -639,7 +639,7 @@ export default function ChatPage() {
   // FETCH LINKED BUSINESSES
   // =========================================
 
-  const fetchMembers = useCallback(async (forceRefresh = false) => {
+  const fetchMembers = useCallback(async (forceRefresh = false, silent = false) => {
     try {
       const {
         data: sessionData,
@@ -647,7 +647,7 @@ export default function ChatPage() {
       } = await supabase.auth.getSession();
 
       if (sessionError) throw sessionError;
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       setAuthRequired(false);
       if (!sessionData.session) {
@@ -731,7 +731,7 @@ export default function ChatPage() {
       setMembers([]);
       setMessageSummaries({});
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [isCustomerInbox, messageVisibilityColumn, supabase]);
 
@@ -743,6 +743,45 @@ export default function ChatPage() {
   useEffect(() => {
     void fetchMembers();
   }, [fetchMembers]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let active = true;
+    let refreshTimer: number | null = null;
+    const refreshMembers = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (active) void fetchMembers(true, true);
+      }, 100);
+    };
+    const linkColumn = isCustomerInbox ? "link_user_id" : "user_id";
+    const channel = supabase
+      .channel(`chat-links:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "links",
+          filter: `${linkColumn}=eq.${currentUserId}`,
+        },
+        refreshMembers,
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live linked-chat updates are unavailable:", status);
+        }
+      });
+
+    window.addEventListener("buzaid:linked-members-updated", refreshMembers);
+    return () => {
+      active = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.removeEventListener("buzaid:linked-members-updated", refreshMembers);
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId, fetchMembers, isCustomerInbox, supabase]);
 
   // =========================================
   // FILTER BUSINESSES
@@ -807,6 +846,20 @@ export default function ChatPage() {
       (member) => member.user_id === selectedMemberUserId
     ) ?? null;
   }, [members, selectedMemberUserId]);
+
+  useEffect(() => {
+    if (!selectedMemberUserId || selectedMember) return;
+    requestId.current += 1;
+    selectedConversationIdRef.current = null;
+    setSelectedMemberUserId(null);
+    setConversationId(null);
+    setMessages([]);
+    setMessageDraft("");
+    setSelectedFiles([]);
+    setMobileChatOpen(false);
+    setChatLoading(false);
+  }, [selectedMember, selectedMemberUserId]);
+
   const selectedPresence =
     presenceSnapshot?.conversationId === conversationId &&
     presenceSnapshot.memberId === selectedMember?.user_id

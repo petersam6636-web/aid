@@ -92,6 +92,7 @@ export default function CustomerQueueRecords({
   const [records, setRecords] = useState<CustomerQueueRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(true);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [copyErrorCode, setCopyErrorCode] = useState<string | null>(null);
@@ -108,6 +109,7 @@ export default function CustomerQueueRecords({
       setCopyError(null);
       if (!sessionData.session) {
         setSignedIn(false);
+        setCurrentUserId(null);
         setRecords([]);
         return;
       }
@@ -119,10 +121,12 @@ export default function CustomerQueueRecords({
       if (authError) throw authError;
       if (!authData.user) {
         setSignedIn(false);
+        setCurrentUserId(null);
         setRecords([]);
         return;
       }
 
+      setCurrentUserId(authData.user.id);
       const nextRecords = await fetchCustomerQueueRecords(
         supabase,
         authData.user.id,
@@ -149,6 +153,31 @@ export default function CustomerQueueRecords({
       window.removeEventListener("buzaid:queue-records-updated", refreshRecords);
     };
   }, [loadRecords]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const channel = supabase
+      .channel(`customer-queue-records:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "service_queues",
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        () => void loadRecords(),
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live queue-history updates are unavailable:", status);
+        }
+      });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId, loadRecords, supabase]);
 
   const visibleRecords = useMemo(
     () =>
@@ -362,19 +391,21 @@ export default function CustomerQueueRecords({
                           {queue.queue_code}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyQueueCode(queue.queue_code)}
-                        aria-label={`Copy queue code ${queue.queue_code}`}
-                        className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
-                      >
-                        {copiedCode === queue.queue_code ? (
-                          <Check size={15} aria-hidden="true" />
-                        ) : (
-                          <Copy size={15} aria-hidden="true" />
-                        )}
-                        {copiedCode === queue.queue_code ? "Copied" : "Copy"}
-                      </button>
+                      {mode !== "history" && (
+                        <button
+                          type="button"
+                          onClick={() => void copyQueueCode(queue.queue_code)}
+                          aria-label={`Copy queue code ${queue.queue_code}`}
+                          className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          {copiedCode === queue.queue_code ? (
+                            <Check size={15} aria-hidden="true" />
+                          ) : (
+                            <Copy size={15} aria-hidden="true" />
+                          )}
+                          {copiedCode === queue.queue_code ? "Copied" : "Copy"}
+                        </button>
+                      )}
                     </div>
                     {mode === "active" && !queue.called_at && (
                       <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
@@ -388,12 +419,12 @@ export default function CustomerQueueRecords({
                     )}
                 </div>
 
-                {copiedCode === queue.queue_code && (
+                {mode !== "history" && copiedCode === queue.queue_code && (
                   <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
                     Queue code copied.
                   </p>
                 )}
-                {copyError && copyErrorCode === queue.queue_code && (
+                {mode !== "history" && copyError && copyErrorCode === queue.queue_code && (
                   <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
                     {copyError}
                   </p>
@@ -401,19 +432,21 @@ export default function CustomerQueueRecords({
 
                 {mode !== "codes" && (
                   <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
-                    <Link
-                      href={`/indox?project=${encodeURIComponent(queue.project_id)}`}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
-                    >
-                      <MessageCircle size={15} aria-hidden="true" />
-                      Chat with business
-                    </Link>
+                    {mode !== "history" && (
+                      <Link
+                        href={`/indox?project=${encodeURIComponent(queue.project_id)}`}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
+                      >
+                        <MessageCircle size={15} aria-hidden="true" />
+                        Chat with business
+                      </Link>
+                    )}
                     {queue.project && (
                       <Link
                         href={`/queue/${encodeURIComponent(queue.project_id)}`}
                         className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
-                        View business
+                        {mode === "history" ? "Visit business" : "View business"}
                       </Link>
                     )}
                   </div>

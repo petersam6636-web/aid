@@ -375,6 +375,64 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   }, [appUserId, authReady, loadProjectQueueCodes]);
 
   useEffect(() => {
+    if (!authReady || !appUserId) return;
+    let active = true;
+    let refreshTimer: number | null = null;
+    const refreshQueueCodes = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (!active) return;
+        projectQueueCodeCache.delete(projectId);
+        projectQueueCodeLoad.current = null;
+        void loadProjectQueueCodes().catch((codeLoadError: unknown) => {
+          if (active) {
+            console.error("Could not refresh project queue codes:", codeLoadError);
+          }
+        });
+      }, 100);
+    };
+    const refreshLocalQueueCodes = (event: Event) => {
+      const { projectId: changedProjectId } = (
+        event as CustomEvent<{ projectId?: string }>
+      ).detail ?? {};
+      if (changedProjectId === projectId) refreshQueueCodes();
+    };
+
+    window.addEventListener(
+      "buzaid:queue-code-reservations-updated",
+      refreshLocalQueueCodes,
+    );
+    const channel = supabase
+      .channel(`queue-code-reservations:${projectId}:${appUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "queue_code",
+          filter: `project_id=eq.${projectId}`,
+        },
+        refreshQueueCodes,
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live queue-code updates are unavailable:", status);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.removeEventListener(
+        "buzaid:queue-code-reservations-updated",
+        refreshLocalQueueCodes,
+      );
+      void supabase.removeChannel(channel);
+    };
+  }, [appUserId, authReady, loadProjectQueueCodes, projectId, supabase]);
+
+  useEffect(() => {
     if (!authReady) return;
 
     let active = true;

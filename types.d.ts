@@ -756,6 +756,13 @@ export type Database = {
         };
         Returns: Json;
       };
+      remove_mutual_links: {
+        Args: {
+          p_project_id: string;
+          p_link_user_id: string;
+        };
+        Returns: number;
+      };
       complete_queue_service_request: {
         Args: {
           p_request_id: string;
