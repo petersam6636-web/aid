@@ -13,7 +13,14 @@ const navigationItems = [
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 
-const hiddenRouteRoots = ["/register", "/forget", "/auth", "/admin", "/user"];
+const hiddenRouteRoots = [
+  "/register",
+  "/forget",
+  "/auth",
+  "/admin",
+  "/user",
+  "/qrcode",
+];
 
 function isRouteOrChild(pathname: string, route: string) {
   if (route === "/home") {

@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
-import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
 
 export default function QRCodeServeForm({
   projectId,
+  queueId,
 }: {
   projectId: string;
+  queueId: string;
 }) {
   const router = useRouter();
   const [customerName, setCustomerName] = useState("");
@@ -17,7 +18,9 @@ export default function QRCodeServeForm({
   const [queueCode, setQueueCode] = useState("");
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    queueId ? null : "This QR link is missing its queue entry. Scan the business QR code again.",
+  );
   const [served, setServed] = useState(false);
 
   const confirmServe = async () => {
@@ -26,30 +29,16 @@ export default function QRCodeServeForm({
     setError(null);
     try {
       const result = await postQueueServiceApproval({
-        action: "manual_serve",
+        action: "qr_guest_serve",
+        queueId,
         projectId,
         customerName,
         pin,
         queueCode,
       });
-      if (
-        result.status !== "served" ||
-        !result.queueId ||
-        !result.projectId ||
-        !result.userId ||
-        !result.queueCode
-      ) {
-        throw new Error("The queue service did not return verification details.");
+      if (result.status !== "served") {
+        throw new Error("The queue service could not be confirmed.");
       }
-
-      void cleanupServedQueue({
-        queue_id: result.queueId,
-        project_id: result.projectId,
-        queue_code: result.queueCode,
-        user_id: result.userId,
-      }).catch((cleanupError: unknown) => {
-        console.error("Could not clean up the served queue:", cleanupError);
-      });
       setConfirmationOpen(false);
       setServed(true);
       window.setTimeout(() => router.replace("/home"), 1_600);
@@ -173,7 +162,13 @@ export default function QRCodeServeForm({
             )}
             <button
               type="submit"
-              disabled={busy || !customerName.trim() || pin.length !== 6 || queueCode.length !== 6}
+              disabled={
+                busy ||
+                !queueId ||
+                !customerName.trim() ||
+                pin.length !== 6 ||
+                queueCode.length !== 6
+              }
               className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ShieldCheck size={15} />
@@ -184,7 +179,7 @@ export default function QRCodeServeForm({
       )}
 
       {confirmationOpen && (
-        <div className="fixed inset-0 z-10 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
           <section
             role="alertdialog"
             aria-modal="true"

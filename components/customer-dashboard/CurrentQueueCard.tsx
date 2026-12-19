@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
@@ -177,11 +176,11 @@ export default function CurrentQueueCard({
   error,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
-  const router = useRouter();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [serveMethodOpen, setServeMethodOpen] = useState(false);
   const [manualPickerOpen, setManualPickerOpen] = useState(false);
+  const [qrPickerOpen, setQrPickerOpen] = useState(false);
   const [qrVerificationUrl, setQrVerificationUrl] = useState<string | null>(null);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
@@ -202,6 +201,7 @@ export default function CurrentQueueCard({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const serveMethodCloseButtonRef = useRef<HTMLButtonElement>(null);
   const manualPickerCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const qrPickerCloseButtonRef = useRef<HTMLButtonElement>(null);
   const qrCloseButtonRef = useRef<HTMLButtonElement>(null);
   const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
   const manualCloseButtonRef = useRef<HTMLButtonElement>(null);
@@ -219,6 +219,9 @@ export default function CurrentQueueCard({
       (customer) =>
         customer.projectId && customer.userMode === "phoneless",
     )
+    .slice(0, 6);
+  const qrCustomers = activeCustomers
+    .filter((customer) => customer.projectId || dashboardProjectId)
     .slice(0, 6);
   const canRequestApproval = approvalCustomers.some(
     (customer) =>
@@ -286,6 +289,7 @@ export default function CurrentQueueCard({
       !dialogOpen &&
       !serveMethodOpen &&
       !manualPickerOpen &&
+      !qrPickerOpen &&
       !qrVerificationUrl &&
       !approvalDialogOpen &&
       !manualCustomer
@@ -301,6 +305,8 @@ export default function CurrentQueueCard({
         serveMethodCloseButtonRef.current?.focus();
       } else if (manualPickerOpen) {
         manualPickerCloseButtonRef.current?.focus();
+      } else if (qrPickerOpen) {
+        qrPickerCloseButtonRef.current?.focus();
       } else if (qrVerificationUrl) {
         qrCloseButtonRef.current?.focus();
       } else if (manualConfirmationOpen) {
@@ -316,6 +322,7 @@ export default function CurrentQueueCard({
         setDialogOpen(false);
         setServeMethodOpen(false);
         setManualPickerOpen(false);
+        setQrPickerOpen(false);
         setQrVerificationUrl(null);
         setApprovalDialogOpen(false);
         if (!manualBusy) {
@@ -338,6 +345,7 @@ export default function CurrentQueueCard({
     manualCustomer,
     manualConfirmationOpen,
     manualPickerOpen,
+    qrPickerOpen,
     qrVerificationUrl,
     serveMethodOpen,
   ]);
@@ -678,12 +686,10 @@ export default function CurrentQueueCard({
               </button>
               <button
                 type="button"
-                disabled={!queueProjectId}
+                disabled={qrCustomers.length === 0}
                 onClick={() => {
-                  if (!queueProjectId) return;
                   setServeMethodOpen(false);
-                  const path = `/qrcode/${encodeURIComponent(queueProjectId)}`;
-                  setQrVerificationUrl(new URL(path, window.location.origin).toString());
+                  setQrPickerOpen(true);
                 }}
                 className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
               >
@@ -693,7 +699,7 @@ export default function CurrentQueueCard({
                     QR verification
                   </span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400">
-                    Open the secure project verification page.
+                    Select the customer for this one-time verification code.
                   </span>
                 </span>
               </button>
@@ -765,6 +771,74 @@ export default function CurrentQueueCard({
         </div>
       )}
 
+      {qrPickerOpen && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-customer-picker-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="qr-customer-picker-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Choose a customer
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  The QR code will be linked to this queue entry.
+                </p>
+              </div>
+              <button
+                ref={qrPickerCloseButtonRef}
+                type="button"
+                onClick={() => setQrPickerOpen(false)}
+                aria-label="Close QR customer selection"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+            <ul className="max-h-[min(60vh,28rem)] space-y-2 overflow-y-auto p-4">
+              {qrCustomers.map((customer, index) => (
+                <li key={customer.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const projectId = customer.projectId ?? queueProjectId;
+                      if (!projectId) return;
+                      const path = `/qrcode/${encodeURIComponent(projectId)}?id=${encodeURIComponent(customer.id)}`;
+                      setQrPickerOpen(false);
+                      setQrVerificationUrl(
+                        new URL(path, window.location.origin).toString(),
+                      );
+                    }}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                      {index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {customer.customerName}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {customer.serviceName}
+                      </span>
+                    </span>
+                    <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
+                      Select
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      )}
+
       {qrVerificationUrl && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
           <section
@@ -803,13 +877,6 @@ export default function CurrentQueueCard({
             <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 text-[10px] text-slate-600 dark:bg-[#0B1220] dark:text-slate-300">
               {qrVerificationUrl}
             </p>
-            <button
-              type="button"
-              onClick={() => router.push(new URL(qrVerificationUrl).pathname)}
-              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700"
-            >
-              Open verification page
-            </button>
           </section>
         </div>
       )}

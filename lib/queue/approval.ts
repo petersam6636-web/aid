@@ -15,6 +15,14 @@ type QueueApprovalPayload =
       pin: string;
       queueCode: string;
       projectId?: string;
+    }
+  | {
+      action: "qr_guest_serve";
+      queueId: string;
+      projectId: string;
+      customerName: string;
+      pin: string;
+      queueCode: string;
     };
 
 export type QueueApprovalResponse = {

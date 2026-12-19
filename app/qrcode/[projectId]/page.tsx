@@ -3,11 +3,16 @@ import QRCodeServeForm from "./QRCodeServeForm";
 
 type QRCodeServePageProps = {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ id?: string | string[] }>;
 };
 
-async function QRCodeServePageContent({ params }: QRCodeServePageProps) {
-  const { projectId } = await params;
-  return <QRCodeServeForm projectId={projectId} />;
+async function QRCodeServePageContent({
+  params,
+  searchParams,
+}: QRCodeServePageProps) {
+  const [{ projectId }, query] = await Promise.all([params, searchParams]);
+  const queueId = Array.isArray(query.id) ? query.id[0] ?? "" : query.id ?? "";
+  return <QRCodeServeForm projectId={projectId} queueId={queueId} />;
 }
 
 function QRCodeServeFallback() {
@@ -20,10 +25,13 @@ function QRCodeServeFallback() {
   );
 }
 
-export default function QRCodeServePage({ params }: QRCodeServePageProps) {
+export default function QRCodeServePage({
+  params,
+  searchParams,
+}: QRCodeServePageProps) {
   return (
     <Suspense fallback={<QRCodeServeFallback />}>
-      <QRCodeServePageContent params={params} />
+      <QRCodeServePageContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
