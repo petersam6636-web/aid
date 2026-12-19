@@ -59,16 +59,10 @@ function formatJoinedAt(value: string) {
 function QueueCustomerRow({
   customer,
   index,
-  approvalStatus,
-  isRequesting,
-  onRequestApproval,
   onManualServe,
 }: {
   customer: QueueCustomerPreview;
   index: number;
-  approvalStatus?: QueueServiceRequestStatus;
-  isRequesting: boolean;
-  onRequestApproval: (customer: QueueCustomerPreview) => void;
   onManualServe: (customer: QueueCustomerPreview) => void;
 }) {
   const phoneHref = customer.phoneNumber?.replace(/[^\d+]/g, "");
@@ -137,33 +131,6 @@ function QueueCustomerRow({
           )}
         </div>
       </div>
-      {customer.projectId && customer.userMode === "phone" && (
-        approvalStatus === "approved" ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-            <Check size={12} />
-            Approved
-          </span>
-        ) : approvalStatus === "pending" ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-            <LoaderCircle size={12} className="animate-spin" />
-            Waiting
-          </span>
-        ) : (
-          <button
-            type="button"
-            disabled={isRequesting}
-            onClick={() => onRequestApproval(customer)}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[10px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
-          >
-            {isRequesting ? (
-              <LoaderCircle size={12} className="animate-spin" />
-            ) : (
-              <Send size={12} />
-            )}
-            Request approval
-          </button>
-        )
-      )}
       {customer.projectId && customer.userMode === "phoneless" && (
         <button
           type="button"
@@ -186,6 +153,7 @@ export default function CurrentQueueCard({
   const supabase = useMemo(() => createClient(), []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
+  const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
     Record<string, QueueServiceRequestStatus>
   >({});
@@ -202,8 +170,17 @@ export default function CurrentQueueCard({
     message: string;
   } | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
   const activeCustomers = customers.filter((customer) => !customer.served);
   const visibleCustomers = activeCustomers.slice(0, 5);
+  const approvalCustomers = activeCustomers.filter(
+    (customer) => customer.projectId && customer.userMode === "phone",
+  );
+  const canRequestApproval = approvalCustomers.some(
+    (customer) =>
+      requestStatuses[customer.id] !== "pending" &&
+      requestStatuses[customer.id] !== "approved",
+  );
   const activeQueueIdsKey = activeCustomers
     .map((customer) => customer.id)
     .join(",");
@@ -214,16 +191,23 @@ export default function CurrentQueueCard({
   const projectId = activeCustomers.find((customer) => customer.projectId)?.projectId;
 
   useEffect(() => {
-    if (!dialogOpen) return;
+    if (!dialogOpen && !approvalDialogOpen) return;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const frame = window.requestAnimationFrame(() => {
-      setDialogVisible(true);
-      closeButtonRef.current?.focus();
+      if (dialogOpen) {
+        setDialogVisible(true);
+        closeButtonRef.current?.focus();
+      } else {
+        approvalCloseButtonRef.current?.focus();
+      }
     });
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDialogOpen(false);
+      if (event.key === "Escape") {
+        setDialogOpen(false);
+        setApprovalDialogOpen(false);
+      }
     };
 
     window.addEventListener("keydown", closeOnEscape);
@@ -232,7 +216,7 @@ export default function CurrentQueueCard({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [dialogOpen]);
+  }, [approvalDialogOpen, dialogOpen]);
 
   const openDialog = () => {
     setDialogVisible(false);
@@ -382,6 +366,18 @@ export default function CurrentQueueCard({
             </span>
             <button
               type="button"
+              onClick={() => {
+                setActionFeedback(null);
+                setApprovalDialogOpen(true);
+              }}
+              disabled={!canRequestApproval || loading}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[10px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send size={12} />
+              Request approval
+            </button>
+            <button
+              type="button"
               onClick={openDialog}
               disabled={activeCustomers.length === 0 || loading}
               className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-semibold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-500/10"
@@ -428,9 +424,6 @@ export default function CurrentQueueCard({
                 key={customer.id}
                 customer={customer}
                 index={index}
-                approvalStatus={requestStatuses[customer.id]}
-                isRequesting={requestingQueueId === customer.id}
-                onRequestApproval={requestCustomerApproval}
                 onManualServe={openManualServe}
               />
             ))}
@@ -492,14 +485,106 @@ export default function CurrentQueueCard({
                     key={customer.id}
                     customer={customer}
                     index={index}
-                    approvalStatus={requestStatuses[customer.id]}
-                    isRequesting={requestingQueueId === customer.id}
-                    onRequestApproval={requestCustomerApproval}
                     onManualServe={openManualServe}
                   />
                 ))}
               </ol>
             </div>
+          </section>
+        </div>
+      )}
+
+      {approvalDialogOpen && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && requestingQueueId === null) {
+              setApprovalDialogOpen(false);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="queue-approval-picker-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <Send size={18} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="queue-approval-picker-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Request service approval
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Choose the customer to request approval from.
+                </p>
+              </div>
+              <button
+                ref={approvalCloseButtonRef}
+                type="button"
+                disabled={requestingQueueId !== null}
+                onClick={() => setApprovalDialogOpen(false)}
+                aria-label="Close approval customer picker"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+
+            <ul className="max-h-[min(60vh,28rem)] space-y-2 overflow-y-auto p-4">
+              {approvalCustomers.map((customer) => {
+                const status = requestStatuses[customer.id];
+                const isRequesting = requestingQueueId === customer.id;
+                const unavailable =
+                  status === "pending" ||
+                  status === "approved" ||
+                  requestingQueueId !== null;
+
+                return (
+                  <li key={customer.id}>
+                    <button
+                      type="button"
+                      disabled={unavailable}
+                      onClick={() => void requestCustomerApproval(customer)}
+                      className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-70 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                        {getInitials(customer.customerName) || <UserRound size={16} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {customer.customerName}
+                        </span>
+                        <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                          {customer.serviceName}
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                        {isRequesting ? (
+                          <>
+                            <LoaderCircle size={13} className="animate-spin" />
+                            Sending
+                          </>
+                        ) : status === "approved" ? (
+                          "Approved"
+                        ) : status === "pending" ? (
+                          "Waiting"
+                        ) : status === "declined" ? (
+                          "Request again"
+                        ) : (
+                          "Select"
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         </div>
       )}
