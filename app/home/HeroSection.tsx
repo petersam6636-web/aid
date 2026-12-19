@@ -405,11 +405,11 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
   );
 
   return (
-    <section className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
+    <section className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8 lg:py-6">
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:rounded-[36px]"
+        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:rounded-[36px] lg:min-h-[420px]"
       >
         {/* Background image */}
         <div
@@ -438,7 +438,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
         <div className="pointer-events-none absolute -right-20 -top-24 h-96 w-96 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
         <div className="pointer-events-none absolute -right-5 -top-9 h-80 w-80 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
 
-        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:p-8 lg:p-10">
+        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:p-8 lg:min-h-[420px] lg:p-8">
 
           {/* Top information */}
           <div className="flex items-center justify-between gap-4">
@@ -460,7 +460,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
           {/* Main content */}
           <div
             key={currentSlide.id + "-content"}
-            className="hero-enter grid items-center gap-8 py-8 lg:grid-cols-[1fr_0.75fr] lg:gap-12 sm:py-14"
+            className="hero-enter grid items-center gap-8 py-8 sm:py-14 lg:grid-cols-[1fr_0.75fr] lg:gap-10 lg:py-4"
           >
             <div className="max-w-2xl">
               <div className="mb-5 flex items-center gap-2 text-blue-700 dark:text-blue-300">
@@ -472,11 +472,11 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 </span>
               </div>
 
-              <h1 className="max-w-2xl text-4xl font-black leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[60px] xl:text-[68px]">
+              <h1 className="max-w-2xl text-4xl font-black leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[52px] xl:text-[58px]">
                 {currentSlide.title}
               </h1>
 
-              <p className="mt-5 max-w-xl text-sm leading-7 text-slate-600 dark:text-slate-300 sm:text-base lg:text-lg">
+              <p className="mt-5 max-w-xl text-sm leading-7 text-slate-600 dark:text-slate-300 sm:text-base lg:text-base">
                 {currentSlide.description}
               </p>
 
@@ -494,7 +494,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 )}
               </div>
 
-              <div className="mt-9 flex flex-wrap items-center gap-3">
+              <div className="mt-9 flex flex-wrap items-center gap-3 lg:mt-6">
                 <button
                   onClick={handleExplore}
                   className="inline-flex items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition-all duration-300 hover:-translate-y-1 hover:bg-blue-700 active:scale-95 dark:shadow-blue-900/30 dark:hover:bg-blue-500"
@@ -514,7 +514,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
 
             {/* Business information card */}
             <div className="hidden lg:flex justify-end">
-              <div className="w-full max-w-[340px] rounded-[26px] border border-blue-200 bg-blue-50/90 p-5 shadow-xl shadow-blue-950/10 backdrop-blur-xl dark:border-blue-200/20 dark:bg-blue-950/55 dark:shadow-2xl">
+              <div className="w-full max-w-[340px] rounded-[26px] border border-blue-200 bg-blue-50/90 p-5 shadow-xl shadow-blue-950/10 backdrop-blur-xl dark:border-blue-200/20 dark:bg-blue-950/55 dark:shadow-2xl lg:p-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-slate-600 dark:text-white/70">
                     <Store size={16} />
@@ -526,7 +526,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                   <Sparkles size={17} className="text-blue-600 dark:text-blue-300" />
                 </div>
 
-                <div className="mt-7 flex items-center gap-3">
+                <div className="mt-7 flex items-center gap-3 lg:mt-4">
                   {currentSlide.businessLogo ? (
                     <Image
                       src={currentSlide.businessLogo}
@@ -552,7 +552,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                   </div>
                 </div>
 
-                <div className="my-6 h-px bg-blue-100 dark:bg-white/15" />
+                <div className="my-6 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
 
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-slate-600 dark:text-slate-300">
@@ -565,18 +565,18 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
 
                 {subServices.length > 0 && (
                   <>
-                    <div className="my-5 h-px bg-blue-100 dark:bg-white/15" />
+                    <div className="my-5 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
 
                     <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
                       <Layers3 size={15} className="text-blue-600 dark:text-blue-300" />
                       Available options
                     </div>
 
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-3 space-y-2 lg:space-y-1.5">
                       {subServices.map((sub) => (
                         <div
                           key={sub.id}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-blue-100/80 px-3 py-2.5 dark:bg-blue-900/50"
+                          className="flex items-center justify-between gap-2 rounded-xl bg-blue-100/80 px-3 py-2.5 dark:bg-blue-900/50 lg:py-2"
                         >
                           <span className="truncate text-xs text-slate-700 dark:text-slate-200">
                             {sub.name}
@@ -590,7 +590,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                   </>
                 )}
 
-                <div className="mt-6 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-200">
+                <div className="mt-6 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-200 lg:mt-4">
                   <Clock3 size={14} />
                   <span>Discover local services on Buzaid</span>
                 </div>

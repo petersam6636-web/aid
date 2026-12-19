@@ -347,32 +347,30 @@ export default function CustomerQueueRecords({
                           {queue.queue_code}
                         </p>
                       </div>
-                      {mode !== "history" && (
-                        <button
-                          type="button"
-                          onClick={() => void copyQueueCode(queue.queue_code)}
-                          aria-label={`Copy queue code ${queue.queue_code}`}
-                          className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          {copiedCode === queue.queue_code ? (
-                            <Check size={15} aria-hidden="true" />
-                          ) : (
-                            <Copy size={15} aria-hidden="true" />
-                          )}
-                          {copiedCode === queue.queue_code ? "Copied" : "Copy"}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void copyQueueCode(queue.queue_code)}
+                        aria-label={`Copy queue code ${queue.queue_code}`}
+                        className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        {copiedCode === queue.queue_code ? (
+                          <Check size={15} aria-hidden="true" />
+                        ) : (
+                          <Copy size={15} aria-hidden="true" />
+                        )}
+                        {copiedCode === queue.queue_code ? "Copied" : "Copy"}
+                      </button>
                     </div>
-                      {mode === "active" && !queue.called_at && (
-                        <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                            People waiting
-                          </p>
-                          <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
-                            {queue.waitingCount}
-                          </p>
-                        </div>
-                      )}
+                    {mode === "active" && !queue.called_at && (
+                      <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                          People waiting
+                        </p>
+                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                          {queue.waitingCount}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
 
