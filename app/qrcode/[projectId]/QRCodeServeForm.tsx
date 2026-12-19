@@ -184,31 +184,46 @@ export default function QRCodeServeForm({
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="qr-serve-confirm-title"
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-5 shadow-[0_24px_80px_rgba(15,23,42,0.28)] dark:border-slate-700 dark:bg-[#101827] dark:shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:p-6"
           >
-            <h2
-              id="qr-serve-confirm-title"
-              className="font-bold text-slate-900 dark:text-white"
-            >
-              Serve this customer?
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Confirm that {customerName.trim()} has been verified and served.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-700 dark:border-blue-400/20 dark:bg-blue-500/10 dark:text-blue-300">
+                <ShieldCheck size={20} />
+              </span>
+              <div className="min-w-0">
+                <h2
+                  id="qr-serve-confirm-title"
+                  className="text-base font-bold text-slate-900 dark:text-white"
+                >
+                  Confirm service
+                </h2>
+                <p className="mt-1 text-sm leading-5 text-slate-600 dark:text-slate-300">
+                  Verify the details before marking this queue entry as served.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-[#0B1220]">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Customer
+              </p>
+              <p className="mt-1 break-words text-sm font-semibold text-slate-900 dark:text-white">
+                {customerName.trim()}
+              </p>
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirmationOpen(false)}
-                className="min-h-10 rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                No, go back
+                Go back
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void confirmServe()}
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#101827]"
               >
                 {busy ? (
                   <LoaderCircle size={15} className="animate-spin" />
