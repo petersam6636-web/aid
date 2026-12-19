@@ -355,6 +355,13 @@ export type ServiceQueuesRow = {
   called_at: string | null;
 };
 
+export type QueueCodeRow = {
+  id: string;
+  project_id: string;
+  queue_code: string;
+  created_at: string;
+};
+
 export type QueueUserMode = "phone" | "phoneless";
 
 export type QueueServiceRequestStatus = "pending" | "approved" | "declined";
@@ -658,6 +665,20 @@ export type Database = {
             "service_queues_user_id_fkey",
             ["user_id"],
             "users",
+            ["id"]
+          >
+        ]
+      >;
+
+      /* PROJECT QUEUE CODES */
+      queue_code: Table<
+        QueueCodeRow,
+        "project_id" | "queue_code",
+        [
+          Relationship<
+            "queue_code_project_id_fkey",
+            ["project_id"],
+            "project",
             ["id"]
           >
         ]

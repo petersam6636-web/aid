@@ -47,6 +47,10 @@ const projectDetailsCache = new Map<
   string,
   { snapshot: ProjectDetailsSnapshot; cachedAt: number }
 >();
+const projectQueueCodeCache = new Map<
+  string,
+  { codes: Set<string>; cachedAt: number }
+>();
 
 function generateSixDigitCode(): string {
   const range = 1_000_000;
@@ -149,6 +153,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const { userId: appUserId, authReady } = useApp();
   const pendingJoinHandled = useRef(false);
   const unauthenticatedRedirectStarted = useRef(false);
+  const projectQueueCodeLoad = useRef<Promise<Set<string>> | null>(null);
   const [snapshot, setSnapshot] = useState<ProjectDetailsSnapshot | null>(
     () => projectDetailsCache.get(projectId)?.snapshot ?? null,
   );
@@ -327,6 +332,40 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setLoading(false);
     }
   }, [projectId, supabase]);
+
+  const loadProjectQueueCodes = useCallback((): Promise<Set<string>> => {
+    const cached = projectQueueCodeCache.get(projectId);
+    if (cached && Date.now() - cached.cachedAt < PROJECT_DETAILS_CACHE_TTL_MS) {
+      return Promise.resolve(cached.codes);
+    }
+    if (projectQueueCodeLoad.current) return projectQueueCodeLoad.current;
+
+    const loadingCodes = supabase
+      .from("queue_code")
+      .select("queue_code")
+      .eq("project_id", projectId)
+      .then(({ data, error: codeError }) => {
+        if (codeError) throw codeError;
+        const codes = new Set((data ?? []).map((row) => row.queue_code));
+        projectQueueCodeCache.set(projectId, { codes, cachedAt: Date.now() });
+        return codes;
+      })
+      .finally(() => {
+        if (projectQueueCodeLoad.current === loadingCodes) {
+          projectQueueCodeLoad.current = null;
+        }
+      });
+
+    projectQueueCodeLoad.current = loadingCodes;
+    return loadingCodes;
+  }, [projectId, supabase]);
+
+  useEffect(() => {
+    if (!authReady || !appUserId) return;
+    void loadProjectQueueCodes().catch((codeLoadError: unknown) => {
+      console.error("Could not preload project queue codes:", codeLoadError);
+    });
+  }, [appUserId, authReady, loadProjectQueueCodes]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -540,18 +579,28 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         }
 
         const pinHash = await hashQueuePin(customerPin);
+        const existingProjectCodes = await loadProjectQueueCodes();
         let queueEntry: { id: string; queue_code: string } | null = null;
 
         for (let attempt = 0; attempt < 5; attempt += 1) {
           const queueCode = generateSixDigitCode();
-          const { data: existingCode, error: codeLookupError } = await supabase
-            .from("service_queues")
-            .select("id")
-            .eq("queue_code", queueCode)
-            .limit(1)
-            .maybeSingle();
-          if (codeLookupError) throw codeLookupError;
-          if (existingCode) continue;
+          if (existingProjectCodes.has(queueCode)) continue;
+
+          const { error: reserveError } = await supabase
+            .from("queue_code")
+            .insert({ project_id: projectId, queue_code: queueCode });
+          if (reserveError) {
+            if (reserveError.code === "23505") {
+              existingProjectCodes.add(queueCode);
+              continue;
+            }
+            throw reserveError;
+          }
+          existingProjectCodes.add(queueCode);
+          projectQueueCodeCache.set(projectId, {
+            codes: existingProjectCodes,
+            cachedAt: Date.now(),
+          });
 
           const { data: insertedQueue, error: insertError } = await supabase
             .from("service_queues")
@@ -570,9 +619,12 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .single();
 
           if (insertError) {
-            if (insertError.code === "23505") continue;
+            if (insertError.code === "23505") {
+              continue;
+            }
             throw insertError;
           }
+
           queueEntry = insertedQueue;
           break;
         }
@@ -632,6 +684,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       appUserId,
       customerName,
       ensureProjectLink,
+      loadProjectQueueCodes,
       projectId,
       projectHref,
       router,

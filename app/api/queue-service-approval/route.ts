@@ -255,6 +255,14 @@ export async function POST(request: Request) {
     return jsonError("Unknown queue approval action.", 400);
   } catch (error) {
     console.error("Queue service approval API failed:", error);
-    return jsonError("The queue action could not be completed.", 500);
+    const message =
+      typeof error === "object" &&
+      error !== null &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      error.message.trim()
+        ? error.message
+        : "The queue action could not be completed.";
+    return jsonError(message, 500);
   }
 }
