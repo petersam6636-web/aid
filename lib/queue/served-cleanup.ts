@@ -11,6 +11,19 @@ export type RemoveMutualLinksResult = {
   error: string | null;
 };
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function removeMutualLinks({
   project_id,
   link_user_id,
@@ -36,10 +49,7 @@ export async function removeMutualLinks({
     return {
       success: false,
       deleted_count: 0,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to remove mutual links",
+      error: getErrorMessage(error, "Failed to remove mutual links"),
     };
   }
 }
@@ -92,10 +102,7 @@ export async function releaseServedQueueCode({
     return {
       success: false,
       deleted_count: 0,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to release the served queue code",
+      error: getErrorMessage(error, "Failed to release the served queue code"),
     };
   }
 }

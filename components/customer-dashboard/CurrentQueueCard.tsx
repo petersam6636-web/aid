@@ -324,7 +324,7 @@ export default function CurrentQueueCard({
             wasPending &&
             (row.status === "approved" || row.status === "declined")
           ) {
-            const nextStatuses = {
+            const nextStatuses: Record<string, QueueServiceRequestStatus> = {
               ...requestStatusesRef.current,
               [row.queue_id]: row.status,
             };
@@ -362,7 +362,7 @@ export default function CurrentQueueCard({
         queueId: customer.id,
       });
 
-      const nextStatuses = {
+      const nextStatuses: Record<string, QueueServiceRequestStatus> = {
         ...requestStatusesRef.current,
         [customer.id]: "pending",
       };
