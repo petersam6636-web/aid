@@ -46,7 +46,12 @@ import {
   subscribeToChatPreferences,
   type ChatPreferences,
 } from "@/lib/chat/preferences";
-import type { ChatMessage, Json, OpenChatResponse } from "@/types";
+import type {
+  ChatMessage,
+  Json,
+  OpenChatResponse,
+  SendMultipleMessagesResponse,
+} from "@/types";
 
 type MessageAttachment = {
   name: string;
@@ -131,6 +136,59 @@ function readOpenChatResponse(value: unknown): OpenChatResponse | null {
       const parsed = readChatMessage(message);
       return parsed ? [parsed] : [];
     }),
+  };
+}
+
+function readSendMultipleMessagesResponse(
+  value: unknown,
+): SendMultipleMessagesResponse | null {
+  if (!isJsonRecord(value)) return null;
+  const { success, sent_count, failed_count, total_recipients, results } = value;
+  if (
+    typeof success !== "boolean" ||
+    typeof sent_count !== "number" ||
+    typeof failed_count !== "number" ||
+    typeof total_recipients !== "number" ||
+    !Array.isArray(results)
+  ) {
+    return null;
+  }
+
+  const parsedResults: SendMultipleMessagesResponse["results"] = [];
+  for (const result of results) {
+    if (!isJsonRecord(result)) return null;
+    const userId = readString(result.user_id);
+    if (
+      !userId ||
+      (result.status !== "sent" && result.status !== "failed") ||
+      (result.conversation_id !== undefined &&
+        typeof result.conversation_id !== "string") ||
+      (result.message_id !== undefined &&
+        typeof result.message_id !== "string") ||
+      (result.error !== undefined && typeof result.error !== "string")
+    ) {
+      return null;
+    }
+
+    parsedResults.push({
+      user_id: userId,
+      ...(typeof result.conversation_id === "string"
+        ? { conversation_id: result.conversation_id }
+        : {}),
+      ...(typeof result.message_id === "string"
+        ? { message_id: result.message_id }
+        : {}),
+      status: result.status,
+      ...(typeof result.error === "string" ? { error: result.error } : {}),
+    });
+  }
+
+  return {
+    success,
+    sent_count,
+    failed_count,
+    total_recipients,
+    results: parsedResults,
   };
 }
 
@@ -1221,7 +1279,7 @@ export default function ChatPage() {
   const handleSendAnnouncement = () => {
     const content = announcementDraft.trim();
     const projectId = businessProjectId;
-    if (!content || !projectId || !currentUserId) return;
+    if (!content || !projectId) return;
 
     setAnnouncementDialogOpen(false);
     setAnnouncementMenuOpen(false);
@@ -1233,17 +1291,21 @@ export default function ChatPage() {
 
     void (async () => {
       try {
+        const { data: authData, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        if (!authData.user) throw new Error("Please sign in first.");
+
         const { data: links, error: linksError } = await supabase
           .from("links")
           .select("link_user_id")
-          .eq("user_id", currentUserId);
+          .eq("user_id", authData.user.id);
         if (linksError) throw linksError;
 
         const memberIds = [
           ...new Set(
             (links ?? [])
               .map((link) => link.link_user_id)
-              .filter((memberId) => memberId && memberId !== currentUserId),
+              .filter((memberId) => memberId && memberId !== authData.user.id),
           ),
         ];
         if (memberIds.length === 0) {
@@ -1254,67 +1316,47 @@ export default function ChatPage() {
           return;
         }
 
-        const deliveryErrors = (
-          await Promise.all(
-            memberIds.map(async (memberId) => {
-              try {
-                const { data: chatData, error: chatError } = await supabase.rpc(
-                  "get_or_create_chat",
-                  {
-                    p_login_user_id: currentUserId,
-                    p_member_user_id: memberId,
-                    p_project_id: projectId,
-                  },
-                );
-                if (chatError) throw chatError;
+        const { data, error: broadcastError } = await supabase.rpc(
+          "send_multiple_messages",
+          {
+            p_message: {
+              content,
+              attachments: [],
+              project_id: projectId,
+            },
+            p_user_id: authData.user.id,
+            p_member_ids: memberIds,
+          },
+        );
+        if (broadcastError) throw broadcastError;
 
-                const chat = readOpenChatResponse(chatData);
-                if (!chat) {
-                  throw new Error("The customer conversation was unavailable.");
-                }
+        const result = readSendMultipleMessagesResponse(data);
+        if (!result) {
+          throw new Error("The broadcast returned an invalid response.");
+        }
 
-                const { error: insertError } = await supabase
-                  .from("messages")
-                  .insert({
-                    conversation_id: chat.conversation_id,
-                    sender_id: currentUserId,
-                    content,
-                    attachments: [],
-                    is_read: false,
-                    user_deleted: false,
-                    link_deleted: false,
-                  });
-                if (insertError) throw insertError;
-                return null;
-              } catch (deliveryError) {
-                console.error(
-                  "Could not deliver a business announcement:",
-                  deliveryError,
-                );
-                return deliveryError instanceof Error
-                  ? deliveryError.message
-                  : "Message delivery failed.";
-              }
-            }),
-          )
-        ).filter((deliveryError): deliveryError is string => Boolean(deliveryError));
-        const sent = memberIds.length - deliveryErrors.length;
-        const failed = deliveryErrors.length;
+        const sent = result.sent_count;
+        const failed = result.failed_count;
+        const firstFailedRecipient = result.results.find(
+          (recipient) => recipient.status === "failed",
+        );
         if (sent === 0) {
           throw new Error(
-            deliveryErrors[0]
-              ? `Announcement delivery failed: ${deliveryErrors[0]}`
+            firstFailedRecipient?.error
+              ? `Announcement delivery failed: ${firstFailedRecipient.error}`
               : "No linked customers received the announcement.",
           );
         }
 
         window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
         setAnnouncementStatus({
-          type: failed > 0 ? "error" : "success",
+          type: failed > 0 || !result.success ? "error" : "success",
           message:
             failed > 0
-              ? `Announcement sent to ${sent} customer${sent === 1 ? "" : "s"}; ${failed} delivery${failed === 1 ? "" : "ies"} failed.`
-              : `Announcement sent to ${sent} linked customer${sent === 1 ? "" : "s"}.`,
+              ? `Announcement sent to ${sent} customer${sent === 1 ? "" : "s"}; ${failed} delivery${failed === 1 ? "" : "ies"} failed.${firstFailedRecipient?.error ? ` ${firstFailedRecipient.error}` : ""}`
+              : result.success
+                ? `Announcement sent to ${sent} linked customer${sent === 1 ? "" : "s"}.`
+                : `Announcement sent to ${sent} customer${sent === 1 ? "" : "s"}, but the broadcast reported a failure.`,
         });
       } catch (sendFailure) {
         console.error("Could not send business announcement:", sendFailure);

@@ -17,6 +17,7 @@
    reports
    roles
    saved_businesses
+   queue_code
    service_queues
    service_sub
    services
@@ -55,6 +56,20 @@ export type GetOrCreateChatParams = {
   p_login_user_id: string;
   p_member_user_id: string;
   p_project_id: string;
+};
+
+export type SendMultipleMessagesResponse = {
+  success: boolean;
+  sent_count: number;
+  failed_count: number;
+  total_recipients: number;
+  results: Array<{
+    user_id: string;
+    conversation_id?: string;
+    message_id?: string;
+    status: "sent" | "failed";
+    error?: string;
+  }>;
 };
 
 export type NearbyServiceSub = {
@@ -788,6 +803,7 @@ export type Message = Tables<"messages">;
 export type Report = Tables<"reports">;
 export type Role = Tables<"roles">;
 export type SavedBusiness = Tables<"saved_businesses">;
+export type QueueCode = Tables<"queue_code">;
 export type ServiceQueue = Tables<"service_queues">;
 export type ProjectUserLink = Tables<"links">;
 export type Service = Tables<"services">;

@@ -43,6 +43,7 @@ type QueueTicket = {
 };
 
 const PROJECT_DETAILS_CACHE_TTL_MS = 30_000;
+const PROJECT_QUEUE_CODE_PAGE_SIZE = 1_000;
 const projectDetailsCache = new Map<
   string,
   { snapshot: ProjectDetailsSnapshot; cachedAt: number }
@@ -340,16 +341,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     }
     if (projectQueueCodeLoad.current) return projectQueueCodeLoad.current;
 
-    const loadingCodes = supabase
-      .from("queue_code")
-      .select("queue_code")
-      .eq("project_id", projectId)
-      .then(({ data, error: codeError }) => {
+    const loadingCodes = (async () => {
+      const codes = new Set<string>();
+      for (let offset = 0; ; offset += PROJECT_QUEUE_CODE_PAGE_SIZE) {
+        const { data, error: codeError } = await supabase
+          .from("queue_code")
+          .select("queue_code")
+          .eq("project_id", projectId)
+          .range(offset, offset + PROJECT_QUEUE_CODE_PAGE_SIZE - 1);
         if (codeError) throw codeError;
-        const codes = new Set((data ?? []).map((row) => row.queue_code));
-        projectQueueCodeCache.set(projectId, { codes, cachedAt: Date.now() });
-        return codes;
-      })
+        for (const row of data ?? []) codes.add(row.queue_code);
+        if (!data || data.length < PROJECT_QUEUE_CODE_PAGE_SIZE) break;
+      }
+
+      projectQueueCodeCache.set(projectId, { codes, cachedAt: Date.now() });
+      return codes;
+    })()
       .finally(() => {
         if (projectQueueCodeLoad.current === loadingCodes) {
           projectQueueCodeLoad.current = null;
