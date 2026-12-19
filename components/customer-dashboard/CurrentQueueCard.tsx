@@ -25,9 +25,28 @@ import type { QueueCustomerPreview } from "./types";
 
 type Props = {
   customers: QueueCustomerPreview[];
+  projectId: string | null;
   loading: boolean;
   error: string | null;
 };
+
+type ActionFeedback = {
+  type: "success" | "error";
+  message: string;
+};
+
+function getApprovalStatusRow(
+  value: unknown,
+): { queue_id: string; status: QueueServiceRequestStatus } | null {
+  if (typeof value !== "object" || value === null) return null;
+  if (!("queue_id" in value) || !("status" in value)) return null;
+  const { queue_id, status } = value;
+  if (typeof queue_id !== "string") return null;
+  if (status !== "pending" && status !== "approved" && status !== "declined") {
+    return null;
+  }
+  return { queue_id, status };
+}
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -147,6 +166,7 @@ function QueueCustomerRow({
 
 export default function CurrentQueueCard({
   customers,
+  projectId: dashboardProjectId,
   loading,
   error,
 }: Props) {
@@ -165,14 +185,13 @@ export default function CurrentQueueCard({
   const [manualQueueCode, setManualQueueCode] = useState("");
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualBusy, setManualBusy] = useState(false);
-  const [actionFeedback, setActionFeedback] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const actionFeedbackTimer = useRef<number | null>(null);
+  const requestStatusesRef = useRef(requestStatuses);
   const activeCustomers = customers.filter((customer) => !customer.served);
-  const visibleCustomers = activeCustomers.slice(0, 5);
+  const visibleCustomers = activeCustomers.slice(0, 3);
   const approvalCustomers = activeCustomers.filter(
     (customer) => customer.projectId && customer.userMode === "phone",
   );
@@ -188,7 +207,37 @@ export default function CurrentQueueCard({
     () => (activeQueueIdsKey ? activeQueueIdsKey.split(",") : []),
     [activeQueueIdsKey],
   );
-  const projectId = activeCustomers.find((customer) => customer.projectId)?.projectId;
+  const activeQueueIdsRef = useRef(activeQueueIds);
+  const queueProjectId =
+    dashboardProjectId ??
+    activeCustomers.find((customer) => customer.projectId)?.projectId;
+
+  const showActionFeedback = useCallback((feedback: ActionFeedback | null) => {
+    if (actionFeedbackTimer.current !== null) {
+      window.clearTimeout(actionFeedbackTimer.current);
+      actionFeedbackTimer.current = null;
+    }
+    setActionFeedback(feedback);
+    if (feedback?.type === "success") {
+      actionFeedbackTimer.current = window.setTimeout(() => {
+        setActionFeedback(null);
+        actionFeedbackTimer.current = null;
+      }, 1_600);
+    }
+  }, []);
+
+  useEffect(() => {
+    activeQueueIdsRef.current = activeQueueIds;
+  }, [activeQueueIds]);
+
+  useEffect(
+    () => () => {
+      if (actionFeedbackTimer.current !== null) {
+        window.clearTimeout(actionFeedbackTimer.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!dialogOpen && !approvalDialogOpen) return;
@@ -224,15 +273,13 @@ export default function CurrentQueueCard({
   };
 
   const refreshRequestStatuses = useCallback(async () => {
-    if (activeQueueIds.length === 0) {
-      setRequestStatuses({});
-      return;
-    }
+    const queueIds = activeQueueIdsRef.current;
+    if (queueIds.length === 0) return;
 
     const { data, error: requestError } = await supabase
       .from("queue_service_requests")
       .select("queue_id,status")
-      .in("queue_id", activeQueueIds);
+      .in("queue_id", queueIds);
     if (requestError) throw requestError;
 
     const nextStatuses: Record<string, QueueServiceRequestStatus> = {};
@@ -241,11 +288,12 @@ export default function CurrentQueueCard({
         nextStatuses[request.queue_id] = request.status;
       }
     }
+    requestStatusesRef.current = nextStatuses;
     setRequestStatuses(nextStatuses);
-  }, [activeQueueIds, supabase]);
+  }, [supabase]);
 
   useEffect(() => {
-    if (!projectId || activeQueueIds.length === 0) return;
+    if (!queueProjectId) return;
     let active = true;
     const refresh = () => {
       void refreshRequestStatuses().catch((requestError: unknown) => {
@@ -255,18 +303,43 @@ export default function CurrentQueueCard({
       });
     };
 
-    refresh();
+    if (activeQueueIdsRef.current.length > 0) refresh();
     const channel = supabase
-      .channel(`queue-service-requests-owner:${projectId}`)
+      .channel(`queue-service-requests-owner:${queueProjectId}`)
       .on(
         "postgres_changes",
         {
           event: "*",
           schema: "public",
           table: "queue_service_requests",
-          filter: `project_id=eq.${projectId}`,
+          filter: `project_id=eq.${queueProjectId}`,
         },
-        refresh,
+        (payload) => {
+          const row = getApprovalStatusRow(payload.new);
+          const wasPending =
+            row && requestStatusesRef.current[row.queue_id] === "pending";
+          if (
+            payload.eventType === "UPDATE" &&
+            row &&
+            wasPending &&
+            (row.status === "approved" || row.status === "declined")
+          ) {
+            const nextStatuses = {
+              ...requestStatusesRef.current,
+              [row.queue_id]: row.status,
+            };
+            requestStatusesRef.current = nextStatuses;
+            setRequestStatuses(nextStatuses);
+            showActionFeedback({
+              type: "success",
+              message:
+                row.status === "approved"
+                  ? "Customer approved service; the queue is complete."
+                  : "Customer cancelled the service request.",
+            });
+          }
+          refresh();
+        },
       )
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -278,28 +351,30 @@ export default function CurrentQueueCard({
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [activeQueueIds, projectId, refreshRequestStatuses, supabase]);
+  }, [queueProjectId, refreshRequestStatuses, showActionFeedback, supabase]);
 
   const requestCustomerApproval = async (customer: QueueCustomerPreview) => {
     setRequestingQueueId(customer.id);
-    setActionFeedback(null);
+    showActionFeedback(null);
     try {
       await postQueueServiceApproval({
         action: "request",
         queueId: customer.id,
       });
 
-      setRequestStatuses((previous) => ({
-        ...previous,
+      const nextStatuses = {
+        ...requestStatusesRef.current,
         [customer.id]: "pending",
-      }));
-      setActionFeedback({
+      };
+      requestStatusesRef.current = nextStatuses;
+      setRequestStatuses(nextStatuses);
+      showActionFeedback({
         type: "success",
         message: `Approval request sent to ${customer.customerName}.`,
       });
     } catch (requestError) {
       console.error("Could not request queue service approval:", requestError);
-      setActionFeedback({
+      showActionFeedback({
         type: "error",
         message:
           requestError instanceof Error
@@ -334,7 +409,7 @@ export default function CurrentQueueCard({
       });
 
       setManualCustomer(null);
-      setActionFeedback({
+      showActionFeedback({
         type: "success",
         message: `${manualName.trim()} was verified and marked as served.`,
       });
@@ -358,7 +433,7 @@ export default function CurrentQueueCard({
         <button
           type="button"
           onClick={() => {
-            setActionFeedback(null);
+            showActionFeedback(null);
             setApprovalDialogOpen(true);
           }}
           disabled={!canRequestApproval || loading}
@@ -376,7 +451,7 @@ export default function CurrentQueueCard({
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
               <Users size={13} />
-              Top 5
+              Top 3
             </span>
             <button
               type="button"
@@ -392,7 +467,7 @@ export default function CurrentQueueCard({
       >
         {loading ? (
           <div className="space-y-3" role="status" aria-label="Loading queue">
-            {Array.from({ length: 5 }, (_, index) => (
+            {Array.from({ length: 3 }, (_, index) => (
               <div
                 key={index}
                 className="flex items-center gap-3 rounded-xl border border-slate-100 p-2.5 dark:border-slate-800"
@@ -419,7 +494,7 @@ export default function CurrentQueueCard({
         ) : (
           <ol
             className="space-y-3"
-            aria-label="First five customers in the current queue"
+            aria-label="First three customers in the current queue"
           >
             {visibleCustomers.map((customer, index) => (
               <QueueCustomerRow
@@ -747,7 +822,7 @@ export default function CurrentQueueCard({
           <button
             type="button"
             aria-label="Dismiss queue action message"
-            onClick={() => setActionFeedback(null)}
+            onClick={() => showActionFeedback(null)}
             className="shrink-0 rounded-full p-1 opacity-70 hover:bg-slate-100 hover:opacity-100 dark:hover:bg-slate-800"
           >
             <X size={14} />

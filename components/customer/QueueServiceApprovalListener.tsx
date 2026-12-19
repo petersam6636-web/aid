@@ -189,13 +189,16 @@ export default function QueueServiceApprovalListener() {
       setError(null);
       return;
     }
-    setSelectedCode("");
+    setSelectedCode(prompt.queue.queue_code ?? "");
     setCustomerName(prompt.queue.name);
     setPin("");
     setShowCodeBrowser(false);
-    setCompletionMessage(null);
     setError(null);
-  }, [prompts[0]?.request.id]);
+  }, [
+    prompts[0]?.queue.name,
+    prompts[0]?.queue.queue_code,
+    prompts[0]?.request.id,
+  ]);
 
   useEffect(
     () => () => {
@@ -244,7 +247,7 @@ export default function QueueServiceApprovalListener() {
       );
       completionTimer.current = window.setTimeout(
         () => setCompletionMessage(null),
-        21_500,
+        1_500,
       );
     } catch (responseError) {
       console.error("Could not respond to queue service request:", responseError);
@@ -335,73 +338,82 @@ export default function QueueServiceApprovalListener() {
                 />
               </label>
 
-              <div className="space-y-3">
+              <section
+                aria-labelledby="queue-approval-code-label"
+                className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-500/30 dark:bg-blue-500/5"
+              >
                 <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <span
+                    id="queue-approval-code-label"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
                     Queue code
                   </span>
                   <button
                     type="button"
                     aria-expanded={showCodeBrowser}
                     onClick={() => setShowCodeBrowser((open) => !open)}
-                    className="inline-flex h-11 w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-xs font-semibold text-slate-700 transition hover:border-blue-300 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-200"
+                    className="inline-flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 text-left text-xs font-semibold text-slate-700 transition hover:border-blue-400 dark:border-blue-500/30 dark:bg-[#0B1220] dark:text-slate-200"
                   >
-                    {selectedCode ? `Code ${selectedCode}` : "Browse my codes"}
+                    {selectedCode
+                      ? `Selected code ${selectedCode}`
+                      : "Choose the code for this queue"}
                     <ChevronDown size={15} />
                   </button>
                 </div>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    6-digit PIN
-                  </span>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    maxLength={6}
-                    pattern="[0-9]{6}"
-                    placeholder="Enter 6-digit PIN"
-                    value={pin}
-                    onChange={(event) =>
-                      setPin(event.target.value.replace(/\D/g, "").slice(0, 6))
-                    }
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
-                  />
-                </label>
-              </div>
+                {showCodeBrowser && (
+                  <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-blue-100 bg-white p-1 dark:border-slate-700 dark:bg-[#0B1220]">
+                    {queueCodes.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-slate-500">
+                        No active queue codes are available.
+                      </p>
+                    ) : (
+                      queueCodes.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={selectedCode === option.code}
+                          onClick={() => {
+                            setSelectedCode(option.code);
+                            setShowCodeBrowser(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition ${
+                            selectedCode === option.code
+                              ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                              : "text-slate-700 hover:bg-blue-50 dark:text-slate-200 dark:hover:bg-blue-500/10"
+                          }`}
+                        >
+                          <span className="min-w-0 truncate text-xs">
+                            {option.businessName} · {option.serviceName}
+                          </span>
+                          <span className="shrink-0 font-mono text-xs font-bold tracking-wider">
+                            {option.code}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </section>
 
-              {showCodeBrowser && (
-                <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-1 dark:border-slate-700">
-                  {queueCodes.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-slate-500">
-                      No active queue codes are available.
-                    </p>
-                  ) : (
-                    queueCodes.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedCode(option.code);
-                          setShowCodeBrowser(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-blue-50 dark:hover:bg-blue-500/10 ${
-                          option.id === prompt.queue.id
-                            ? "text-blue-700 dark:text-blue-300"
-                            : "text-slate-700 dark:text-slate-200"
-                        }`}
-                      >
-                        <span className="min-w-0 truncate text-xs">
-                          {option.businessName} · {option.serviceName}
-                        </span>
-                        <span className="shrink-0 font-mono text-xs font-bold tracking-wider">
-                          {option.code}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  6-digit PIN
+                </span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  placeholder="Enter 6-digit PIN"
+                  value={pin}
+                  onChange={(event) =>
+                    setPin(event.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
 
               {error && (
                 <p

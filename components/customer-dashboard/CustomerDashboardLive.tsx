@@ -438,6 +438,7 @@ async function loadDashboardData(
     businessName: projectId
       ? businessById.get(projectId)?.business_name ?? null
       : null,
+    businessProjectId: projectId,
     currentQueue,
     activeQueues: queueStatus.waiting + queueStatus.called,
     completedQueues: queueStatus.served,
@@ -673,6 +674,7 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
     unreadMessages: 3,
     isBusinessOwner,
     businessName: isBusinessOwner ? "Northside Studio" : null,
+    businessProjectId: null,
     businessOperations: {
       queuesToday: 8,
       servedToday: 4,

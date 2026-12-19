@@ -29,6 +29,7 @@ export default function CustomerDashboard({
   inboxHref,
   isBusinessOwner,
   businessName,
+  businessProjectId,
   activeQueues,
   completedQueues,
   servedQueueHistory,
@@ -110,16 +111,17 @@ export default function CustomerDashboard({
         <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-12 xl:gap-6">
 
           {/* 01. CURRENT QUEUE */}
-          <div className="min-w-0 md:col-span-2 md:order-1 xl:order-none xl:col-span-12">
+          <div className="min-w-0 md:col-span-2 md:order-1 xl:order-none xl:col-span-8 xl:row-span-2">
             <CurrentQueueCard
               customers={queueCustomers}
+              projectId={businessProjectId}
               loading={queueCustomersLoading}
               error={queueCustomersError}
             />
           </div>
 
           {/* 02. ACTIVE QUEUES */}
-          <div className="min-w-0 md:order-2 xl:order-none xl:col-span-6">
+          <div className="min-w-0 md:order-2 xl:order-none xl:col-span-4">
             <ActiveQueuesCard
               count={activeQueues}
               isBusinessOwner={isBusinessOwner}
@@ -127,7 +129,7 @@ export default function CustomerDashboard({
           </div>
 
           {/* 03. COMPLETED QUEUES */}
-          <div className="min-w-0 md:order-3 xl:order-none xl:col-span-6">
+          <div className="min-w-0 md:order-3 xl:order-none xl:col-span-4">
             <CompletedQueuesCard
               count={completedQueues}
               isBusinessOwner={isBusinessOwner}

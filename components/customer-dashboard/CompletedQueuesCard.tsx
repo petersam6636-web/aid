@@ -55,12 +55,12 @@ export default function CompletedQueuesCard({
         {isBusinessOwner && history.length > 0 && (
           <div
             aria-label="Recently served queue history"
-            className="mt-4 max-h-52 space-y-2 overflow-y-auto"
+            className="mt-3 max-h-28 space-y-1.5 overflow-y-auto"
           >
             {history.map((item) => (
               <article
                 key={item.id}
-                className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2.5 dark:border-emerald-500/20 dark:bg-emerald-500/5"
+                className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 dark:border-emerald-500/20 dark:bg-emerald-500/5"
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 truncate text-xs font-semibold text-slate-900 dark:text-white">

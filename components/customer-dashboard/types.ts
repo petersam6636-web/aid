@@ -103,6 +103,7 @@ export type CustomerDashboardProps = {
   inboxHref: string;
   isBusinessOwner: boolean;
   businessName: string | null;
+  businessProjectId: string | null;
 
   currentQueue: QueueCardData | null;
 
