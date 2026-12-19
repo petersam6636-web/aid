@@ -354,6 +354,20 @@ export default function CurrentQueueCard({
 
   return (
     <>
+      <div className="mb-2 flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            setActionFeedback(null);
+            setApprovalDialogOpen(true);
+          }}
+          disabled={!canRequestApproval || loading}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Send size={14} />
+          Request approval
+        </button>
+      </div>
       <DashboardCard
         title="Current queue"
         description="Earliest joiners first, so you can serve customers in order"
@@ -364,18 +378,6 @@ export default function CurrentQueueCard({
               <Users size={13} />
               Top 5
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setActionFeedback(null);
-                setApprovalDialogOpen(true);
-              }}
-              disabled={!canRequestApproval || loading}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[10px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Send size={12} />
-              Request approval
-            </button>
             <button
               type="button"
               onClick={openDialog}
