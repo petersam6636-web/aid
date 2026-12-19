@@ -178,7 +178,7 @@ async function loadDashboardData(
     ? supabase
         .from("service_queues")
         .select(
-          "id, user_id, name, project_id, service_id, served, served_at, created_at, cancelled, cancelled_at, called_at",
+        "id, user_id, name, project_id, service_id, queue_code, served, served_at, created_at, cancelled, cancelled_at, called_at",
         )
         .eq("project_id", projectId)
         .order("created_at", { ascending: false })
@@ -299,6 +299,22 @@ async function loadDashboardData(
     waiting: queueStatus.waiting,
     called: queueStatus.called,
   };
+  const servedQueueHistory = queues
+    .filter((queue) => queue.served)
+    .sort(
+      (left, right) =>
+        new Date(right.served_at ?? right.created_at).getTime() -
+        new Date(left.served_at ?? left.created_at).getTime(),
+    )
+    .slice(0, 5)
+    .map((queue) => ({
+      id: queue.id,
+      customerName: queue.name,
+      queueCode: queue.queue_code ?? "",
+      serviceName:
+        serviceById.get(queue.service_id)?.service_name ?? "Service",
+      servedAt: queue.served_at ?? queue.created_at,
+    }));
   const latestActiveQueue = [...queues]
     .filter((queue) => activeQueueIds.has(queue.id))
     .sort(
@@ -425,6 +441,7 @@ async function loadDashboardData(
     currentQueue,
     activeQueues: queueStatus.waiting + queueStatus.called,
     completedQueues: queueStatus.served,
+    servedQueueHistory,
     queueCustomers: [],
     queueActivity: makeQueueActivity(queues),
     queueStatus,
@@ -543,6 +560,7 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
     ],
     activeQueues: 8,
     completedQueues: 18,
+    servedQueueHistory: [],
     queueActivity: makeQueueActivity([]).map((point, index) => ({
       ...point,
       queues: [2, 4, 3, 6, 5, 8, 4][index],

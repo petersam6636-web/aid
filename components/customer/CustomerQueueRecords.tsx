@@ -143,6 +143,11 @@ export default function CustomerQueueRecords({
 
   useEffect(() => {
     void loadRecords();
+    const refreshRecords = () => void loadRecords();
+    window.addEventListener("buzaid:queue-records-updated", refreshRecords);
+    return () => {
+      window.removeEventListener("buzaid:queue-records-updated", refreshRecords);
+    };
   }, [loadRecords]);
 
   const visibleRecords = useMemo(
@@ -306,10 +311,21 @@ export default function CustomerQueueRecords({
                     <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
                       {queue.service?.service_name ?? "Service"}
                     </p>
+                    {mode === "history" && (
+                      <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
+                        Queue name: {queue.name}
+                      </p>
+                    )}
                     {mode !== "codes" && (
                       <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                         <Clock3 size={13} aria-hidden="true" />
                         Joined {formatQueueDate(queue.created_at)}
+                      </p>
+                    )}
+                    {queue.served && queue.served_at && (
+                      <p className="mt-1 flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300">
+                        <Check size={13} aria-hidden="true" />
+                        Served {formatQueueDate(queue.served_at)} · PIN verified
                       </p>
                     )}
                   </div>
@@ -330,14 +346,13 @@ export default function CustomerQueueRecords({
                   )}
                 </div>
 
-                {(mode === "active" || mode === "codes") && (
-                  <div
-                    className={
-                      mode === "codes"
-                        ? "mt-3"
-                        : "mt-4 grid gap-3 sm:grid-cols-2"
-                    }
-                  >
+                <div
+                  className={
+                    mode === "codes"
+                      ? "mt-3"
+                      : "mt-4 grid gap-3 sm:grid-cols-2"
+                  }
+                >
                     <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-3 dark:bg-[#0B1220]">
                       <div>
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -371,15 +386,14 @@ export default function CustomerQueueRecords({
                         </p>
                       </div>
                     )}
-                  </div>
-                )}
+                </div>
 
-                {mode !== "history" && copiedCode === queue.queue_code && (
+                {copiedCode === queue.queue_code && (
                   <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
                     Queue code copied.
                   </p>
                 )}
-                {mode !== "history" && copyError && copyErrorCode === queue.queue_code && (
+                {copyError && copyErrorCode === queue.queue_code && (
                   <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
                     {copyError}
                   </p>

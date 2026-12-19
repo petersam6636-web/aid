@@ -7,15 +7,27 @@ import {
 } from "lucide-react";
 
 import DashboardCard from "./DashboardCard";
+import type { ServedQueueHistoryItem } from "./types";
 
 type Props = {
   count: number;
   isBusinessOwner?: boolean;
+  history?: ServedQueueHistoryItem[];
 };
+
+function formatServedAt(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Time unavailable";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
 
 export default function CompletedQueuesCard({
   count,
   isBusinessOwner = false,
+  history = [],
 }: Props) {
   return (
     <DashboardCard
@@ -39,6 +51,35 @@ export default function CompletedQueuesCard({
             Your successfully served queue history.
           </p>
         </div>
+
+        {isBusinessOwner && history.length > 0 && (
+          <div
+            aria-label="Recently served queue history"
+            className="mt-4 max-h-52 space-y-2 overflow-y-auto"
+          >
+            {history.map((item) => (
+              <article
+                key={item.id}
+                className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2.5 dark:border-emerald-500/20 dark:bg-emerald-500/5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 truncate text-xs font-semibold text-slate-900 dark:text-white">
+                    {item.customerName}
+                  </p>
+                  <p className="shrink-0 font-mono text-xs font-bold tracking-wider text-slate-700 dark:text-slate-200">
+                    {item.queueCode}
+                  </p>
+                </div>
+                <p className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                  {item.serviceName}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                  Served {formatServedAt(item.servedAt)} · PIN verified
+                </p>
+              </article>
+            ))}
+          </div>
+        )}
 
         <Link
           href={isBusinessOwner ? "/user/queue" : "/my-queues?status=served"}

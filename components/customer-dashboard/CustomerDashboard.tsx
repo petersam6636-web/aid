@@ -31,6 +31,7 @@ export default function CustomerDashboard({
   businessName,
   activeQueues,
   completedQueues,
+  servedQueueHistory,
   queueCustomers,
   queueCustomersLoading,
   queueCustomersError,
@@ -130,6 +131,7 @@ export default function CustomerDashboard({
             <CompletedQueuesCard
               count={completedQueues}
               isBusinessOwner={isBusinessOwner}
+              history={servedQueueHistory}
             />
           </div>
 

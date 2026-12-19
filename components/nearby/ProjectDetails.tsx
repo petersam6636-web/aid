@@ -422,6 +422,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     };
   }, [appUserId, authReady, projectId, projectQueueCheckAttempt, supabase]);
 
+  useEffect(() => {
+    const refreshProjectQueueStatus = () => {
+      setProjectQueueCheckAttempt((attempt) => attempt + 1);
+    };
+    window.addEventListener(
+      "buzaid:queue-records-updated",
+      refreshProjectQueueStatus,
+    );
+    return () => {
+      window.removeEventListener(
+        "buzaid:queue-records-updated",
+        refreshProjectQueueStatus,
+      );
+    };
+  }, []);
+
   const ensureProjectLink = useCallback(
     async (linkUserId: string): Promise<string | null> => {
       const projectOwnerId = snapshot?.project.user_id;

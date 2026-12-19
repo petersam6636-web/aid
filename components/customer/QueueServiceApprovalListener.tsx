@@ -236,14 +236,15 @@ export default function QueueServiceApprovalListener() {
       setPrompts((previous) =>
         previous.filter((item) => item.request.id !== prompt.request.id),
       );
+      window.dispatchEvent(new Event("buzaid:queue-records-updated"));
       setCompletionMessage(
         approve
-          ? "Approved. The business has been notified."
+          ? "Verification successful. Service approved and marked as served."
           : "You cancelled the service request. The business has been notified.",
       );
       completionTimer.current = window.setTimeout(
         () => setCompletionMessage(null),
-        2000,
+        21_500,
       );
     } catch (responseError) {
       console.error("Could not respond to queue service request:", responseError);

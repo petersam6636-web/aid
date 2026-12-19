@@ -48,6 +48,14 @@ export type QueueStatusCounts = {
   cancelled: number;
 };
 
+export type ServedQueueHistoryItem = {
+  id: string;
+  customerName: string;
+  queueCode: string;
+  serviceName: string;
+  servedAt: string;
+};
+
 export type BusinessPreview = {
   id: string;
   businessName: string;
@@ -100,6 +108,7 @@ export type CustomerDashboardProps = {
 
   activeQueues: number;
   completedQueues: number;
+  servedQueueHistory: ServedQueueHistoryItem[];
   queueCustomers: QueueCustomerPreview[];
   queueCustomersLoading: boolean;
   queueCustomersError: string | null;
