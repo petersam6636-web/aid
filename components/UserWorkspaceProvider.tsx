@@ -52,7 +52,6 @@ type UserCustomer = Pick<
 export type UnreadInboxMessage = {
   id: string;
   conversationId: string;
-  senderName: string;
   preview: string;
   createdAt: string;
 };
@@ -369,7 +368,7 @@ export function UserWorkspaceProvider({
         const { data: unreadRows, count, error: messagesError } = await client
           .from("messages")
           .select(
-            "id, conversation_id, sender_id, content, created_at",
+            "id, conversation_id, content, created_at",
             { count: "exact" },
           )
           .in("conversation_id", conversationIds)
@@ -380,32 +379,18 @@ export function UserWorkspaceProvider({
           .limit(5);
         if (messagesError) throw messagesError;
 
-        const senderIds = [
-          ...new Set((unreadRows ?? []).map((message) => message.sender_id)),
-        ];
-        const { data: senderRows, error: senderError } =
-          senderIds.length > 0
-            ? await client
-                .from("roles")
-                .select("user_id, user_name")
-                .in("user_id", senderIds)
-            : { data: [], error: null };
-        if (senderError) throw senderError;
+        const messages: UnreadInboxMessage[] = (unreadRows ?? []).flatMap(
+          (message) => {
+            const preview = message.content?.trim() ?? "";
+            if (!preview) return [];
 
-        const senderNames = new Map(
-          (senderRows ?? []).map((sender) => [
-            sender.user_id,
-            sender.user_name,
-          ]),
-        );
-        const messages: UnreadInboxMessage[] = (unreadRows ?? []).map(
-          (message) => ({
+            return [{
             id: message.id,
             conversationId: message.conversation_id,
-            senderName: senderNames.get(message.sender_id) || "Customer",
-            preview: message.content?.trim() || "Sent an attachment",
+            preview,
             createdAt: message.created_at,
-          }),
+            }];
+          },
         );
 
         inboxLoadedRef.current = true;

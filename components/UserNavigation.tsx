@@ -180,7 +180,9 @@ export default function UserNavigation() {
               </button>
             ) : inbox.data.messages.length === 0 ? (
               <p className="rounded-xl bg-blue-600/70 px-2.5 py-3 text-xs text-blue-100">
-                You’re all caught up. New messages will appear here.
+                {inbox.data.unreadCount > 0
+                  ? "Unread messages have no text preview. Open your inbox to view them."
+                  : "You’re all caught up. New messages will appear here."}
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -190,10 +192,7 @@ export default function UserNavigation() {
                     href={`/user/inbox?conversationId=${encodeURIComponent(message.conversationId)}`}
                     className="block min-w-0 rounded-xl bg-blue-600/70 px-2.5 py-2 transition hover:bg-blue-500"
                   >
-                    <span className="block truncate whitespace-nowrap text-xs font-semibold text-white">
-                      {message.senderName}
-                    </span>
-                    <span className="mt-0.5 block truncate whitespace-nowrap text-[11px] text-blue-100">
+                    <span className="block truncate whitespace-nowrap text-xs text-blue-100">
                       {message.preview}
                     </span>
                   </Link>
