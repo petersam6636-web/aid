@@ -239,7 +239,7 @@ export default function QueueServiceApprovalListener() {
       setCompletionMessage(
         approve
           ? "Approved. The business has been notified."
-          : "You declined the service request.",
+          : "You cancelled the service request. The business has been notified.",
       );
       completionTimer.current = window.setTimeout(
         () => setCompletionMessage(null),
@@ -302,7 +302,7 @@ export default function QueueServiceApprovalListener() {
               </div>
               <button
                 type="button"
-                aria-label="Close service approval request"
+                aria-label="Cancel service approval request"
                 disabled={responding}
                 onClick={() => void respond(false)}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -334,7 +334,7 @@ export default function QueueServiceApprovalListener() {
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Queue code
@@ -359,11 +359,12 @@ export default function QueueServiceApprovalListener() {
                     autoComplete="off"
                     maxLength={6}
                     pattern="[0-9]{6}"
+                    placeholder="Enter 6-digit PIN"
                     value={pin}
                     onChange={(event) =>
                       setPin(event.target.value.replace(/\D/g, "").slice(0, 6))
                     }
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
                   />
                 </label>
               </div>
@@ -422,7 +423,7 @@ export default function QueueServiceApprovalListener() {
                   onClick={() => void respond(false)}
                   className="min-h-10 rounded-xl px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Not now
+                  Cancel request
                 </button>
                 <button
                   type="button"

@@ -1501,7 +1501,7 @@ export default function ChatPage() {
             bg-white
             dark:border-[#253247]
             dark:bg-[#111C2E]
-            md:flex md:h-[calc(100%+15px)] md:w-[255px] lg:w-[280px]
+            md:flex md:h-[calc(100%+15px)] md:w-[280px] lg:w-[305px]
           `}
         >
 

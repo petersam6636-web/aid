@@ -577,7 +577,7 @@ export default function CurrentQueueCard({
                         ) : status === "pending" ? (
                           "Waiting"
                         ) : status === "declined" ? (
-                          "Request again"
+                          "Cancelled · Request again"
                         ) : (
                           "Select"
                         )}
