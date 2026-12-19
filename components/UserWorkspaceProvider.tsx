@@ -385,10 +385,10 @@ export function UserWorkspaceProvider({
             if (!preview) return [];
 
             return [{
-            id: message.id,
-            conversationId: message.conversation_id,
-            preview,
-            createdAt: message.created_at,
+              id: message.id,
+              conversationId: message.conversation_id,
+              preview,
+              createdAt: message.created_at,
             }];
           },
         );

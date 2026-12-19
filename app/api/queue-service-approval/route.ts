@@ -69,14 +69,39 @@ export async function POST(request: Request) {
         return jsonError("This queue entry is no longer active.", 409);
       }
 
-      const { data: pendingRequest, error: pendingError } = await supabase
+      const { data: existingRequest, error: existingError } = await supabase
         .from("queue_service_requests")
-        .select("id")
+        .select("id,status")
         .eq("queue_id", queue.id)
-        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
-      if (pendingError) throw pendingError;
-      if (pendingRequest) {
+      if (existingError) throw existingError;
+      if (existingRequest?.status === "pending") {
+        return NextResponse.json({ status: "pending" });
+      }
+      if (existingRequest?.status === "approved") {
+        return NextResponse.json({ status: "approved" });
+      }
+      if (existingRequest?.status === "declined") {
+        const { data: reopenedRequest, error: reopenError } = await supabase
+          .from("queue_service_requests")
+          .update({
+            status: "pending",
+            created_at: new Date().toISOString(),
+            responded_at: null,
+          })
+          .eq("id", existingRequest.id)
+          .eq("status", "declined")
+          .select("id")
+          .maybeSingle();
+        if (reopenError) throw reopenError;
+        if (!reopenedRequest) {
+          return jsonError(
+            "This service request has already changed. Refresh and try again.",
+            409,
+          );
+        }
         return NextResponse.json({ status: "pending" });
       }
 

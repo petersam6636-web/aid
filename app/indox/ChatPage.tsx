@@ -1264,7 +1264,7 @@ export default function ChatPage() {
               user_deleted: false,
               link_deleted: false,
             },
-            p_user_id: projectId,
+            p_user_id: currentUserId,
             p_member_ids: memberIds,
           },
         );
