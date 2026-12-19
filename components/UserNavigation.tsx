@@ -186,7 +186,7 @@ export default function UserNavigation() {
               </p>
             ) : (
               <div className="space-y-1.5">
-                {inbox.data.messages.slice(0, 5).map((message) => (
+                {inbox.data.messages.slice(0, 3).map((message) => (
                   <Link
                     key={message.id}
                     href={`/user/inbox?conversationId=${encodeURIComponent(message.conversationId)}`}

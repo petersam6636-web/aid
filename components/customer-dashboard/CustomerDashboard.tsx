@@ -190,16 +190,6 @@ export default function CustomerDashboard({
             )}
           </div>
 
-          {isBusinessOwner && (
-            <div className="min-w-0 md:order-11 xl:order-none xl:col-span-4">
-              <MessagesCard
-                messages={messages}
-                unreadCount={unreadMessages}
-                inboxHref={inboxHref}
-              />
-            </div>
-          )}
-
         </div>
       </div>
     </main>
