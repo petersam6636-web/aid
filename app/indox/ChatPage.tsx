@@ -1254,48 +1254,61 @@ export default function ChatPage() {
           return;
         }
 
-        const { data, error: sendError } = await supabase.rpc(
-          "send_multiple_messages",
-          {
-            p_message: {
-              content,
-              attachments: [],
-              is_read: false,
-              user_deleted: false,
-              link_deleted: false,
-            },
-            p_user_id: currentUserId,
-            p_member_ids: memberIds,
-          },
-        );
-        if (sendError) throw sendError;
-        if (!isJsonRecord(data)) {
-          throw new Error("The announcement service returned an invalid response.");
-        }
+        const deliveryErrors = (
+          await Promise.all(
+            memberIds.map(async (memberId) => {
+              try {
+                const { data: chatData, error: chatError } = await supabase.rpc(
+                  "get_or_create_chat",
+                  {
+                    p_login_user_id: currentUserId,
+                    p_member_user_id: memberId,
+                    p_project_id: projectId,
+                  },
+                );
+                if (chatError) throw chatError;
 
-        const sent =
-          typeof data.sent === "number" ? data.sent : null;
-        const failed =
-          typeof data.failed === "number" ? data.failed : null;
-        if (sent === null || failed === null) {
-          throw new Error("The announcement result did not include delivery counts.");
-        }
+                const chat = readOpenChatResponse(chatData);
+                if (!chat) {
+                  throw new Error("The customer conversation was unavailable.");
+                }
+
+                const { error: insertError } = await supabase
+                  .from("messages")
+                  .insert({
+                    conversation_id: chat.conversation_id,
+                    sender_id: currentUserId,
+                    content,
+                    attachments: [],
+                    is_read: false,
+                    user_deleted: false,
+                    link_deleted: false,
+                  });
+                if (insertError) throw insertError;
+                return null;
+              } catch (deliveryError) {
+                console.error(
+                  "Could not deliver a business announcement:",
+                  deliveryError,
+                );
+                return deliveryError instanceof Error
+                  ? deliveryError.message
+                  : "Message delivery failed.";
+              }
+            }),
+          )
+        ).filter((deliveryError): deliveryError is string => Boolean(deliveryError));
+        const sent = memberIds.length - deliveryErrors.length;
+        const failed = deliveryErrors.length;
         if (sent === 0) {
-          const failureDetail =
-            Array.isArray(data.data) &&
-            data.data.some(
-              (item) =>
-                isJsonRecord(item) &&
-                typeof item.error === "string" &&
-                item.error.trim(),
-            );
           throw new Error(
-            failureDetail
-              ? "The announcement could not be delivered to any linked customers."
+            deliveryErrors[0]
+              ? `Announcement delivery failed: ${deliveryErrors[0]}`
               : "No linked customers received the announcement.",
           );
         }
 
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
         setAnnouncementStatus({
           type: failed > 0 ? "error" : "success",
           message:
