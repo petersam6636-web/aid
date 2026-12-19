@@ -35,6 +35,8 @@ type ActionFeedback = {
   message: string;
 };
 
+type VerificationFeedback = "approved" | "declined";
+
 function getApprovalStatusRow(
   value: unknown,
 ): { queue_id: string; status: QueueServiceRequestStatus } | null {
@@ -186,9 +188,12 @@ export default function CurrentQueueCard({
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualBusy, setManualBusy] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
+  const [verificationFeedback, setVerificationFeedback] =
+    useState<VerificationFeedback | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
   const actionFeedbackTimer = useRef<number | null>(null);
+  const verificationFeedbackTimer = useRef<number | null>(null);
   const requestStatusesRef = useRef(requestStatuses);
   const activeCustomers = customers.filter((customer) => !customer.served);
   const visibleCustomers = activeCustomers.slice(0, 3);
@@ -226,6 +231,20 @@ export default function CurrentQueueCard({
     }
   }, []);
 
+  const showVerificationFeedback = useCallback(
+    (status: VerificationFeedback) => {
+      if (verificationFeedbackTimer.current !== null) {
+        window.clearTimeout(verificationFeedbackTimer.current);
+      }
+      setVerificationFeedback(status);
+      verificationFeedbackTimer.current = window.setTimeout(() => {
+        setVerificationFeedback(null);
+        verificationFeedbackTimer.current = null;
+      }, 1_600);
+    },
+    [],
+  );
+
   useEffect(() => {
     activeQueueIdsRef.current = activeQueueIds;
   }, [activeQueueIds]);
@@ -234,6 +253,9 @@ export default function CurrentQueueCard({
     () => () => {
       if (actionFeedbackTimer.current !== null) {
         window.clearTimeout(actionFeedbackTimer.current);
+      }
+      if (verificationFeedbackTimer.current !== null) {
+        window.clearTimeout(verificationFeedbackTimer.current);
       }
     },
     [],
@@ -330,13 +352,8 @@ export default function CurrentQueueCard({
             };
             requestStatusesRef.current = nextStatuses;
             setRequestStatuses(nextStatuses);
-            showActionFeedback({
-              type: "success",
-              message:
-                row.status === "approved"
-                  ? "Customer approved service; the queue is complete."
-                  : "Customer cancelled the service request.",
-            });
+            setApprovalDialogOpen(false);
+            showVerificationFeedback(row.status);
           }
           refresh();
         },
@@ -351,7 +368,12 @@ export default function CurrentQueueCard({
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [queueProjectId, refreshRequestStatuses, showActionFeedback, supabase]);
+  }, [
+    queueProjectId,
+    refreshRequestStatuses,
+    showVerificationFeedback,
+    supabase,
+  ]);
 
   const requestCustomerApproval = async (customer: QueueCustomerPreview) => {
     setRequestingQueueId(customer.id);
@@ -799,6 +821,37 @@ export default function CurrentQueueCard({
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {verificationFeedback && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="status"
+            aria-live="polite"
+            className="flex min-h-56 w-full max-w-md flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+              {verificationFeedback === "approved" ? (
+                <Check size={28} />
+              ) : (
+                <X size={25} />
+              )}
+            </span>
+            <p className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+              {verificationFeedback === "approved"
+                ? "Verification successful"
+                : "Request cancelled"}
+            </p>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              {verificationFeedback === "approved"
+                ? "The customer approved service and was moved to queue history."
+                : "The customer cancelled the service request."}
+            </p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              Returning to your queue…
+            </p>
           </section>
         </div>
       )}
