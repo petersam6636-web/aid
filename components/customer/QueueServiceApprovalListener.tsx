@@ -10,10 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
-import {
-  releaseServedQueueCode,
-  removeMutualLinks,
-} from "@/lib/queue/served-cleanup";
+import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { createClient } from "@/lib/supabase/client";
 import { useApp } from "@/lib/useApp";
 import type {
@@ -241,48 +238,14 @@ export default function QueueServiceApprovalListener() {
       });
 
       if (approve) {
-        window.setTimeout(() => {
-          void Promise.all([
-            removeMutualLinks({
-              project_id: prompt.queue.project_id,
-              link_user_id: prompt.request.customer_id,
-            }),
-            releaseServedQueueCode({
-              queue_id: prompt.queue.id,
-              project_id: prompt.queue.project_id,
-              queue_code: prompt.queue.queue_code,
-            }),
-          ])
-            .then(([linkResult, codeResult]) => {
-              if (linkResult.success) {
-                window.dispatchEvent(new Event("buzaid:linked-members-updated"));
-              } else {
-                console.error(
-                  "Could not remove the served customer's business link:",
-                  linkResult.error,
-                );
-              }
-
-              if (codeResult.success) {
-                window.dispatchEvent(
-                  new CustomEvent("buzaid:queue-code-reservations-updated", {
-                    detail: {
-                      projectId: prompt.queue.project_id,
-                      queueCode: prompt.queue.queue_code,
-                    },
-                  }),
-                );
-              } else {
-                console.error(
-                  "Could not release the served queue code:",
-                  codeResult.error,
-                );
-              }
-            })
-            .catch((cleanupError: unknown) => {
-              console.error("Could not clean up the served queue:", cleanupError);
-            });
-        }, 3_000);
+        void cleanupServedQueue({
+          queue_id: prompt.queue.id,
+          project_id: prompt.queue.project_id,
+          queue_code: prompt.queue.queue_code,
+          user_id: prompt.request.customer_id,
+        }).catch((cleanupError: unknown) => {
+          console.error("Could not clean up the served queue:", cleanupError);
+        });
       }
 
       setPrompts((previous) =>

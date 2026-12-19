@@ -10,11 +10,20 @@ type QueueApprovalPayload =
     }
   | {
       action: "manual_serve";
-      queueId: string;
+      queueId?: string;
       customerName: string;
       pin: string;
       queueCode: string;
+      projectId?: string;
     };
+
+export type QueueApprovalResponse = {
+  status: string;
+  queueId?: string;
+  projectId?: string;
+  userId?: string;
+  queueCode?: string;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22,7 +31,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export async function postQueueServiceApproval(
   payload: QueueApprovalPayload,
-): Promise<void> {
+): Promise<QueueApprovalResponse> {
   const response = await fetch("/api/queue-service-approval", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -40,4 +49,20 @@ export async function postQueueServiceApproval(
   if (!isRecord(responseBody) || typeof responseBody.status !== "string") {
     throw new Error("The queue action returned an invalid response.");
   }
+
+  return {
+    status: responseBody.status,
+    ...(typeof responseBody.queueId === "string"
+      ? { queueId: responseBody.queueId }
+      : {}),
+    ...(typeof responseBody.projectId === "string"
+      ? { projectId: responseBody.projectId }
+      : {}),
+    ...(typeof responseBody.userId === "string"
+      ? { userId: responseBody.userId }
+      : {}),
+    ...(typeof responseBody.queueCode === "string"
+      ? { queueCode: responseBody.queueCode }
+      : {}),
+  };
 }

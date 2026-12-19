@@ -72,9 +72,8 @@ export async function releaseServedQueueCode({
 
     const { data: queue, error: queueError } = await supabase
       .from("service_queues")
-      .select("id,project_id,queue_code,served")
+      .select("id,user_id,project_id,queue_code,served")
       .eq("id", queue_id)
-      .eq("user_id", authData.user.id)
       .maybeSingle();
     if (queueError) throw queueError;
     if (
@@ -84,6 +83,18 @@ export async function releaseServedQueueCode({
       queue.queue_code !== queue_code
     ) {
       throw new Error("The served queue entry could not be verified.");
+    }
+
+    if (queue.user_id !== authData.user.id) {
+      const { data: project, error: projectError } = await supabase
+        .from("project")
+        .select("user_id")
+        .eq("id", project_id)
+        .maybeSingle();
+      if (projectError) throw projectError;
+      if (project?.user_id !== authData.user.id) {
+        throw new Error("You cannot release this project's queue code.");
+      }
     }
 
     const { count, error: deleteError } = await supabase
@@ -104,5 +115,48 @@ export async function releaseServedQueueCode({
       deleted_count: 0,
       error: getErrorMessage(error, "Failed to release the served queue code"),
     };
+  }
+}
+
+export async function cleanupServedQueue({
+  queue_id,
+  project_id,
+  queue_code,
+  user_id,
+}: {
+  queue_id: string;
+  project_id: string;
+  queue_code: string;
+  user_id: string;
+}): Promise<void> {
+  const [linkResult, codeResult] = await Promise.all([
+    removeMutualLinks({
+      project_id,
+      link_user_id: user_id,
+    }),
+    releaseServedQueueCode({
+      queue_id,
+      project_id,
+      queue_code,
+    }),
+  ]);
+
+  if (linkResult.success) {
+    window.dispatchEvent(new Event("buzaid:linked-members-updated"));
+  } else {
+    console.error(
+      "Could not remove the served customer's business link:",
+      linkResult.error,
+    );
+  }
+
+  if (codeResult.success) {
+    window.dispatchEvent(
+      new CustomEvent("buzaid:queue-code-reservations-updated", {
+        detail: { projectId: project_id, queueCode: queue_code },
+      }),
+    );
+  } else {
+    console.error("Could not release the served queue code:", codeResult.error);
   }
 }

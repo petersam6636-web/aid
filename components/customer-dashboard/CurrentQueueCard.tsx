@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -10,6 +12,7 @@ import {
   LoaderCircle,
   ShieldCheck,
   Phone,
+  QrCode,
   Send,
   Ticket,
   UserRound,
@@ -19,6 +22,7 @@ import {
 
 import DashboardCard from "./DashboardCard";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
+import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview } from "./types";
@@ -173,8 +177,12 @@ export default function CurrentQueueCard({
   error,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
+  const [serveMethodOpen, setServeMethodOpen] = useState(false);
+  const [manualPickerOpen, setManualPickerOpen] = useState(false);
+  const [qrVerificationUrl, setQrVerificationUrl] = useState<string | null>(null);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
     Record<string, QueueServiceRequestStatus>
@@ -187,19 +195,31 @@ export default function CurrentQueueCard({
   const [manualQueueCode, setManualQueueCode] = useState("");
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualBusy, setManualBusy] = useState(false);
+  const [manualConfirmationOpen, setManualConfirmationOpen] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
   const [verificationFeedback, setVerificationFeedback] =
     useState<VerificationFeedback | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const serveMethodCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const manualPickerCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const qrCloseButtonRef = useRef<HTMLButtonElement>(null);
   const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const manualCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const manualConfirmButtonRef = useRef<HTMLButtonElement>(null);
   const actionFeedbackTimer = useRef<number | null>(null);
   const verificationFeedbackTimer = useRef<number | null>(null);
   const requestStatusesRef = useRef(requestStatuses);
   const activeCustomers = customers.filter((customer) => !customer.served);
   const visibleCustomers = activeCustomers.slice(0, 3);
-  const approvalCustomers = activeCustomers.filter(
-    (customer) => customer.projectId && customer.userMode === "phone",
-  );
+  const approvalCustomers = activeCustomers
+    .filter((customer) => customer.projectId && customer.userMode === "phone")
+    .slice(0, 6);
+  const manualCustomers = activeCustomers
+    .filter(
+      (customer) =>
+        customer.projectId && customer.userMode === "phoneless",
+    )
+    .slice(0, 6);
   const canRequestApproval = approvalCustomers.some(
     (customer) =>
       requestStatuses[customer.id] !== "pending" &&
@@ -262,7 +282,14 @@ export default function CurrentQueueCard({
   );
 
   useEffect(() => {
-    if (!dialogOpen && !approvalDialogOpen) return;
+    if (
+      !dialogOpen &&
+      !serveMethodOpen &&
+      !manualPickerOpen &&
+      !qrVerificationUrl &&
+      !approvalDialogOpen &&
+      !manualCustomer
+    ) return;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -270,6 +297,16 @@ export default function CurrentQueueCard({
       if (dialogOpen) {
         setDialogVisible(true);
         closeButtonRef.current?.focus();
+      } else if (serveMethodOpen) {
+        serveMethodCloseButtonRef.current?.focus();
+      } else if (manualPickerOpen) {
+        manualPickerCloseButtonRef.current?.focus();
+      } else if (qrVerificationUrl) {
+        qrCloseButtonRef.current?.focus();
+      } else if (manualConfirmationOpen) {
+        manualConfirmButtonRef.current?.focus();
+      } else if (manualCustomer) {
+        manualCloseButtonRef.current?.focus();
       } else {
         approvalCloseButtonRef.current?.focus();
       }
@@ -277,7 +314,14 @@ export default function CurrentQueueCard({
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setDialogOpen(false);
+        setServeMethodOpen(false);
+        setManualPickerOpen(false);
+        setQrVerificationUrl(null);
         setApprovalDialogOpen(false);
+        if (!manualBusy) {
+          setManualCustomer(null);
+          setManualConfirmationOpen(false);
+        }
       }
     };
 
@@ -287,7 +331,16 @@ export default function CurrentQueueCard({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [approvalDialogOpen, dialogOpen]);
+  }, [
+    approvalDialogOpen,
+    dialogOpen,
+    manualBusy,
+    manualCustomer,
+    manualConfirmationOpen,
+    manualPickerOpen,
+    qrVerificationUrl,
+    serveMethodOpen,
+  ]);
 
   const openDialog = () => {
     setDialogVisible(false);
@@ -414,31 +467,52 @@ export default function CurrentQueueCard({
     setManualPin("");
     setManualQueueCode("");
     setManualError(null);
+    setManualConfirmationOpen(false);
   };
 
-  const handleManualServe = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleManualServe = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!manualCustomer || manualBusy) return;
+    setManualError(null);
+    setManualConfirmationOpen(true);
+  };
+
+  const confirmManualServe = async () => {
+    if (!manualCustomer || manualBusy) return;
+    const customer = manualCustomer;
     setManualBusy(true);
     setManualError(null);
     try {
-      await postQueueServiceApproval({
+      const result = await postQueueServiceApproval({
         action: "manual_serve",
-        queueId: manualCustomer.id,
+        queueId: customer.id,
         customerName: manualName,
         pin: manualPin,
         queueCode: manualQueueCode,
       });
 
       setManualCustomer(null);
-      showActionFeedback({
-        type: "success",
-        message: `${manualName.trim()} was verified and marked as served.`,
-      });
+      setManualConfirmationOpen(false);
+      showVerificationFeedback("approved");
+      const servedProjectId = customer.projectId ?? result.projectId;
+      const servedUserId = customer.userId ?? result.userId;
+      if (servedProjectId && servedUserId) {
+        void cleanupServedQueue({
+          queue_id: customer.id,
+          project_id: servedProjectId,
+          queue_code: manualQueueCode,
+          user_id: servedUserId,
+        }).catch((cleanupError: unknown) => {
+          console.error("Could not clean up the served queue:", cleanupError);
+        });
+      } else {
+        console.error("Could not clean up the served queue: customer details are incomplete.");
+      }
       setManualPin("");
       setManualQueueCode("");
     } catch (serveError) {
       console.error("Could not verify phoneless queue customer:", serveError);
+      setManualConfirmationOpen(false);
       setManualError(
         serveError instanceof Error
           ? serveError.message
@@ -456,13 +530,13 @@ export default function CurrentQueueCard({
           type="button"
           onClick={() => {
             showActionFeedback(null);
-            setApprovalDialogOpen(true);
+            setServeMethodOpen(true);
           }}
-          disabled={!canRequestApproval || loading}
+          disabled={activeCustomers.length === 0 || loading}
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Send size={14} />
-          Request approval
+          <ShieldCheck size={14} />
+          Request to serve
         </button>
       </div>
       <DashboardCard
@@ -529,6 +603,216 @@ export default function CurrentQueueCard({
           </ol>
         )}
       </DashboardCard>
+
+      {serveMethodOpen && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="serve-method-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <ShieldCheck size={19} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="serve-method-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Choose how to serve
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Select a secure verification method for this queue.
+                </p>
+              </div>
+              <button
+                ref={serveMethodCloseButtonRef}
+                type="button"
+                onClick={() => setServeMethodOpen(false)}
+                aria-label="Close serve method selection"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+            <div className="space-y-2 p-4">
+              <button
+                type="button"
+                disabled={!canRequestApproval}
+                onClick={() => {
+                  setServeMethodOpen(false);
+                  setApprovalDialogOpen(true);
+                }}
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+              >
+                <Send size={17} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                    Request approval
+                  </span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                    Ask a customer to approve service using their PIN.
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={manualCustomers.length === 0}
+                onClick={() => {
+                  setServeMethodOpen(false);
+                  setManualPickerOpen(true);
+                }}
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+              >
+                <ShieldCheck size={17} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                    Manual verification
+                  </span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                    Verify a customer&apos;s name, PIN and queue code.
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={!queueProjectId}
+                onClick={() => {
+                  if (!queueProjectId) return;
+                  setServeMethodOpen(false);
+                  const path = `/qrcode/${encodeURIComponent(queueProjectId)}`;
+                  setQrVerificationUrl(new URL(path, window.location.origin).toString());
+                }}
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+              >
+                <QrCode size={17} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                    QR verification
+                  </span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                    Open the secure project verification page.
+                  </span>
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {manualPickerOpen && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manual-customer-picker-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="manual-customer-picker-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Choose a customer
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Select one of the first six customers for manual verification.
+                </p>
+              </div>
+              <button
+                ref={manualPickerCloseButtonRef}
+                type="button"
+                onClick={() => setManualPickerOpen(false)}
+                aria-label="Close customer selection"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+            <ul className="max-h-[min(60vh,28rem)] space-y-2 overflow-y-auto p-4">
+              {manualCustomers.map((customer, index) => (
+                <li key={customer.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualPickerOpen(false);
+                      openManualServe(customer);
+                    }}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                      {index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {customer.customerName}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {customer.serviceName}
+                      </span>
+                    </span>
+                    <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
+                      Verify
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      )}
+
+      {qrVerificationUrl && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="queue-qr-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <button
+              ref={qrCloseButtonRef}
+              type="button"
+              onClick={() => setQrVerificationUrl(null)}
+              aria-label="Close QR verification"
+              className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <X size={17} />
+            </button>
+            <h2
+              id="queue-qr-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              QR verification
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Scan to open the secure verification page.
+            </p>
+            <div className="mx-auto mt-4 inline-flex rounded-xl bg-white p-3">
+              <QRCodeSVG
+                value={qrVerificationUrl}
+                size={176}
+                bgColor="#FFFFFF"
+                fgColor="#0B1220"
+                level="M"
+              />
+            </div>
+            <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 text-[10px] text-slate-600 dark:bg-[#0B1220] dark:text-slate-300">
+              {qrVerificationUrl}
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push(new URL(qrVerificationUrl).pathname)}
+              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700"
+            >
+              Open verification page
+            </button>
+          </section>
+        </div>
+      )}
 
       {dialogOpen && (
         <div
@@ -719,9 +1003,13 @@ export default function CurrentQueueCard({
                 </p>
               </div>
               <button
+                ref={manualCloseButtonRef}
                 type="button"
                 disabled={manualBusy}
-                onClick={() => setManualCustomer(null)}
+                onClick={() => {
+                  setManualCustomer(null);
+                  setManualConfirmationOpen(false);
+                }}
                 aria-label="Close verification"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
               >
@@ -797,7 +1085,10 @@ export default function CurrentQueueCard({
                 <button
                   type="button"
                   disabled={manualBusy}
-                  onClick={() => setManualCustomer(null)}
+                  onClick={() => {
+                    setManualCustomer(null);
+                    setManualConfirmationOpen(false);
+                  }}
                   className="min-h-10 rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   Cancel
@@ -817,10 +1108,63 @@ export default function CurrentQueueCard({
                   ) : (
                     <ShieldCheck size={15} />
                   )}
-                  Verify and serve
+                  Continue to confirm
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {manualConfirmationOpen && manualCustomer && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="manual-serve-confirm-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <h2
+              id="manual-serve-confirm-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              Serve this customer?
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Confirm that {manualName.trim()} has been verified and served.
+            </p>
+            {manualError && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-200"
+              >
+                {manualError}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                ref={manualConfirmButtonRef}
+                type="button"
+                disabled={manualBusy}
+                onClick={() => setManualConfirmationOpen(false)}
+                className="min-h-10 rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                No, go back
+              </button>
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => void confirmManualServe()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {manualBusy ? (
+                  <LoaderCircle size={15} className="animate-spin" />
+                ) : (
+                  <ShieldCheck size={15} />
+                )}
+                Yes, serve customer
+              </button>
+            </div>
           </section>
         </div>
       )}

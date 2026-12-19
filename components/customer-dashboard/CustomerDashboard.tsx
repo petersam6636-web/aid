@@ -111,7 +111,7 @@ export default function CustomerDashboard({
         <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-12 xl:gap-6">
 
           {/* 01. CURRENT QUEUE */}
-          <div className="mb-6 min-w-0 md:col-span-2 md:order-1 xl:order-none xl:col-span-12">
+          <div className="mb-24 min-w-0 md:col-span-2 md:order-1 xl:order-none xl:col-span-12">
             <CurrentQueueCard
               customers={queueCustomers}
               projectId={businessProjectId}

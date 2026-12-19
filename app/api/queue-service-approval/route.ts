@@ -198,23 +198,42 @@ export async function POST(request: Request) {
 
     if (action === "manual_serve") {
       const queueId = readText(body.queueId);
+      const requestedProjectId = readText(body.projectId);
       const customerName = readText(body.customerName);
       const pin = readText(body.pin);
       const queueCode = readText(body.queueCode);
-      if (!queueId || !customerName || !pin || !queueCode) {
+      if ((!queueId && !requestedProjectId) || !customerName || !pin || !queueCode) {
         return jsonError("Enter the customer's name, PIN and queue code.", 400);
       }
       if (!/^\d{6}$/.test(pin) || !/^\d{6}$/.test(queueCode)) {
         return jsonError("The PIN and queue code must be 6 digits.", 400);
       }
 
-      const { data: queue, error: queueError } = await supabase
-        .from("service_queues")
-        .select("id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
-        .eq("id", queueId)
-        .maybeSingle();
+      const queueResult = queueId
+        ? await supabase
+          .from("service_queues")
+          .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
+          .eq("id", queueId)
+          .maybeSingle()
+        : requestedProjectId
+          ? await supabase
+          .from("service_queues")
+          .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
+          .eq("project_id", requestedProjectId)
+          .eq("queue_code", queueCode)
+          .eq("served", false)
+          .eq("cancelled", false)
+          .maybeSingle()
+          : null;
+      if (!queueResult) {
+        return jsonError("Queue entry or project is required.", 400);
+      }
+      const { data: queue, error: queueError } = queueResult;
       if (queueError) throw queueError;
       if (!queue) return jsonError("Queue entry could not be found.", 404);
+      if (requestedProjectId && queue.project_id !== requestedProjectId) {
+        return jsonError("This queue entry belongs to a different business.", 403);
+      }
 
       const { data: project, error: projectError } = await supabase
         .from("project")
@@ -249,7 +268,13 @@ export async function POST(request: Request) {
         return jsonError("This queue entry is no longer active.", 409);
       }
 
-      return NextResponse.json({ status: "served" });
+      return NextResponse.json({
+        status: "served",
+        queueId: queue.id,
+        projectId: queue.project_id,
+        userId: queue.user_id,
+        queueCode: queue.queue_code,
+      });
     }
 
     return jsonError("Unknown queue approval action.", 400);
