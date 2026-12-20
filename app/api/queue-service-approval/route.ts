@@ -318,7 +318,7 @@ export async function POST(request: Request) {
       if (project?.user_id !== user.id) {
         return jsonError("You cannot manage this queue.", 403);
       }
-      if (queue.userMode !== "phone") {
+      if (!queue.user_id || queue.userMode !== "phone") {
         return jsonError("This customer needs in-person verification.", 400);
       }
       if (queue.served || queue.cancelled) {

@@ -240,7 +240,7 @@ export async function getProjectMembers(
       { serviceId: string; queueName: string }
     >();
     (queuesResult.data ?? []).forEach((queue) => {
-      if (!latestQueueByUser.has(queue.user_id)) {
+      if (queue.user_id && !latestQueueByUser.has(queue.user_id)) {
         latestQueueByUser.set(queue.user_id, {
           serviceId: queue.service_id,
           queueName: queue.name,
