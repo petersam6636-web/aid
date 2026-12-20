@@ -1,26 +1,29 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
-import { postQueueServiceApproval } from "@/lib/queue/approval";
+import { createClient } from "@/lib/supabase/client";
+import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
+import { verifyQueuePin } from "@/lib/queue/verify-pin";
+
+function normalizeName(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
 
 export default function QRCodeServeForm({
   projectId,
-  queueId,
 }: {
   projectId: string;
-  queueId: string;
 }) {
   const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
   const [customerName, setCustomerName] = useState("");
   const [pin, setPin] = useState("");
   const [queueCode, setQueueCode] = useState("");
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(
-    queueId ? null : "This QR link is missing its queue entry. Scan the business QR code again.",
-  );
+  const [error, setError] = useState<string | null>(null);
   const [served, setServed] = useState(false);
 
   const confirmServe = async () => {
@@ -28,20 +31,64 @@ export default function QRCodeServeForm({
     setBusy(true);
     setError(null);
     try {
-      const result = await postQueueServiceApproval({
-        action: "qr_guest_serve",
-        queueId,
-        projectId,
-        customerName,
-        pin,
-        queueCode,
-      });
-      if (result.status !== "served") {
-        throw new Error("The queue service could not be confirmed.");
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) {
+        throw new Error("Sign in with the business owner account to verify this queue.");
       }
+
+      const { data: project, error: projectError } = await supabase
+        .from("project")
+        .select("user_id")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (projectError) throw projectError;
+      if (!project || project.user_id !== authData.user.id) {
+        throw new Error("Sign in with this business owner account to verify the queue.");
+      }
+
+      const { data: queue, error: queueError } = await supabase
+        .from("service_queues")
+        .select("id,user_id,name,project_id,queue_code,pin_hash,served,cancelled")
+        .eq("project_id", projectId)
+        .eq("queue_code", queueCode)
+        .eq("served", false)
+        .eq("cancelled", false)
+        .maybeSingle();
+      if (queueError) throw queueError;
+      if (
+        !queue ||
+        normalizeName(queue.name) !== normalizeName(customerName) ||
+        !(await verifyQueuePin(pin, queue.pin_hash))
+      ) {
+        throw new Error("The name, PIN or queue code does not match an active queue.");
+      }
+
+      const { data: updatedQueue, error: updateError } = await supabase
+        .from("service_queues")
+        .update({ served: true, served_at: new Date().toISOString() })
+        .eq("id", queue.id)
+        .eq("project_id", projectId)
+        .eq("served", false)
+        .eq("cancelled", false)
+        .select("id")
+        .maybeSingle();
+      if (updateError) throw updateError;
+      if (!updatedQueue) {
+        throw new Error("This queue entry is no longer active.");
+      }
+
+      void cleanupServedQueue({
+        queue_id: queue.id,
+        project_id: projectId,
+        queue_code: queue.queue_code,
+        user_id: queue.user_id,
+      }).catch((cleanupError: unknown) => {
+        console.error("Could not clean up the served QR queue:", cleanupError);
+      });
       setConfirmationOpen(false);
       setServed(true);
-      window.setTimeout(() => router.replace("/home"), 1_600);
+      window.setTimeout(() => router.replace("/user/queue"), 1_600);
     } catch (serveError) {
       console.error("Could not verify and serve the customer:", serveError);
       setConfirmationOpen(false);
@@ -87,7 +134,8 @@ export default function QRCodeServeForm({
                 QR queue verification
               </h1>
               <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                Verify the customer&apos;s name, 6-digit PIN and queue code.
+                Sign in as the business owner, then verify the customer&apos;s name,
+                6-digit PIN and queue code.
               </p>
             </div>
           </div>
@@ -164,7 +212,6 @@ export default function QRCodeServeForm({
               type="submit"
               disabled={
                 busy ||
-                !queueId ||
                 !customerName.trim() ||
                 pin.length !== 6 ||
                 queueCode.length !== 6

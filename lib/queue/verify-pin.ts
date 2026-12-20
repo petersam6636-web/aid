@@ -1,5 +1,3 @@
-import "server-only";
-
 function decodeHex(value: string): Uint8Array | null {
   if (!/^(?:[0-9a-f]{2})+$/i.test(value)) return null;
   const bytes = new Uint8Array(value.length / 2);

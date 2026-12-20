@@ -22,6 +22,8 @@ import {
 
 import DashboardCard from "./DashboardCard";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
+import { generateSixDigitCode } from "@/lib/queue/code";
+import { hashQueuePin } from "@/lib/queue/pin";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
@@ -183,7 +185,6 @@ export default function CurrentQueueCard({
   const [dialogVisible, setDialogVisible] = useState(false);
   const [serveMethodOpen, setServeMethodOpen] = useState(false);
   const [manualPickerOpen, setManualPickerOpen] = useState(false);
-  const [qrPickerOpen, setQrPickerOpen] = useState(false);
   const [qrVerificationUrl, setQrVerificationUrl] = useState<string | null>(null);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
@@ -215,7 +216,6 @@ export default function CurrentQueueCard({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const serveMethodCloseButtonRef = useRef<HTMLButtonElement>(null);
   const manualPickerCloseButtonRef = useRef<HTMLButtonElement>(null);
-  const qrPickerCloseButtonRef = useRef<HTMLButtonElement>(null);
   const qrCloseButtonRef = useRef<HTMLButtonElement>(null);
   const approvalCloseButtonRef = useRef<HTMLButtonElement>(null);
   const manualCloseButtonRef = useRef<HTMLButtonElement>(null);
@@ -233,9 +233,6 @@ export default function CurrentQueueCard({
       (customer) =>
         customer.projectId && customer.userMode === "phoneless",
     )
-    .slice(0, 6);
-  const qrCustomers = activeCustomers
-    .filter((customer) => customer.projectId || dashboardProjectId)
     .slice(0, 6);
   const canRequestApproval = approvalCustomers.some(
     (customer) =>
@@ -303,7 +300,6 @@ export default function CurrentQueueCard({
       !dialogOpen &&
       !serveMethodOpen &&
       !manualPickerOpen &&
-      !qrPickerOpen &&
       !qrVerificationUrl &&
       !approvalDialogOpen &&
       !manualCustomer
@@ -319,8 +315,6 @@ export default function CurrentQueueCard({
         serveMethodCloseButtonRef.current?.focus();
       } else if (manualPickerOpen) {
         manualPickerCloseButtonRef.current?.focus();
-      } else if (qrPickerOpen) {
-        qrPickerCloseButtonRef.current?.focus();
       } else if (qrVerificationUrl) {
         qrCloseButtonRef.current?.focus();
       } else if (manualConfirmationOpen) {
@@ -336,7 +330,6 @@ export default function CurrentQueueCard({
         setDialogOpen(false);
         setServeMethodOpen(false);
         setManualPickerOpen(false);
-        setQrPickerOpen(false);
         setQrVerificationUrl(null);
         setApprovalDialogOpen(false);
         if (!manualBusy) {
@@ -359,7 +352,6 @@ export default function CurrentQueueCard({
     manualCustomer,
     manualConfirmationOpen,
     manualPickerOpen,
-    qrPickerOpen,
     qrVerificationUrl,
     serveMethodOpen,
   ]);
@@ -505,22 +497,66 @@ export default function CurrentQueueCard({
         throw new Error("Choose a service for this customer.");
       }
 
-      const result = await postQueueServiceApproval({
-        action: "manual_add_customer",
-        projectId: dashboardProjectId,
-        serviceId: selectedService.id,
-        customerName: addCustomerName.trim(),
-        pin: addCustomerPin,
-      });
-      if (result.status !== "added" || !result.queueCode) {
-        throw new Error("The customer could not be added to the queue.");
+      const pinHash = await hashQueuePin(addCustomerPin);
+      let queueCode: string | null = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidateCode = generateSixDigitCode();
+        const { error: reserveError } = await supabase
+          .from("queue_code")
+          .insert({
+            project_id: dashboardProjectId,
+            queue_code: candidateCode,
+          });
+        if (reserveError?.code === "23505") continue;
+        if (reserveError) throw reserveError;
+
+        const { error: insertError } = await supabase
+          .from("service_queues")
+          .insert({
+            user_id: null,
+            name: addCustomerName.trim(),
+            project_id: dashboardProjectId,
+            service_id: selectedService.id,
+            queue_code: candidateCode,
+            pin_hash: pinHash,
+            userMode: "phoneless",
+            served: false,
+            cancelled: false,
+          });
+        if (!insertError) {
+          queueCode = candidateCode;
+          break;
+        }
+
+        const { error: releaseError } = await supabase
+          .from("queue_code")
+          .delete()
+          .eq("project_id", dashboardProjectId)
+          .eq("queue_code", candidateCode);
+        if (releaseError) {
+          console.error("Could not release an unused queue code:", releaseError);
+          throw new Error("The unused queue code could not be released.");
+        }
+        if (insertError.code === "23505") continue;
+        throw insertError;
+      }
+
+      if (!queueCode) {
+        throw new Error(
+          "A unique queue code could not be generated. Please retry.",
+        );
       }
 
       setAddedCustomer({
         name: addCustomerName.trim(),
         serviceName: selectedService.name,
-        queueCode: result.queueCode,
+        queueCode,
       });
+      window.dispatchEvent(
+        new CustomEvent("buzaid:queue-code-reservations-updated", {
+          detail: { projectId: dashboardProjectId, queueCode },
+        }),
+      );
       setAddCustomerOpen(false);
       setAddCustomerName("");
       setAddCustomerPin("");
@@ -930,10 +966,14 @@ export default function CurrentQueueCard({
               </button>
               <button
                 type="button"
-                disabled={qrCustomers.length === 0}
+                disabled={!queueProjectId}
                 onClick={() => {
                   setServeMethodOpen(false);
-                  setQrPickerOpen(true);
+                  if (!queueProjectId) return;
+                  const path = `/qrcode/${encodeURIComponent(queueProjectId)}`;
+                  setQrVerificationUrl(
+                    new URL(path, window.location.origin).toString(),
+                  );
                 }}
                 className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
               >
@@ -943,7 +983,7 @@ export default function CurrentQueueCard({
                     QR verification
                   </span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400">
-                    Select the customer for this one-time verification code.
+                    Use the business QR; the customer enters their credentials.
                   </span>
                 </span>
               </button>
@@ -1015,74 +1055,6 @@ export default function CurrentQueueCard({
         </div>
       )}
 
-      {qrPickerOpen && (
-        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="qr-customer-picker-title"
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
-          >
-            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
-              <div className="min-w-0 flex-1">
-                <h2
-                  id="qr-customer-picker-title"
-                  className="font-bold text-slate-900 dark:text-white"
-                >
-                  Choose a customer
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  The QR code will be linked to this queue entry.
-                </p>
-              </div>
-              <button
-                ref={qrPickerCloseButtonRef}
-                type="button"
-                onClick={() => setQrPickerOpen(false)}
-                aria-label="Close QR customer selection"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <X size={17} />
-              </button>
-            </header>
-            <ul className="max-h-[min(60vh,28rem)] space-y-2 overflow-y-auto p-4">
-              {qrCustomers.map((customer, index) => (
-                <li key={customer.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const projectId = customer.projectId ?? queueProjectId;
-                      if (!projectId) return;
-                      const path = `/qrcode/${encodeURIComponent(projectId)}?id=${encodeURIComponent(customer.id)}`;
-                      setQrPickerOpen(false);
-                      setQrVerificationUrl(
-                        new URL(path, window.location.origin).toString(),
-                      );
-                    }}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50/60 dark:border-slate-700 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/5"
-                  >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {customer.customerName}
-                      </span>
-                      <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
-                        {customer.serviceName}
-                      </span>
-                    </span>
-                    <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-                      Select
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </div>
-      )}
-
       {qrVerificationUrl && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
           <section
@@ -1107,7 +1079,7 @@ export default function CurrentQueueCard({
               QR verification
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Scan to open the secure verification page.
+              Scan while signed in as the business owner to verify a queue entry.
             </p>
             <div className="mx-auto mt-4 inline-flex rounded-xl bg-white p-3">
               <QRCodeSVG
