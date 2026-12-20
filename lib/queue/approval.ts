@@ -17,6 +17,13 @@ type QueueApprovalPayload =
       projectId?: string;
     }
   | {
+      action: "manual_add_customer";
+      projectId: string;
+      serviceId: string;
+      customerName: string;
+      pin: string;
+    }
+  | {
       action: "qr_guest_serve";
       queueId: string;
       projectId: string;

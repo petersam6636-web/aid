@@ -9,6 +9,7 @@ import {
   Check,
   Clock3,
   LoaderCircle,
+  Plus,
   ShieldCheck,
   Phone,
   QrCode,
@@ -24,10 +25,11 @@ import { postQueueServiceApproval } from "@/lib/queue/approval";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
-import type { QueueCustomerPreview } from "./types";
+import type { QueueCustomerPreview, QueueServiceOption } from "./types";
 
 type Props = {
   customers: QueueCustomerPreview[];
+  services: QueueServiceOption[];
   projectId: string | null;
   loading: boolean;
   error: string | null;
@@ -171,6 +173,7 @@ function QueueCustomerRow({
 
 export default function CurrentQueueCard({
   customers,
+  services,
   projectId: dashboardProjectId,
   loading,
   error,
@@ -195,6 +198,17 @@ export default function CurrentQueueCard({
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualBusy, setManualBusy] = useState(false);
   const [manualConfirmationOpen, setManualConfirmationOpen] = useState(false);
+  const [addCustomerOpen, setAddCustomerOpen] = useState(false);
+  const [addCustomerName, setAddCustomerName] = useState("");
+  const [addCustomerPin, setAddCustomerPin] = useState("");
+  const [addCustomerServiceId, setAddCustomerServiceId] = useState("");
+  const [addCustomerBusy, setAddCustomerBusy] = useState(false);
+  const [addCustomerError, setAddCustomerError] = useState<string | null>(null);
+  const [addedCustomer, setAddedCustomer] = useState<{
+    name: string;
+    serviceName: string;
+    queueCode: string;
+  } | null>(null);
   const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
   const [verificationFeedback, setVerificationFeedback] =
     useState<VerificationFeedback | null>(null);
@@ -478,6 +492,51 @@ export default function CurrentQueueCard({
     setManualConfirmationOpen(false);
   };
 
+  const handleAddCustomer = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (addCustomerBusy || !dashboardProjectId) return;
+    setAddCustomerBusy(true);
+    setAddCustomerError(null);
+    try {
+      const selectedService = services.find(
+        (service) => service.id === addCustomerServiceId,
+      );
+      if (!selectedService) {
+        throw new Error("Choose a service for this customer.");
+      }
+
+      const result = await postQueueServiceApproval({
+        action: "manual_add_customer",
+        projectId: dashboardProjectId,
+        serviceId: selectedService.id,
+        customerName: addCustomerName.trim(),
+        pin: addCustomerPin,
+      });
+      if (result.status !== "added" || !result.queueCode) {
+        throw new Error("The customer could not be added to the queue.");
+      }
+
+      setAddedCustomer({
+        name: addCustomerName.trim(),
+        serviceName: selectedService.name,
+        queueCode: result.queueCode,
+      });
+      setAddCustomerOpen(false);
+      setAddCustomerName("");
+      setAddCustomerPin("");
+      setAddCustomerServiceId("");
+    } catch (addError) {
+      console.error("Could not add a walk-in customer:", addError);
+      setAddCustomerError(
+        addError instanceof Error
+          ? addError.message
+          : "The customer could not be added to the queue.",
+      );
+    } finally {
+      setAddCustomerBusy(false);
+    }
+  };
+
   const handleManualServe = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!manualCustomer || manualBusy) return;
@@ -503,8 +562,8 @@ export default function CurrentQueueCard({
       setManualConfirmationOpen(false);
       showVerificationFeedback("approved");
       const servedProjectId = customer.projectId ?? result.projectId;
-      const servedUserId = customer.userId ?? result.userId;
-      if (servedProjectId && servedUserId) {
+      const servedUserId = customer.userId ?? result.userId ?? null;
+      if (servedProjectId) {
         void cleanupServedQueue({
           queue_id: customer.id,
           project_id: servedProjectId,
@@ -533,7 +592,22 @@ export default function CurrentQueueCard({
 
   return (
     <>
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setAddCustomerError(null);
+            setAddCustomerServiceId(services[0]?.id ?? "");
+            setAddCustomerOpen(true);
+          }}
+          disabled={
+            !dashboardProjectId || services.length === 0 || loading
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-500/30 dark:bg-[#101827] dark:text-blue-300 dark:hover:bg-blue-500/10"
+        >
+          <Plus size={14} />
+          Add customer
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -611,6 +685,176 @@ export default function CurrentQueueCard({
           </ol>
         )}
       </DashboardCard>
+
+      {addCustomerOpen && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-walk-in-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                <UserRound size={19} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="add-walk-in-title"
+                  className="font-bold text-slate-900 dark:text-white"
+                >
+                  Add walk-in customer
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Create a phoneless queue entry for manual verification.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={addCustomerBusy}
+                onClick={() => setAddCustomerOpen(false)}
+                aria-label="Close add customer form"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X size={17} />
+              </button>
+            </header>
+            <form onSubmit={handleAddCustomer} className="space-y-4 p-4">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Customer name
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  maxLength={100}
+                  required
+                  value={addCustomerName}
+                  onChange={(event) => setAddCustomerName(event.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Service
+                </span>
+                <select
+                  required
+                  value={addCustomerServiceId}
+                  onChange={(event) =>
+                    setAddCustomerServiceId(event.target.value)
+                  }
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                >
+                  <option value="" disabled>
+                    Choose a service
+                  </option>
+                  {services.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  6-digit PIN
+                </span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  value={addCustomerPin}
+                  onChange={(event) =>
+                    setAddCustomerPin(
+                      event.target.value.replace(/\D/g, "").slice(0, 6),
+                    )
+                  }
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+              {addCustomerError && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-xs leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                >
+                  <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                  {addCustomerError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={addCustomerBusy}
+                  onClick={() => setAddCustomerOpen(false)}
+                  className="min-h-10 rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    addCustomerBusy ||
+                    !addCustomerName.trim() ||
+                    addCustomerPin.length !== 6 ||
+                    !addCustomerServiceId
+                  }
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {addCustomerBusy ? (
+                    <LoaderCircle size={15} className="animate-spin" />
+                  ) : (
+                    <Plus size={15} />
+                  )}
+                  Add to queue
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {addedCustomer && (
+        <div className="fixed inset-0 z-[106] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="status"
+            aria-live="polite"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300">
+              <Check size={27} />
+            </span>
+            <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
+              Customer added
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              {addedCustomer.name} · {addedCustomer.serviceName}
+            </p>
+            <div className="mt-4 rounded-xl bg-blue-50 px-4 py-3 dark:bg-blue-500/10">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                Queue code
+              </p>
+              <p className="mt-1 font-mono text-3xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
+                {addedCustomer.queueCode}
+              </p>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">
+              Keep this code and PIN for manual verification when the customer
+              is served.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAddedCustomer(null)}
+              className="mt-5 min-h-10 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700"
+            >
+              Done
+            </button>
+          </section>
+        </div>
+      )}
 
       {serveMethodOpen && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">

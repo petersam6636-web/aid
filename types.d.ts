@@ -355,7 +355,7 @@ export type SavedBusinessesRow = {
 
 export type ServiceQueuesRow = {
   id: string;
-  user_id: string;
+  user_id: string | null;
   name: string;
   project_id: string;
   service_id: string;

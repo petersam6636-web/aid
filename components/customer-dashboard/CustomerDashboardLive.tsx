@@ -18,6 +18,7 @@ import type {
   QueueActivityPoint,
   QueueCardData,
   QueueCustomerPreview,
+  QueueServiceOption,
   QueueStatusCounts,
   SavedBusinessPreview,
 } from "./types";
@@ -434,6 +435,7 @@ async function loadDashboardData(
       name: profileName,
       photo: roleResult.data?.photo ?? null,
     },
+    businessServices: [],
     isBusinessOwner: Boolean(projectId),
     businessName: projectId
       ? businessById.get(projectId)?.business_name ?? null
@@ -466,6 +468,7 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
 
   return {
     profile: { name: "Jordan Mensah", photo: null },
+    businessServices: [],
     currentQueue: {
       id: "preview-current-queue",
       queueCode: "Q-028",
@@ -760,7 +763,9 @@ export default function CustomerDashboardLive() {
           new Date(right.created_at).getTime(),
       )
       .map((person) => {
-        const customer = customerById.get(person.user_id);
+        const customer = person.user_id
+          ? customerById.get(person.user_id)
+          : undefined;
         const status: QueueCustomerPreview["status"] = person.called_at
           ? "called"
           : "waiting";
@@ -768,9 +773,16 @@ export default function CustomerDashboardLive() {
           id: person.id,
           userId: person.user_id,
           projectId: person.project_id,
-          customerName: customer?.user_name || person.name || "Customer",
-          photoUrl: customer?.photo ?? null,
-          phoneNumber: customer?.phone_number ?? null,
+          customerName:
+            person.userMode === "phoneless"
+              ? person.name || "Customer"
+              : customer?.user_name || person.name || "Customer",
+          photoUrl:
+            person.userMode === "phoneless" ? null : customer?.photo ?? null,
+          phoneNumber:
+            person.userMode === "phoneless"
+              ? null
+              : customer?.phone_number ?? null,
           userMode: person.userMode,
           serviceName: serviceById.get(person.service_id) ?? "Service",
           joinedAt: person.created_at,
@@ -1132,6 +1144,14 @@ export default function CustomerDashboardLive() {
       <CustomerDashboard
         {...dashboard}
         inboxHref={inboxHref}
+        businessServices={
+          isBusinessDashboard
+            ? services.data.map((service): QueueServiceOption => ({
+                id: service.id,
+                name: service.service_name,
+              }))
+            : []
+        }
         queueCustomers={previewMode ? dashboard.queueCustomers : queueCustomers}
         queueCustomersLoading={previewMode ? false : queueCustomersLoading}
         queueCustomersError={previewMode ? null : queueCustomersError}

@@ -300,7 +300,11 @@ export function UserWorkspaceProvider({
         if (peopleErrorRef.current) throw new Error(peopleErrorRef.current);
 
         const customerIds = [
-          ...new Set(peopleDataRef.current.map((person) => person.user_id)),
+          ...new Set(
+            peopleDataRef.current
+              .map((person) => person.user_id)
+              .filter((userId): userId is string => Boolean(userId)),
+          ),
         ];
         if (customerIds.length === 0) {
           customersLoadedRef.current = true;

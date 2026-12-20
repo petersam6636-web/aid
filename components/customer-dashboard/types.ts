@@ -24,7 +24,7 @@ export type QueueCardData = {
 
 export type QueueCustomerPreview = {
   id: string;
-  userId?: string;
+  userId?: string | null;
   projectId?: string;
   customerName: string;
   photoUrl: string | null;
@@ -34,6 +34,11 @@ export type QueueCustomerPreview = {
   joinedAt: string;
   served: boolean;
   status: "waiting" | "called";
+};
+
+export type QueueServiceOption = {
+  id: string;
+  name: string;
 };
 
 export type QueueActivityPoint = {
@@ -104,6 +109,7 @@ export type CustomerDashboardProps = {
   isBusinessOwner: boolean;
   businessName: string | null;
   businessProjectId: string | null;
+  businessServices: QueueServiceOption[];
 
   currentQueue: QueueCardData | null;
 

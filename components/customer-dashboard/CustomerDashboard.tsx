@@ -30,6 +30,7 @@ export default function CustomerDashboard({
   isBusinessOwner,
   businessName,
   businessProjectId,
+  businessServices,
   activeQueues,
   completedQueues,
   servedQueueHistory,
@@ -114,6 +115,7 @@ export default function CustomerDashboard({
           <div className="mb-8 min-w-0 md:col-span-2 md:order-1 xl:order-none xl:col-span-12">
             <CurrentQueueCard
               customers={queueCustomers}
+              services={businessServices}
               projectId={businessProjectId}
               loading={queueCustomersLoading}
               error={queueCustomersError}

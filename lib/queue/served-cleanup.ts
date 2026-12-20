@@ -127,13 +127,19 @@ export async function cleanupServedQueue({
   queue_id: string;
   project_id: string;
   queue_code: string;
-  user_id: string;
+  user_id?: string | null;
 }): Promise<void> {
   const [linkResult, codeResult] = await Promise.all([
-    removeMutualLinks({
-      project_id,
-      link_user_id: user_id,
-    }),
+    user_id
+      ? removeMutualLinks({
+          project_id,
+          link_user_id: user_id,
+        })
+      : Promise.resolve({
+          success: true,
+          deleted_count: 0,
+          error: null,
+        }),
     releaseServedQueueCode({
       queue_id,
       project_id,
