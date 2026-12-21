@@ -148,8 +148,6 @@ export default function RegisterPage() {
       );
     } finally {
       setLoading(false);
-      setCaptchaToken(null);
-      captchaRef.current?.reset();
     }
   }
 
