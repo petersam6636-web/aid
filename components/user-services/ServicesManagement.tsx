@@ -25,6 +25,11 @@ import {
 } from "lucide-react";
 
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
+import {
+  deleteCloudinaryAssets,
+  uploadToCloudinary,
+  type CloudinaryAsset,
+} from "@/lib/cloudinary/client";
 import { createClient } from "@/lib/supabase/client";
 import type { Service, ServiceSub } from "@/types";
 
@@ -645,7 +650,10 @@ export default function ServicesManagement() {
     return true;
   };
 
-  const uploadImage = async (file: File | null, uploadedPaths: string[]) => {
+  const uploadImage = async (
+    file: File | null,
+    uploadedAssets: CloudinaryAsset[],
+  ) => {
     if (!file) return null;
     if (!imageExtensions[file.type] || file.size > 5 * 1024 * 1024) {
       throw new Error("Choose a JPG, PNG or WebP image smaller than 5 MB.");
@@ -654,22 +662,12 @@ export default function ServicesManagement() {
       throw new Error("Could not verify the business owner for image upload.");
     }
 
-    const path = `${project.data.user_id}/services/${crypto.randomUUID()}.${imageExtensions[file.type]}`;
-    const { error } = await supabase.storage
-      .from("attachments")
-      .upload(path, file, {
-        cacheControl: "3600",
-        contentType: file.type,
-        upsert: false,
-      });
-
-    if (error) {
-      throw new Error(`Could not upload ${file.name}: ${error.message}`);
+    const asset = await uploadToCloudinary(file, "service-image");
+    uploadedAssets.push(asset);
+    if (!asset.secureUrl) {
+      throw new Error(`Cloudinary did not return a URL for ${file.name}.`);
     }
-
-    uploadedPaths.push(path);
-    const { data } = supabase.storage.from("attachments").getPublicUrl(path);
-    return data.publicUrl;
+    return asset.secureUrl;
   };
 
   const addServiceOption = async (event: FormEvent<HTMLFormElement>) => {
@@ -697,10 +695,10 @@ export default function ServicesManagement() {
 
     setIsSavingOption(true);
     setOptionError("");
-    const uploadedPaths: string[] = [];
+    const uploadedAssets: CloudinaryAsset[] = [];
 
     try {
-      const imageUrl = await uploadImage(optionDraft.image, uploadedPaths);
+      const imageUrl = await uploadImage(optionDraft.image, uploadedAssets);
       const { error } = await supabase.from("service_sub").insert({
         service_id: optionService.id,
         name,
@@ -718,18 +716,21 @@ export default function ServicesManagement() {
       setReloadKey((current) => current + 1);
     } catch (error) {
       const originalMessage = getErrorMessage(error);
-      if (uploadedPaths.length > 0) {
-        const { error: cleanupError } = await supabase.storage
-          .from("attachments")
-          .remove(uploadedPaths);
-        setOptionError(
-          cleanupError
-            ? `${originalMessage} The uploaded image could not be removed: ${cleanupError.message}`
-            : originalMessage,
-        );
-      } else {
-        setOptionError(originalMessage);
+      if (uploadedAssets.length > 0) {
+        try {
+          await deleteCloudinaryAssets(uploadedAssets);
+        } catch (cleanupError) {
+          setOptionError(
+            `${originalMessage} The uploaded image could not be removed: ${
+              cleanupError instanceof Error
+                ? cleanupError.message
+                : "Unknown cleanup error."
+            }`,
+          );
+          return;
+        }
       }
+      setOptionError(originalMessage);
     } finally {
       setIsSavingOption(false);
     }
@@ -744,15 +745,15 @@ export default function ServicesManagement() {
 
     setIsSaving(true);
     setFormError("");
-    const uploadedPaths: string[] = [];
+    const uploadedAssets: CloudinaryAsset[] = [];
     let createdServiceId: string | null = null;
 
     try {
-      const serviceImageUrl = await uploadImage(draft.image, uploadedPaths);
+      const serviceImageUrl = await uploadImage(draft.image, uploadedAssets);
       const optionRows = [];
 
       for (const option of draft.options) {
-        const imageUrl = await uploadImage(option.image, uploadedPaths);
+        const imageUrl = await uploadImage(option.image, uploadedAssets);
         optionRows.push({
           name: option.name.trim(),
           description: option.description.trim() || null,
@@ -817,12 +818,17 @@ export default function ServicesManagement() {
         }
       }
 
-      if (uploadedPaths.length > 0) {
-        const { error: storageError } = await supabase.storage
-          .from("attachments")
-          .remove(uploadedPaths);
-        if (storageError) {
-          cleanupErrors.push(`Could not remove uploaded images: ${storageError.message}`);
+      if (uploadedAssets.length > 0) {
+        try {
+          await deleteCloudinaryAssets(uploadedAssets);
+        } catch (cleanupError) {
+          cleanupErrors.push(
+            `Could not remove uploaded images: ${
+              cleanupError instanceof Error
+                ? cleanupError.message
+                : "Unknown cleanup error."
+            }`,
+          );
         }
       }
 

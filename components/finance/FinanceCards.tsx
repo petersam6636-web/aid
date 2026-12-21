@@ -37,6 +37,12 @@ import {
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import {
+  deleteCloudinaryAssets,
+  getPrivateCloudinaryUrl,
+  uploadToCloudinary,
+  type CloudinaryAsset,
+} from "@/lib/cloudinary/client";
 
 import {
   calculateFinance,
@@ -1451,11 +1457,17 @@ function CustomerDebtRow({
     setGhanaCardLoading(true);
     setGhanaCardError("");
     try {
-      const { data, error: signedUrlError } = await supabase.storage
-        .from(privateDebtDocumentBucket)
-        .createSignedUrl(debt.ghana_card_image, 60);
-      if (signedUrlError) throw signedUrlError;
-      setGhanaCardUrl(data.signedUrl);
+      if (debt.ghana_card_image.startsWith("buzaid/")) {
+        setGhanaCardUrl(
+          await getPrivateCloudinaryUrl(debt.ghana_card_image),
+        );
+      } else {
+        const { data, error: signedUrlError } = await supabase.storage
+          .from(privateDebtDocumentBucket)
+          .createSignedUrl(debt.ghana_card_image, 60);
+        if (signedUrlError) throw signedUrlError;
+        setGhanaCardUrl(data.signedUrl);
+      }
     } catch (viewError) {
       console.error("Could not open the private Ghana Card image:", viewError);
       setGhanaCardError(
@@ -2068,7 +2080,7 @@ export function CreateDebtDialog({
     }
 
     setLoading(true);
-    const uploadedFiles: Array<{ bucket: string; path: string }> = [];
+    const uploadedFiles: CloudinaryAsset[] = [];
     let preserveUploadedFiles = false;
 
     try {
@@ -2080,38 +2092,20 @@ export function CreateDebtDialog({
         throw new Error("Please sign in again.");
       }
 
-      const uploadDebtImage = async (
-        file: File,
-        bucket: string,
-        path: string,
-      ) => {
-        const { error: uploadError } = await supabase.storage
-          .from(bucket)
-          .upload(path, file, {
-            cacheControl: "3600",
-            contentType: file.type,
-            upsert: false,
-          });
-        if (uploadError) {
-          throw new Error(`Could not upload ${file.name}: ${uploadError.message}`);
-        }
-        uploadedFiles.push({ bucket, path });
-      };
-
-      const imagePath = `${auth.user.id}/debts/${crypto.randomUUID()}.${debtImageExtensions[imageFile.type]}`;
-      await uploadDebtImage(imageFile, "attachments", imagePath);
-      const { data: publicImage } = supabase.storage
-        .from("attachments")
-        .getPublicUrl(imagePath);
+      const publicImage = await uploadToCloudinary(imageFile, "debt-image");
+      uploadedFiles.push(publicImage);
+      if (!publicImage.secureUrl) {
+        throw new Error("Cloudinary did not return a debt image URL.");
+      }
 
       let ghanaCardPath: string | null = null;
       if (ghanaCardFile) {
-        ghanaCardPath = `${auth.user.id}/${projectId}/${crypto.randomUUID()}.${debtImageExtensions[ghanaCardFile.type]}`;
-        await uploadDebtImage(
+        const privateImage = await uploadToCloudinary(
           ghanaCardFile,
-          privateDebtDocumentBucket,
-          ghanaCardPath,
+          "ghana-card",
         );
+        uploadedFiles.push(privateImage);
+        ghanaCardPath = privateImage.publicId;
       }
 
       // Record the credit sale as a sale.
@@ -2123,7 +2117,7 @@ export function CreateDebtDialog({
           phone_number: phone.trim() || null,
           amount: value,
           amount_paid: 0,
-          image_url: publicImage.publicUrl,
+          image_url: publicImage.secureUrl,
           ghana_card_image: ghanaCardPath,
           description: description.trim() || null,
           due_date: dueDate || null,
@@ -2177,21 +2171,14 @@ export function CreateDebtDialog({
     } catch (err) {
       let message = getFinanceErrorMessage(err, "Unable to create debt.");
       if (!preserveUploadedFiles && uploadedFiles.length > 0) {
-        const cleanupResults = await Promise.all(
-          uploadedFiles.map(async ({ bucket, path }) => {
-            const { error: cleanupError } = await supabase.storage
-              .from(bucket)
-              .remove([path]);
-            return cleanupError;
-          }),
-        );
-        const cleanupFailures = cleanupResults.filter(
-          (cleanupError) => cleanupError !== null,
-        );
-        if (cleanupFailures.length > 0) {
-          message += ` Uploaded images could not all be removed: ${cleanupFailures
-            .map((cleanupError) => cleanupError.message)
-            .join("; ")}`;
+        try {
+          await deleteCloudinaryAssets(uploadedFiles);
+        } catch (cleanupError) {
+          message += ` Uploaded images could not all be removed: ${
+            cleanupError instanceof Error
+              ? cleanupError.message
+              : "Unknown cleanup error."
+          }`;
         }
       }
       setError(message);

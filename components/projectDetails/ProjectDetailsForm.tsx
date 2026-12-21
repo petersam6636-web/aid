@@ -4,6 +4,10 @@
 import { useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import {
+  deleteCloudinaryAssets,
+  uploadToCloudinary,
+} from "@/lib/cloudinary/client";
 
 import {
   ArrowLeft,
@@ -388,59 +392,27 @@ export default function ProjectDetailsForm({
       return;
     }
 
-    const logoExtensionByType: Record<string, string> = {
-      "image/jpeg": "jpg",
-      "image/png": "png",
-      "image/webp": "webp",
-    };
-    const logoPath = `${userId}/${crypto.randomUUID()}.${logoExtensionByType[logoFile.type]}`;
-
-    const projectData: ProjectDetailsSubmission = {
-      user_id: userId,
-
-      business_name: formData.business_name.trim(),
-
-      business_logo: logoPath,
-
-      category: formData.category.trim(),
-
-      description:
-        formData.description.trim() || null,
-
-      country:
-        formData.country.trim() || null,
-
-      city:
-        formData.city.trim() || null,
-
-      town:
-        formData.town.trim() || null,
-
-      village:
-        formData.village.trim() || null,
-
-      suburb:
-        formData.suburb.trim() || null,
-
-      latitude: formData.latitude,
-
-      longitude: formData.longitude,
-
-      working_hours: formData.working_hours,
-    };
-
     try {
-      const { error: uploadError } = await supabase.storage
-        .from("attachments")
-        .upload(logoPath, logoFile, {
-          cacheControl: "3600",
-          contentType: logoFile.type,
-          upsert: false,
-        });
-
-      if (uploadError) {
-        throw new Error(`Could not upload your business logo: ${uploadError.message}`);
+      const logoAsset = await uploadToCloudinary(logoFile, "business-logo");
+      if (!logoAsset.secureUrl) {
+        throw new Error("Cloudinary did not return a business logo URL.");
       }
+
+      const projectData: ProjectDetailsSubmission = {
+        user_id: userId,
+        business_name: formData.business_name.trim(),
+        business_logo: logoAsset.secureUrl,
+        category: formData.category.trim(),
+        description: formData.description.trim() || null,
+        country: formData.country.trim() || null,
+        city: formData.city.trim() || null,
+        town: formData.town.trim() || null,
+        village: formData.village.trim() || null,
+        suburb: formData.suburb.trim() || null,
+        latitude: formData.latitude,
+        longitude: formData.longitude,
+        working_hours: formData.working_hours,
+      };
 
       // =================================
       // 1. SAVE PROJECT
@@ -449,15 +421,17 @@ export default function ProjectDetailsForm({
       try {
         await onSubmitProject(projectData);
       } catch (error) {
-        const { error: cleanupError } = await supabase.storage
-          .from("attachments")
-          .remove([logoPath]);
-
-        if (cleanupError) {
+        try {
+          await deleteCloudinaryAssets([logoAsset]);
+        } catch (cleanupError) {
           const submitMessage =
             error instanceof Error ? error.message : "Project creation failed.";
           throw new Error(
-            `${submitMessage} The uploaded logo could not be removed: ${cleanupError.message}`,
+            `${submitMessage} The uploaded logo could not be removed: ${
+              cleanupError instanceof Error
+                ? cleanupError.message
+                : "Unknown cleanup error."
+            }`,
           );
         }
 

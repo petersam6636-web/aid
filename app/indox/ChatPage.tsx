@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import { uploadToCloudinary } from "@/lib/cloudinary/client";
 import UserHeader from "@/components/ui/UserHeader";
 import {
   getProjectMembers,
@@ -277,6 +278,21 @@ async function uploadChatFile(
   conversationId: string,
   userId: string,
 ): Promise<MessageAttachment> {
+  if (file.type.startsWith("image/")) {
+    const asset = await uploadToCloudinary(file, "chat-attachment");
+    if (!asset.secureUrl) {
+      throw new Error(`Cloudinary did not return a URL for ${file.name}.`);
+    }
+    return {
+      name: file.name,
+      url: asset.secureUrl,
+      path: asset.publicId,
+      type: file.type,
+      size: file.size,
+      pending: false,
+    };
+  }
+
   const safeName = file.name.replace(/[^\w.-]/g, "_");
   const path = `chat/${conversationId}/${userId}/${crypto.randomUUID()}-${safeName}`;
   const { error } = await supabase.storage.from("attachments").upload(path, file, {
