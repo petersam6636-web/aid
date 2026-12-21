@@ -357,6 +357,7 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
+  const { userId } = useApp();
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
@@ -377,6 +378,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   } = useNearbyProjects({
     latitude: coordinates?.latitude ?? null,
     longitude: coordinates?.longitude ?? null,
+    userId,
   });
   const projects = useMemo(
     () => nearbyProjectData.map((project) => toProjectListing(project, supabase)),

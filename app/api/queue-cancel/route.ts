@@ -30,11 +30,12 @@ export async function POST(request: Request) {
   }
 
   const queueId = readText(body.queueId);
+  const projectId = readText(body.projectId);
   const customerName = readText(body.customerName);
   const pin = readText(body.pin);
   const queueCode = readText(body.queueCode);
-  if (!queueId || !customerName || !pin || !queueCode) {
-    return jsonError("Enter your name, PIN and queue code.", 400);
+  if (!queueId || !projectId || !customerName || !pin || !queueCode) {
+    return jsonError("Select a queue and enter your name, PIN and queue code.", 400);
   }
   if (
     customerName.length > 120 ||
@@ -56,23 +57,23 @@ export async function POST(request: Request) {
   try {
     const { data: queue, error: queueError } = await supabase
       .from("service_queues")
-      .select("id,user_id,name,queue_code,pin_hash,served,cancelled")
+      .select("id,user_id,project_id,name,queue_code,pin_hash,served,cancelled")
       .eq("id", queueId)
       .eq("user_id", user.id)
+      .eq("project_id", projectId)
       .maybeSingle();
     if (queueError) throw queueError;
-    if (
-      !queue ||
-      queue.served ||
-      queue.cancelled ||
-      queue.queue_code !== queueCode ||
-      normalizeName(queue.name) !== normalizeName(customerName) ||
-      !(await verifyQueuePin(pin, queue.pin_hash))
-    ) {
-      return jsonError(
-        "The name, PIN or queue code does not match an active queue.",
-        403,
-      );
+    if (!queue || queue.served || queue.cancelled) {
+      return jsonError("This active queue could not be found in that business.", 404);
+    }
+    if (normalizeName(queue.name) !== normalizeName(customerName)) {
+      return jsonError("The customer name does not match this queue.", 403);
+    }
+    if (queue.queue_code !== queueCode) {
+      return jsonError("The queue code does not match this queue.", 403);
+    }
+    if (!(await verifyQueuePin(pin, queue.pin_hash))) {
+      return jsonError("The PIN does not match this queue.", 403);
     }
 
     const cancelledAt = new Date().toISOString();

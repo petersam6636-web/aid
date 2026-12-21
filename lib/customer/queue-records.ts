@@ -87,11 +87,23 @@ export async function fetchCustomerQueueRecords(
     }),
   );
   const waitingCounts = new Map(waitingResults);
+  const ownWaitingCounts = new Map<string, number>();
+  queueRows.forEach((queue) => {
+    if (queue.served || queue.cancelled || queue.called_at) return;
+    ownWaitingCounts.set(
+      queue.service_id,
+      (ownWaitingCounts.get(queue.service_id) ?? 0) + 1,
+    );
+  });
 
   return queueRows.map((queue) => ({
     ...queue,
     project: projects.get(queue.project_id) ?? null,
     service: services.get(queue.service_id) ?? null,
-    waitingCount: waitingCounts.get(queue.service_id) ?? 0,
+    waitingCount: Math.max(
+      0,
+      (waitingCounts.get(queue.service_id) ?? 0) -
+        (ownWaitingCounts.get(queue.service_id) ?? 0),
+    ),
   }));
 }

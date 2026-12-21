@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
-  ChevronDown,
   LoaderCircle,
   ShieldCheck,
   X,
@@ -23,13 +22,6 @@ type ActiveQueue = Pick<
   "id" | "name" | "queue_code" | "project_id" | "service_id"
 >;
 
-type QueueCodeOption = {
-  id: string;
-  code: string;
-  businessName: string;
-  serviceName: string;
-};
-
 type ApprovalPrompt = {
   request: QueueServiceRequestsRow;
   queue: ActiveQueue;
@@ -42,11 +34,8 @@ export default function QueueServiceApprovalListener() {
   const { userId: appUserId, authReady } = useApp();
   const userId = authReady ? appUserId : "";
   const [prompts, setPrompts] = useState<ApprovalPrompt[]>([]);
-  const [queueCodes, setQueueCodes] = useState<QueueCodeOption[]>([]);
-  const [selectedCode, setSelectedCode] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [pin, setPin] = useState("");
-  const [showCodeBrowser, setShowCodeBrowser] = useState(false);
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [completionMessage, setCompletionMessage] = useState<string | null>(null);
@@ -81,40 +70,23 @@ export default function QueueServiceApprovalListener() {
       );
       const projectIds = [...new Set(relevantQueues.map((queue) => queue.project_id))];
       const serviceIds = [...new Set(relevantQueues.map((queue) => queue.service_id))];
-      const codeProjectIds = [...new Set(activeQueues.map((queue) => queue.project_id))];
-      const codeServiceIds = [...new Set(activeQueues.map((queue) => queue.service_id))];
 
-      const [projectsResult, servicesResult, codeProjectsResult, codeServicesResult] =
-        await Promise.all([
-          projectIds.length
-            ? supabase.from("project").select("id,business_name").in("id", projectIds)
-            : Promise.resolve({ data: [], error: null }),
-          serviceIds.length
-            ? supabase.from("services").select("id,service_name").in("id", serviceIds)
-            : Promise.resolve({ data: [], error: null }),
-          codeProjectIds.length
-            ? supabase.from("project").select("id,business_name").in("id", codeProjectIds)
-            : Promise.resolve({ data: [], error: null }),
-          codeServiceIds.length
-            ? supabase.from("services").select("id,service_name").in("id", codeServiceIds)
-            : Promise.resolve({ data: [], error: null }),
-        ]);
+      const [projectsResult, servicesResult] = await Promise.all([
+        projectIds.length
+          ? supabase.from("project").select("id,business_name").in("id", projectIds)
+          : Promise.resolve({ data: [], error: null }),
+        serviceIds.length
+          ? supabase.from("services").select("id,service_name").in("id", serviceIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
       if (projectsResult.error) throw projectsResult.error;
       if (servicesResult.error) throw servicesResult.error;
-      if (codeProjectsResult.error) throw codeProjectsResult.error;
-      if (codeServicesResult.error) throw codeServicesResult.error;
 
       const projects = new Map(
         (projectsResult.data ?? []).map((project) => [project.id, project.business_name]),
       );
       const services = new Map(
         (servicesResult.data ?? []).map((service) => [service.id, service.service_name]),
-      );
-      const codeProjects = new Map(
-        (codeProjectsResult.data ?? []).map((project) => [project.id, project.business_name]),
-      );
-      const codeServices = new Map(
-        (codeServicesResult.data ?? []).map((service) => [service.id, service.service_name]),
       );
       const queueById = new Map(relevantQueues.map((queue) => [queue.id, queue]));
 
@@ -130,14 +102,6 @@ export default function QueueServiceApprovalListener() {
           }];
         }),
       );
-      setQueueCodes(
-        activeQueues.map((queue) => ({
-          id: queue.id,
-          code: queue.queue_code,
-          businessName: codeProjects.get(queue.project_id) ?? "Business",
-          serviceName: codeServices.get(queue.service_id) ?? "Service",
-        })),
-      );
       setError(null);
     } catch (loadError) {
       console.error("Could not load queue service approval requests:", loadError);
@@ -152,7 +116,6 @@ export default function QueueServiceApprovalListener() {
   useEffect(() => {
     if (!authReady || !userId) {
       setPrompts([]);
-      setQueueCodes([]);
       return;
     }
 
@@ -183,17 +146,13 @@ export default function QueueServiceApprovalListener() {
   useEffect(() => {
     const prompt = prompts[0];
     if (!prompt) {
-      setSelectedCode("");
       setCustomerName("");
       setPin("");
-      setShowCodeBrowser(false);
       setError(null);
       return;
     }
-    setSelectedCode(prompt.queue.queue_code ?? "");
     setCustomerName(prompt.queue.name);
     setPin("");
-    setShowCodeBrowser(false);
     setError(null);
   }, [
     prompts[0]?.queue.name,
@@ -213,8 +172,8 @@ export default function QueueServiceApprovalListener() {
   const respond = async (approve: boolean) => {
     const prompt = prompts[0];
     if (!prompt || responding) return;
-    if (approve && (!selectedCode || !/^\d{6}$/.test(pin))) {
-      setError("Browse and select this queue code, then enter your 6-digit PIN.");
+    if (approve && !/^\d{6}$/.test(pin)) {
+      setError("Enter your 6-digit PIN to approve service.");
       return;
     }
 
@@ -232,7 +191,7 @@ export default function QueueServiceApprovalListener() {
           ? {
               customerName,
               pin,
-              queueCode: selectedCode,
+              queueCode: prompt.queue.queue_code,
             }
           : {}),
       });
@@ -282,7 +241,7 @@ export default function QueueServiceApprovalListener() {
         role={completionMessage ? "status" : "dialog"}
         aria-modal={!completionMessage}
         aria-labelledby={completionMessage ? undefined : "queue-approval-title"}
-        className={`w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all duration-200 dark:border-slate-700 dark:bg-[#101827] ${
+        className={`max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all duration-200 dark:border-slate-700 dark:bg-[#101827] ${
           completionMessage ? "animate-in zoom-in-95" : ""
         }`}
       >
@@ -300,7 +259,7 @@ export default function QueueServiceApprovalListener() {
           </div>
         ) : prompt ? (
           <>
-            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800 sm:p-5">
+            <header className="flex items-start gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
                 <ShieldCheck size={19} />
               </span>
@@ -327,16 +286,7 @@ export default function QueueServiceApprovalListener() {
               </button>
             </header>
 
-            <div className="space-y-4 p-4 sm:p-5">
-              <div className="rounded-xl bg-blue-50/70 p-3 dark:bg-blue-500/10">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                  Your queue
-                </p>
-                <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
-                  {prompt.businessName} · {prompt.serviceName}
-                </p>
-              </div>
-
+            <div className="space-y-3 p-4">
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Confirm your name
@@ -351,61 +301,15 @@ export default function QueueServiceApprovalListener() {
               </label>
 
               <section
-                aria-labelledby="queue-approval-code-label"
-                className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-500/30 dark:bg-blue-500/5"
+                aria-label="Queue code"
+                className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-3 py-2 dark:border-blue-500/30 dark:bg-blue-500/5"
               >
-                <div>
-                  <span
-                    id="queue-approval-code-label"
-                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    Queue code
-                  </span>
-                  <button
-                    type="button"
-                    aria-expanded={showCodeBrowser}
-                    onClick={() => setShowCodeBrowser((open) => !open)}
-                    className="inline-flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 text-left text-xs font-semibold text-slate-700 transition hover:border-blue-400 dark:border-blue-500/30 dark:bg-[#0B1220] dark:text-slate-200"
-                  >
-                    {selectedCode
-                      ? `Selected code ${selectedCode}`
-                      : "Choose the code for this queue"}
-                    <ChevronDown size={15} />
-                  </button>
-                </div>
-                {showCodeBrowser && (
-                  <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-blue-100 bg-white p-1 dark:border-slate-700 dark:bg-[#0B1220]">
-                    {queueCodes.length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-slate-500">
-                        No active queue codes are available.
-                      </p>
-                    ) : (
-                      queueCodes.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          aria-pressed={selectedCode === option.code}
-                          onClick={() => {
-                            setSelectedCode(option.code);
-                            setShowCodeBrowser(false);
-                          }}
-                          className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition ${
-                            selectedCode === option.code
-                              ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-                              : "text-slate-700 hover:bg-blue-50 dark:text-slate-200 dark:hover:bg-blue-500/10"
-                          }`}
-                        >
-                          <span className="min-w-0 truncate text-xs">
-                            {option.businessName} · {option.serviceName}
-                          </span>
-                          <span className="shrink-0 font-mono text-xs font-bold tracking-wider">
-                            {option.code}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Queue code
+                </span>
+                <span className="font-mono text-sm font-bold tracking-widest text-slate-900 dark:text-white">
+                  {prompt.queue.queue_code}
+                </span>
               </section>
 
               <label className="block">
@@ -456,7 +360,7 @@ export default function QueueServiceApprovalListener() {
                     responding ||
                     !customerName.trim() ||
                     pin.length !== 6 ||
-                    selectedCode.length !== 6
+                    prompt.queue.queue_code.length !== 6
                   }
                   onClick={() => void respond(true)}
                   className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"

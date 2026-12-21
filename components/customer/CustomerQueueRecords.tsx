@@ -231,6 +231,7 @@ export default function CustomerQueueRecords({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           queueId: queueToCancel.id,
+          projectId: queueToCancel.project_id,
           customerName: cancelName,
           pin: cancelPin,
           queueCode: cancelQueueCode,
@@ -558,6 +559,9 @@ export default function CustomerQueueRecords({
                         type="button"
                         onClick={() => {
                           setCancelError(null);
+                          setCancelName(queue.name);
+                          setCancelPin("");
+                          setCancelQueueCode(queue.queue_code);
                           setQueueToCancel(queue);
                         }}
                         className="inline-flex min-h-10 w-full basis-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"

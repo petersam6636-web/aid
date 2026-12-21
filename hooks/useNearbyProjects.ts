@@ -16,6 +16,7 @@ export const DEFAULT_NEARBY_RADIUS = 25_000;
 type UseNearbyProjectsOptions = {
   latitude: number | null;
   longitude: number | null;
+  userId: string | null;
   radiusMeters?: number;
   enabled?: boolean;
 };
@@ -23,6 +24,7 @@ type UseNearbyProjectsOptions = {
 type QueueRow = {
   project_id: string;
   service_id: string;
+  user_id: string | null;
   served: boolean;
   cancelled: boolean;
 };
@@ -184,6 +186,7 @@ function validCoordinates(
 export function useNearbyProjects({
   latitude,
   longitude,
+  userId,
   radiusMeters = DEFAULT_NEARBY_RADIUS,
   enabled = true,
 }: UseNearbyProjectsOptions) {
@@ -230,7 +233,7 @@ export function useNearbyProjects({
           .order("created_at", { ascending: false }),
         supabase
           .from("service_queues")
-          .select("project_id,service_id,served,cancelled")
+          .select("project_id,service_id,user_id,served,cancelled")
           .in("project_id", projectIds)
           .eq("cancelled", false)
           .limit(5000),
@@ -420,6 +423,70 @@ export function useNearbyProjects({
         );
       }
 
+      const pageProjectIds = [...new Set(page.projects.map((project) => project.id))];
+      let queueWarning = page.queueWarning;
+      if (pageProjectIds.length > 0) {
+        const { data: queueRows, error: queueError } = await supabase
+          .from("service_queues")
+          .select("project_id,service_id,user_id,served,cancelled")
+          .in("project_id", pageProjectIds)
+          .eq("cancelled", false)
+          .limit(5000);
+
+        if (queueError) {
+          console.error("Could not reconcile business queue counts:", queueError);
+          queueWarning = true;
+        } else {
+          const statsByService = new Map<
+            string,
+            { waiting: number; served: number }
+          >();
+          ((queueRows ?? []) as QueueRow[]).forEach((queue) => {
+            const stats = statsByService.get(queue.service_id) ?? {
+              waiting: 0,
+              served: 0,
+            };
+            if (queue.served) {
+              stats.served += 1;
+            } else if (queue.user_id !== userId) {
+              stats.waiting += 1;
+            }
+            statsByService.set(queue.service_id, stats);
+          });
+
+          page = {
+            ...page,
+            projects: page.projects.map((project) => {
+              const services = project.services.map((service) => {
+                const stats = statsByService.get(service.id) ?? {
+                  waiting: 0,
+                  served: 0,
+                };
+                return {
+                  ...service,
+                  people_in_queue: stats.waiting,
+                  people_served: stats.served,
+                };
+              });
+              return {
+                ...project,
+                services,
+                people_in_queue: services.reduce(
+                  (total, service) => total + service.people_in_queue,
+                  0,
+                ),
+                people_served: services.reduce(
+                  (total, service) => total + service.people_served,
+                  0,
+                ),
+              };
+            }),
+          };
+        }
+      }
+
+      if (requestVersion !== requestVersionRef.current) return;
+
       if (append) {
         setProjects((previous) => {
           const existingIds = new Set(previous.map((project) => project.id));
@@ -440,7 +507,7 @@ export function useNearbyProjects({
       hasMoreRef.current = moreAvailable;
       setNextOffset(next);
       setHasMore(moreAvailable);
-      if (page.queueWarning) setQueueWarning(true);
+      if (queueWarning) setQueueWarning(true);
     },
     [
       fetchFallbackPage,
@@ -449,6 +516,7 @@ export function useNearbyProjects({
       longitude,
       radiusMeters,
       supabase,
+      userId,
     ],
   );
 
