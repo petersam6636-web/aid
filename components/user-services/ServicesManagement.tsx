@@ -450,6 +450,7 @@ export default function ServicesManagement() {
     image: null,
   });
   const [optionError, setOptionError] = useState("");
+  const [optionNotice, setOptionNotice] = useState("");
   const [isSavingOption, setIsSavingOption] = useState(false);
 
   useEffect(() => {
@@ -585,9 +586,11 @@ export default function ServicesManagement() {
   }, []);
 
   const closeOptionDialog = useCallback(() => {
+    if (isSavingOption) return;
     setOptionService(null);
     setOptionError("");
-  }, []);
+    setOptionNotice("");
+  }, [isSavingOption]);
 
   const openOptionDialog = useCallback((service: ManagedService) => {
     setOptionDraft({
@@ -597,6 +600,7 @@ export default function ServicesManagement() {
       image: null,
     });
     setOptionError("");
+    setOptionNotice("");
     setServiceDetails(null);
     setOptionService(service);
   }, []);
@@ -695,23 +699,32 @@ export default function ServicesManagement() {
 
     setIsSavingOption(true);
     setOptionError("");
+    setOptionNotice("");
     const uploadedAssets: CloudinaryAsset[] = [];
 
     try {
       const imageUrl = await uploadImage(optionDraft.image, uploadedAssets);
-      const { error } = await supabase.from("service_sub").insert({
-        service_id: optionService.id,
-        name,
-        description: optionDraft.description.trim() || null,
-        price,
-        image_url: imageUrl,
-      });
+      const { data: addedOption, error } = await supabase
+        .from("service_sub")
+        .insert({
+          service_id: optionService.id,
+          name,
+          description: optionDraft.description.trim() || null,
+          price,
+          image_url: imageUrl,
+        })
+        .select("*")
+        .single();
 
       if (error) throw error;
 
-      setNotice(`${name} was added to ${optionService.service_name}.`);
-      setOptionService(null);
+      setOptionService((current) =>
+        current?.id === optionService.id
+          ? { ...current, options: [...current.options, addedOption] }
+          : current,
+      );
       setOptionDraft({ name: "", description: "", price: "", image: null });
+      setOptionNotice(`${name} was added. You can add another sub-service.`);
       setListStatus("loading");
       setReloadKey((current) => current + 1);
     } catch (error) {
@@ -1429,6 +1442,36 @@ export default function ServicesManagement() {
         onClose={closeOptionDialog}
       >
         <form onSubmit={addServiceOption} className="space-y-5">
+          {optionService.options.length > 0 && (
+            <section
+              aria-label="Added sub-services"
+              className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/50"
+            >
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Sub-services
+                </h3>
+                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  {optionService.options.length}
+                </span>
+              </div>
+              <ul className="max-h-32 space-y-1.5 overflow-y-auto text-sm text-slate-600 dark:text-slate-300">
+                {optionService.options.map((option) => (
+                  <li
+                    key={option.id}
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span className="truncate">{option.name}</span>
+                    {formatPrice(option.price) && (
+                      <span className="shrink-0 text-xs font-medium">
+                        {formatPrice(option.price)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <FormField
             label="Option name"
             value={optionDraft.name}
@@ -1483,7 +1526,15 @@ export default function ServicesManagement() {
               {optionError}
             </p>
           )}
-          <div className="flex justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          {optionNotice && (
+            <p
+              role="status"
+              className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+            >
+              {optionNotice}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
             <button
               type="button"
               onClick={closeOptionDialog}
@@ -1500,9 +1551,13 @@ export default function ServicesManagement() {
               {isSavingOption ? (
                 <LoaderCircle size={16} className="animate-spin" />
               ) : (
-                <Check size={16} />
+                <Plus size={16} />
               )}
-              {isSavingOption ? "Adding option…" : "Add sub-service"}
+              {isSavingOption
+                ? "Adding sub-service…"
+                : optionNotice
+                  ? "Add another sub-service"
+                  : "Add sub-service"}
             </button>
           </div>
         </form>
