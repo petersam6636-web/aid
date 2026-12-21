@@ -1107,7 +1107,14 @@ export default function ServicesManagement() {
                   </p>
                 </div>
               </div>
-
+                  <button
+                  type="button"
+                  onClick={addOption}
+                  className={`${secondaryButtonClass} min-w-full w-full`}
+                >
+                  <Plus size={16} />
+                  Add option
+                </button>
               {draft.options.length === 0 ? (
                 <p className="border-y border-slate-200 py-6 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   No options added. You can continue without them.
@@ -1181,14 +1188,6 @@ export default function ServicesManagement() {
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                 Check your service
               </h2>
-                  <button
-                  type="button"
-                  onClick={addOption}
-                  className={`${secondaryButtonClass} min-w-full w-full`}
-                >
-                  <Plus size={16} />
-                  Add option
-                </button>
               <div className="mt-5 space-y-5 border-y border-slate-200 py-5 dark:border-slate-800">
                 <div>
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
