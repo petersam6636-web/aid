@@ -11,6 +11,30 @@ import { useApp } from "@/lib/useApp";
 
 type Role = "customer" | "user" | "admin";
 
+function getAuthErrorMessage(error: unknown) {
+  if (error instanceof Error && error.message) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  if (typeof error === "string" && error) return error;
+  return "Authentication failed. Please try again.";
+}
+
+function getAuthErrorHint(message: string) {
+  if (/confirmation email|sending email|smtp/i.test(message)) {
+    return "Check Supabase Dashboard > Authentication > SMTP Settings. Verify your SMTP credentials, sender address/domain, and provider delivery logs or rate limits.";
+  }
+  if (/captcha/i.test(message)) {
+    return "Check that CAPTCHA protection is enabled in Supabase Auth and configured with the matching Turnstile secret.";
+  }
+  return "";
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const { setUserId } = useApp();
@@ -234,15 +258,15 @@ export default function RegisterPage() {
         }
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Something went wrong."
-      );
+      setError(getAuthErrorMessage(err));
     } finally {
       setLoading(false);
       setCaptchaToken(null);
       captchaRef.current?.reset();
     }
   }
+
+  const errorHint = getAuthErrorHint(error);
 
   if (isCheckingRole) {
     return (
@@ -374,9 +398,17 @@ export default function RegisterPage() {
             </div>
 
             {error && (
-              <p className="text-sm text-red-600 dark:text-red-400" role="alert">
-                {error}
-              </p>
+              <div
+                className="space-y-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                role="alert"
+              >
+                <p className="break-words whitespace-pre-wrap">{error}</p>
+                {errorHint && (
+                  <p className="text-xs leading-relaxed opacity-90">
+                    {errorHint}
+                  </p>
+                )}
+              </div>
             )}
 
             {message && (
