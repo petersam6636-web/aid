@@ -1,8 +1,9 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { createClient } from "@/lib/supabase/client";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import { Loader2 } from "lucide-react";
@@ -19,9 +20,13 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [isCheckingRole, setIsCheckingRole] = useState(true);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaError, setCaptchaError] = useState("");
+  const captchaRef = useRef<TurnstileInstance>(null);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
   useEffect(() => {
     let active = true;
@@ -125,6 +130,7 @@ export default function RegisterPage() {
   async function handleGoogle() {
     setLoading(true);
     setError("");
+    setMessage("");
 
     try {
       const supabase = createClient();
@@ -140,12 +146,24 @@ export default function RegisterPage() {
       setError(
         error instanceof Error ? error.message : "Something went wrong.",
       );
+    } finally {
       setLoading(false);
+      setCaptchaToken(null);
+      captchaRef.current?.reset();
     }
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (!siteKey) {
+      setError("Account protection is not configured. Please contact support.");
+      return;
+    }
+    if (!captchaToken) {
+      setError("Complete the security check before continuing.");
+      return;
+    }
 
     setLoading(true);
     setError("");
@@ -157,8 +175,9 @@ export default function RegisterPage() {
       if (isLogin) {
         const { data, error } =
           await supabase.auth.signInWithPassword({
-            email,
+            email: email.trim(),
             password,
+            options: { captchaToken },
           });
 
         if (error) throw error;
@@ -178,9 +197,10 @@ export default function RegisterPage() {
       } else {
         const { data, error } =
           await supabase.auth.signUp({
-            email,
+            email: email.trim(),
             password,
             options: {
+              captchaToken,
               emailRedirectTo: getAuthCallbackUrl(),
             },
           });
@@ -205,6 +225,8 @@ export default function RegisterPage() {
       );
     } finally {
       setLoading(false);
+      setCaptchaToken(null);
+      captchaRef.current?.reset();
     }
   }
 
@@ -238,135 +260,158 @@ export default function RegisterPage() {
           </p>
         </div>
 
-        <div className="flex gap-5 mb-7 text-sm">
-          <button
-            type="button"
-            onClick={() => {
-              setIsLogin(false);
-              setError("");
-              setMessage("");
-            }}
-            className={`pb-2 ${
-              !isLogin
-                ? "border-b-2 border-blue-600 font-semibold"
-                : "text-gray-500"
-            }`}
-          >
-            Create account
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsLogin(true);
-              setError("");
-              setMessage("");
-            }}
-            className={`pb-2 ${
-              isLogin
-                ? "border-b-2 border-blue-600 font-semibold"
-                : "text-gray-500"
-            }`}
-          >
-            Sign in
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleGoogle}
-          disabled={loading}
-          className="w-full flex items-center justify-center gap-3 py-3 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-900 rounded-lg transition disabled:opacity-50"
-        >
-          <svg viewBox="0 0 48 48" className="w-5 h-5">
-            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/>
-            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.3 5.66c4.25-3.92 6.46-9.7 6.46-17.31Z"/>
-            <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.75-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.86.92 7.52 2.56 10.78l7.97-6.19Z"/>
-            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.8l-7.3-5.66c-2.03 1.36-4.62 2.16-8.6 2.16-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 43.62 14.62 48 24 48Z"/>
-          </svg>
-          Continue with Google
-        </button>
-
-        <div className="flex items-center gap-4 my-7">
-          <div className="h-px bg-gray-200 dark:bg-gray-800 flex-1" />
-          <span className="text-xs text-gray-400">OR</span>
-          <div className="h-px bg-gray-200 dark:bg-gray-800 flex-1" />
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-
-          <div>
-            <label className="text-sm font-medium">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-[#101827]">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <label htmlFor="register-email" className="text-sm font-medium text-slate-800 dark:text-slate-200">
               Email address
-            </label>
-
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com"
-              className="w-full mt-2 py-3 bg-transparent outline-none border-b border-gray-200 dark:border-gray-800 focus:border-blue-600 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium">
-              Password
-            </label>
-
-            <input
-              type="password"
-              required
-              minLength={6}
-              autoComplete={isLogin ? "current-password" : "new-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              className="w-full mt-2 py-3 bg-transparent outline-none border-b border-gray-200 dark:border-gray-800 focus:border-blue-600 text-sm"
-            />
-          </div>
-
-          {isLogin && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => router.push("/forget")}
-                className="text-sm text-blue-600 hover:underline"
-              >
-                Forgot password?
-              </button>
+              </label>
+              <input
+                id="register-email"
+                type="email"
+                required
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
+              />
             </div>
-          )}
 
-          {error && (
-            <p className="text-sm text-red-500">{error}</p>
-          )}
+            <div>
+              <label htmlFor="register-password" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              Password
+              </label>
+              <input
+                id="register-password"
+                type="password"
+                required
+                minLength={isLogin ? undefined : 8}
+                autoComplete={isLogin ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
+              />
+            </div>
 
-          {message && (
-            <p className="text-sm text-green-600">{message}</p>
-          )}
+            {isLogin && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => router.push("/forget")}
+                  className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {siteKey ? (
+                <Turnstile
+                  ref={captchaRef}
+                  siteKey={siteKey}
+                  options={{ action: "buzaid_auth" }}
+                  onSuccess={(token) => {
+                    setCaptchaToken(token);
+                    setCaptchaError("");
+                    setError("");
+                  }}
+                  onExpire={() => {
+                    setCaptchaToken(null);
+                    setCaptchaError("Verification expired. Please complete it again.");
+                  }}
+                  onError={() => {
+                    setCaptchaToken(null);
+                    setCaptchaError("Security verification could not load. Check your connection and try again.");
+                  }}
+                />
+              ) : (
+                <p className="text-sm text-red-600 dark:text-red-400">
+                  Account protection is not configured. Please contact support.
+                </p>
+              )}
+              {captchaError && (
+                <p className="text-sm text-red-600 dark:text-red-400" role="status">
+                  {captchaError}
+                </p>
+              )}
+            </div>
+
+            {error && (
+              <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+                {error}
+              </p>
+            )}
+
+            {message && (
+              <p className="text-sm text-green-600 dark:text-green-400" role="status">
+                {message}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || !siteKey || !captchaToken}
+              className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#101827]"
+            >
+              {loading ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Please wait...
+                </span>
+              ) : isLogin ? (
+                "Sign in with email"
+              ) : (
+                "Create account"
+              )}
+            </button>
+          </form>
+
+          <div className="my-5 flex items-center gap-4">
+            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+            <span className="text-xs font-medium text-slate-400">OR</span>
+            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+          </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={handleGoogle}
             disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-3 text-sm font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50"
+            className="flex min-h-11 w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100 dark:hover:bg-slate-900"
           >
-            {loading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Please wait...
-              </>
-            ) : isLogin ? (
-              "Sign in"
-            ) : (
-              "Create account"
-            )}
+            <svg viewBox="0 0 48 48" className="h-5 w-5" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.3 5.66c4.25-3.92 6.46-9.7 6.46-17.31Z"/>
+              <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.75-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.86.92 7.52 2.56 10.78l7.97-6.19Z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.8l-7.3-5.66c-2.03 1.36-4.62 2.16-8.6 2.16-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 43.62 14.62 48 24 48Z"/>
+            </svg>
+            Continue with Google
           </button>
-        </form>
+        </section>
 
-        <p className="text-center text-xs text-gray-500 mt-9">
+        <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
+          {isLogin ? "New to Buzaid?" : "Already have an account?"}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setIsLogin((current) => !current);
+              setError("");
+              setMessage("");
+              setCaptchaToken(null);
+              setCaptchaError("");
+              captchaRef.current?.reset();
+            }}
+            className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
+          >
+            {isLogin ? "Create account" : "Sign in"}
+          </button>
+        </p>
+
+        <p className="mt-8 text-center text-xs text-gray-500 dark:text-gray-400">
           By continuing, you agree to Buzaid&apos;s Terms of Service
           and Privacy Policy.
         </p>

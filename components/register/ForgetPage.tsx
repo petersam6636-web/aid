@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { createClient } from "@/lib/supabase/client";
 import { Loader2 } from "lucide-react";
 
@@ -16,6 +17,10 @@ export default function ForgetPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaError, setCaptchaError] = useState("");
+  const captchaRef = useRef<TurnstileInstance>(null);
+  const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
   useEffect(() => {
     let active = true;
@@ -62,6 +67,15 @@ export default function ForgetPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
+    if (!recovery && !siteKey) {
+      setError("Account protection is not configured. Please contact support.");
+      return;
+    }
+    if (!recovery && !captchaToken) {
+      setError("Complete the security check before continuing.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     setMessage("");
@@ -85,9 +99,14 @@ export default function ForgetPage() {
 
         setTimeout(() => router.replace("/register"), 1200);
       } else {
+        if (!captchaToken) {
+          throw new Error("Complete the security check before continuing.");
+        }
+
         const { error } =
-          await supabase.auth.resetPasswordForEmail(email, {
+          await supabase.auth.resetPasswordForEmail(email.trim(), {
             redirectTo: `${window.location.origin}/forget`,
+            captchaToken,
           });
 
         if (error) throw error;
@@ -102,6 +121,10 @@ export default function ForgetPage() {
       );
     } finally {
       setLoading(false);
+      if (!recovery) {
+        setCaptchaToken(null);
+        captchaRef.current?.reset();
+      }
     }
   }
 
@@ -133,10 +156,12 @@ export default function ForgetPage() {
                 type="email"
                 required
                 autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@example.com"
-                className="w-full mt-2 py-3 bg-transparent outline-none focus:ring-0 text-sm"
+                className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
               />
             </div>
           ) : (
@@ -148,28 +173,62 @@ export default function ForgetPage() {
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your new password"
-                className="w-full mt-2 py-3 bg-transparent outline-none focus:ring-0 text-sm"
+                placeholder="At least 8 characters"
+                className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
               />
             </div>
           )}
 
+          {!recovery && (
+            <div className="space-y-2">
+              {siteKey ? (
+                <Turnstile
+                  ref={captchaRef}
+                  siteKey={siteKey}
+                  options={{ action: "buzaid_auth" }}
+                  onSuccess={(token) => {
+                    setCaptchaToken(token);
+                    setCaptchaError("");
+                    setError("");
+                  }}
+                  onExpire={() => {
+                    setCaptchaToken(null);
+                    setCaptchaError("Verification expired. Please complete it again.");
+                  }}
+                  onError={() => {
+                    setCaptchaToken(null);
+                    setCaptchaError("Security verification could not load. Check your connection and try again.");
+                  }}
+                />
+              ) : (
+                <p className="text-sm text-red-600 dark:text-red-400">
+                  Account protection is not configured. Please contact support.
+                </p>
+              )}
+              {captchaError && (
+                <p className="text-sm text-red-600 dark:text-red-400" role="status">
+                  {captchaError}
+                </p>
+              )}
+            </div>
+          )}
+
           {error && (
-            <p className="text-sm text-red-500">{error}</p>
+            <p className="text-sm text-red-600 dark:text-red-400" role="alert">{error}</p>
           )}
 
           {message && (
-            <p className="text-sm text-green-600">{message}</p>
+            <p className="text-sm text-green-600 dark:text-green-400" role="status">{message}</p>
           )}
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-3 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            disabled={loading || (!recovery && (!siteKey || !captchaToken))}
+            className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#0B1220]"
           >
             {loading ? (
               <>
