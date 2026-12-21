@@ -14,6 +14,15 @@ type ProjectDetailsProps = {
   projectId: string;
 };
 
+const cancelJoinFlow = () => {
+  if (submittingJoin) return;
+  if (pathname.startsWith("/registercustomer/")) {
+    router.replace("/home");
+    return;
+  }
+  setSelectedService(null);
+};
+
 type QueueSummary = {
   user_id: string | null;
   service_id: string;
@@ -202,6 +211,17 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       console.error("Could not copy the queue code:", copyError);
       setCopiedQueueCode(false);
       setQueueCodeCopyError("Could not copy automatically. Select and copy the code above.");
+    }
+  };
+
+  const closeQueueTicket = () => {
+    if (homeRedirectTimerRef.current !== null) {
+      window.clearTimeout(homeRedirectTimerRef.current);
+      homeRedirectTimerRef.current = null;
+    }
+    setQueueTicket(null);
+    if (pathname.startsWith("/registercustomer/")) {
+      router.replace("/home");
     }
   };
 
@@ -565,7 +585,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         return false;
       }
 
-      if (!appUserId) {
+      if (!appUserId && !pathname.startsWith("/registercustomer/")) {
         const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(service.id)}`;
         router.push(`/register?next=${encodeURIComponent(next)}`);
         return false;
@@ -573,16 +593,20 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       setCheckingJoinAuth(true);
       try {
-        const { data: roleData, error: roleError } = await supabase
-          .from("roles")
-          .select("user_name")
-          .eq("user_id", appUserId)
-          .maybeSingle();
-        if (roleError) {
-          console.error("Could not load the customer profile name:", roleError.message);
+        if (appUserId) {
+          const { data: roleData, error: roleError } = await supabase
+            .from("roles")
+            .select("user_name")
+            .eq("user_id", appUserId)
+            .maybeSingle();
+          if (roleError) {
+            console.error("Could not load the customer profile name:", roleError.message);
+          }
+          setCustomerName(roleData?.user_name?.trim() || "");
+        } else {
+          setCustomerName("");
         }
 
-        setCustomerName(roleData?.user_name?.trim() || "");
         setCustomerPin("");
         setSelectedService(service);
         return true;
@@ -603,6 +627,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       authReady,
       checkingProjectQueue,
       hasActiveProjectQueue,
+      pathname,
       projectHref,
       projectId,
       projectQueueCheckError,
@@ -632,24 +657,28 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setSubmittingJoin(true);
       setJoinError("");
       try {
-        if (!appUserId) {
+        const isPublicCustomerPage = pathname.startsWith("/registercustomer/");
+        if (!appUserId && !isPublicCustomerPage) {
           const next = `${projectHref}/${encodeURIComponent(projectId)}?join=${encodeURIComponent(selectedService.id)}`;
           router.push(`/register?next=${encodeURIComponent(next)}`);
           return;
         }
 
-        const { data: activeQueue, error: activeQueueError } = await supabase
-          .from("service_queues")
-          .select("queue_code,service_id")
-          .eq("user_id", appUserId)
-          .eq("project_id", projectId)
-          .eq("served", false)
-          .eq("cancelled", false)
-          .limit(1)
-          .maybeSingle();
-        if (activeQueueError) throw activeQueueError;
+        const activeQueueRequest = appUserId
+          ? await supabase
+              .from("service_queues")
+              .select("queue_code,service_id")
+              .eq("user_id", appUserId)
+              .eq("project_id", projectId)
+              .eq("served", false)
+              .eq("cancelled", false)
+              .limit(1)
+              .maybeSingle()
+          : { data: null, error: null };
+        if (activeQueueRequest.error) throw activeQueueRequest.error;
 
-        if (activeQueue) {
+        if (activeQueueRequest.data && appUserId) {
+          const activeQueue = activeQueueRequest.data;
           const linkWarning = await ensureProjectLink(appUserId);
           setHasActiveProjectQueue(true);
           setCopiedQueueCode(false);
@@ -669,7 +698,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         }
 
         const pinHash = await hashQueuePin(customerPin);
-        const existingProjectCodes = await loadProjectQueueCodes();
+        const existingProjectCodes = appUserId
+          ? await loadProjectQueueCodes()
+          : new Set<string>();
         let queueEntry: { id: string; queue_code: string } | null = null;
 
         for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -701,7 +732,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               service_id: selectedService.id,
               queue_code: queueCode,
               pin_hash: pinHash,
-              userMode: "phone",
+              userMode: appUserId ? "phone" : "phoneless",
               served: false,
               cancelled: false,
             })
@@ -709,6 +740,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .single();
 
           if (insertError) {
+            const { error: releaseError } = await supabase
+              .from("queue_code")
+              .delete()
+              .eq("project_id", projectId)
+              .eq("queue_code", queueCode);
+            if (releaseError) {
+              console.error("Could not release an unused queue code:", releaseError);
+              throw new Error("The unused queue code could not be released.");
+            }
             if (insertError.code === "23505") {
               continue;
             }
@@ -723,7 +763,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           throw new Error("A unique queue code could not be generated. Please retry.");
         }
 
-        const linkWarning = await ensureProjectLink(appUserId);
+        const linkWarning = appUserId
+          ? await ensureProjectLink(appUserId)
+          : null;
         setHasActiveProjectQueue(true);
         const currentSnapshot =
           projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
@@ -776,6 +818,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       customerName,
       ensureProjectLink,
       loadProjectQueueCodes,
+      pathname,
       returnToHomeAfterJoin,
       projectId,
       projectHref,
@@ -789,7 +832,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
   useEffect(() => {
     if (!authReady) return;
-    if (!appUserId) {
+    if (!appUserId && !pathname.startsWith("/registercustomer/")) {
       if (!unauthenticatedRedirectStarted.current) {
         unauthenticatedRedirectStarted.current = true;
         const destination = `${pathname}${window.location.search}`;
@@ -1294,9 +1337,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       {selectedService && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            if (!submittingJoin) setSelectedService(null);
-          }}
+          onClick={cancelJoinFlow}
         >
           <section
             role="dialog"
@@ -1359,13 +1400,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 <button
                   type="button"
                   disabled={submittingJoin}
-                  onClick={() => {
-                    if (pathname.startsWith("/registercustomer/")) {
-                      router.replace("/home");
-                      return;
-                    }
-                    setSelectedService(null);
-                  }}
+                  onClick={cancelJoinFlow}
                   className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
                 >
                   Cancel
@@ -1447,7 +1482,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             )}
             <button
               type="button"
-              onClick={() => setQueueTicket(null)}
+              onClick={closeQueueTicket}
               className="mt-5 min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
             >
               Done

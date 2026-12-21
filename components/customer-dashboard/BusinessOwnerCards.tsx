@@ -29,17 +29,17 @@ export function DailyOperationsCard({
   const metrics = [
     { name: "Joined today", value: summary.queuesToday, color: "#3B82F6" },
     { name: "Served today", value: summary.servedToday, color: "#10B981" },
-    { name: "Waiting now", value: summary.waiting, color: "#F59E0B" },
+    { name: "Waiting today", value: summary.waiting, color: "#F59E0B" },
     { name: "Cancelled today", value: summary.cancelledToday, color: "#F43F5E" },
   ];
-  const peak = Math.max(0, ...metrics.map((metric) => metric.value));
+  const total = metrics.reduce((sum, metric) => sum + metric.value, 0);
   const chartData = metrics.map((metric) => ({
     name: metric.name,
     count: metric.value,
-    percent: peak === 0 ? 0 : Math.round((metric.value / peak) * 100),
+    percent: total === 0 ? 0 : Math.round((metric.value / total) * 100),
     value: [
       metric.name,
-      peak === 0 ? 0 : Math.round((metric.value / peak) * 100),
+      total === 0 ? 0 : (metric.value / total) * 100,
     ],
     itemStyle: { color: metric.color },
   }));
@@ -76,7 +76,7 @@ export function DailyOperationsCard({
           : point.value;
         const percent = typeof rawValue === "number" ? rawValue : 0;
 
-        return `${point.name}: ${count} (${percent}% of highest count)`;
+        return `${point.name}: ${count} (${percent.toFixed(1)}% of total)`;
       },
     },
     polar: {

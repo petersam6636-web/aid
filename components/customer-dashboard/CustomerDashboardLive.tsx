@@ -298,7 +298,13 @@ async function loadDashboardData(
         queue.served_at &&
         getLocalDateKey(new Date(queue.served_at)) === todayKey,
     ).length,
-    waiting: queueStatus.waiting,
+    waiting: queues.filter(
+      (queue) =>
+        getLocalDateKey(new Date(queue.created_at)) === todayKey &&
+        !queue.served &&
+        !queue.cancelled &&
+        !queue.called_at,
+    ).length,
     cancelledToday: queues.filter(
       (queue) =>
         queue.cancelled_at &&

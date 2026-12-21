@@ -93,33 +93,6 @@ export default function UserSettingsPage() {
     }
   };
 
-  const shareBusinessLink = async () => {
-    if (!shareUrl) return;
-
-    setShareFeedback("");
-    setShareError("");
-    if (typeof navigator.share !== "function") {
-      await copyBusinessLink();
-      return;
-    }
-
-    try {
-      await navigator.share({
-        title: project.data?.business_name ?? "Visit our business",
-        text: `Visit ${project.data?.business_name ?? "our business"} on Buzaid.`,
-        url: shareUrl,
-      });
-      setShareFeedback("Business link ready to share.");
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") return;
-      setShareError(
-        error instanceof Error
-          ? `Could not share the business link: ${error.message}`
-          : "Could not share the business link.",
-      );
-    }
-  };
-
   const downloadA4QrSheet = () => {
     const qrSvg = qrContainerRef.current?.querySelector("svg");
     if (!qrSvg || !shareUrl) {
@@ -334,20 +307,20 @@ export default function UserSettingsPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="business-share-title"
-            className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/30 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-white/30 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
             onClick={(event) => event.stopPropagation()}
           >
-            <header className="relative overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-blue-900 px-5 py-5 text-white sm:px-7">
-              <div className="pointer-events-none absolute -right-8 -top-14 h-40 w-40 rounded-full border-[18px] border-white/10" />
+            <header className="relative overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-blue-900 px-4 py-4 text-white sm:px-6">
+              <div className="pointer-events-none absolute -right-8 -top-14 h-32 w-32 rounded-full border-[18px] border-white/10" />
               <div className="relative flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-100">
                     Buzaid business
                   </p>
-                  <h2 id="business-share-title" className="mt-1 text-xl font-bold">
+                  <h2 id="business-share-title" className="mt-1 text-lg font-bold">
                     Share {project.data.business_name}
                   </h2>
-                  <p className="mt-1 text-sm text-blue-100">
+                  <p className="mt-1 text-xs text-blue-100">
                     Scan to view this business and join its queue.
                   </p>
                 </div>
@@ -362,14 +335,15 @@ export default function UserSettingsPage() {
               </div>
             </header>
 
-            <div className="p-5 sm:p-7">
+            <div className="p-4 sm:p-5">
               <div
                 ref={qrContainerRef}
-                className="mx-auto flex w-fit items-center justify-center rounded-2xl border border-slate-100 bg-white p-4 shadow-sm"
+                className="mx-auto flex w-fit items-center justify-center rounded-2xl border border-slate-100 bg-white p-3 shadow-sm"
               >
                 <QRCodeSVG
                   value={shareUrl}
-                  size={216}
+                  size={192}
+                  className="h-[min(48vw,12rem)] w-[min(48vw,12rem)]"
                   level="M"
                   marginSize={3}
                   title={`QR code for ${project.data.business_name}`}
@@ -379,7 +353,7 @@ export default function UserSettingsPage() {
                 {shareUrl}
               </p>
 
-              <div className="mt-5 grid gap-2 sm:grid-cols-3">
+              <div className="mx-auto mt-4 grid max-w-sm grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => void copyBusinessLink()}
@@ -394,14 +368,6 @@ export default function UserSettingsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void shareBusinessLink()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <Share2 size={16} aria-hidden="true" />
-                  Share link
-                </button>
-                <button
-                  type="button"
                   onClick={downloadA4QrSheet}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white transition hover:bg-blue-700"
                 >
@@ -409,9 +375,6 @@ export default function UserSettingsPage() {
                   Download A4
                 </button>
               </div>
-              <p className="mt-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                The A4 sheet has a large QR code centered for printing and display.
-              </p>
               {shareFeedback && (
                 <p role="status" className="mt-3 text-center text-sm text-green-700 dark:text-green-400">
                   {shareFeedback}
