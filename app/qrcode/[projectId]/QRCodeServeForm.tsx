@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 export default function QRCodeServeForm({
   projectId,
@@ -10,6 +11,7 @@ export default function QRCodeServeForm({
   projectId: string;
 }) {
   const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
   const [customerName, setCustomerName] = useState("");
   const [pin, setPin] = useState("");
   const [queueCode, setQueueCode] = useState("");
@@ -24,30 +26,17 @@ export default function QRCodeServeForm({
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch("/api/queue-qr-serve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, customerName, pin, queueCode }),
-      });
-      const result: unknown = await response.json();
-      if (!response.ok) {
-        const message =
-          typeof result === "object" &&
-          result !== null &&
-          "error" in result &&
-          typeof result.error === "string"
-            ? result.error
-            : "The customer could not be verified and served.";
-        throw new Error(message);
-      }
-      if (
-        typeof result !== "object" ||
-        result === null ||
-        !("status" in result) ||
-        result.status !== "served"
-      ) {
-        throw new Error("The queue verification response was invalid.");
-      }
+      const { data: queueId, error: serveError } = await supabase.rpc(
+        "serve_queue_from_qr",
+        {
+          p_project_id: projectId,
+          p_customer_name: customerName,
+          p_pin: pin,
+          p_queue_code: queueCode,
+        },
+      );
+      if (serveError) throw serveError;
+      if (!queueId) throw new Error("The queue entry could not be served.");
 
       setConfirmationOpen(false);
       setServed(true);

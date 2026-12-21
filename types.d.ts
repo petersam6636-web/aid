@@ -763,6 +763,15 @@ export type Database = {
         };
         Returns: number;
       };
+      serve_queue_from_qr: {
+        Args: {
+          p_project_id: string;
+          p_customer_name: string;
+          p_pin: string;
+          p_queue_code: string;
+        };
+        Returns: string;
+      };
       complete_queue_service_request: {
         Args: {
           p_request_id: string;
