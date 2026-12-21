@@ -3,11 +3,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { createClient } from "@/lib/supabase/client";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import { Loader2 } from "lucide-react";
 import { useApp } from "@/lib/useApp";
+import AuthCaptcha from "./AuthCaptcha";
 
 type Role = "customer" | "user" | "admin";
 
@@ -43,10 +43,8 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [isCheckingRole, setIsCheckingRole] = useState(true);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaError, setCaptchaError] = useState("");
-  const captchaRef = useRef<TurnstileInstance>(null);
   const authPanelRef = useRef<HTMLElement>(null);
   const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
 
@@ -82,10 +80,7 @@ export default function RegisterPage() {
         throw authError;
       }
 
-      if (!user) {
-        if (active) setIsCheckingRole(false);
-        return;
-      }
+      if (!user) return;
 
       const { data: roleData, error: roleError } = await supabase
         .from("roles")
@@ -116,17 +111,11 @@ export default function RegisterPage() {
         return;
       }
 
-      if (active) setIsCheckingRole(false);
     };
 
     void checkCurrentUserRole().catch((checkError: unknown) => {
       if (!active) return;
-      setError(
-        checkError instanceof Error
-          ? checkError.message
-          : "Could not verify your account role.",
-      );
-      setIsCheckingRole(false);
+      setError(getAuthErrorMessage(checkError));
     });
 
     return () => {
@@ -262,25 +251,11 @@ export default function RegisterPage() {
     } finally {
       setLoading(false);
       setCaptchaToken(null);
-      captchaRef.current?.reset();
+      setCaptchaWidgetKey((key) => key + 1);
     }
   }
 
   const errorHint = getAuthErrorHint(error);
-
-  if (isCheckingRole) {
-    return (
-      <main
-        className="flex min-h-screen items-center justify-center px-5 py-12"
-        role="status"
-      >
-        <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
-          <Loader2 size={18} className="animate-spin text-blue-600" />
-          Checking your account...
-        </div>
-      </main>
-    );
-  }
 
   return (
     <main className="min-h-screen flex items-center justify-center px-5 py-12">
@@ -352,11 +327,9 @@ export default function RegisterPage() {
 
             <div className="space-y-2">
               {siteKey ? (
-                <Turnstile
-                  key={captchaWidgetKey}
-                  ref={captchaRef}
+                <AuthCaptcha
                   siteKey={siteKey}
-                  options={{ action: "buzaid_auth" }}
+                  widgetKey={captchaWidgetKey}
                   onSuccess={(token) => {
                     setCaptchaToken(token);
                     setCaptchaError("");
@@ -387,7 +360,6 @@ export default function RegisterPage() {
                       setCaptchaToken(null);
                       setCaptchaError("");
                       setCaptchaWidgetKey((key) => key + 1);
-                      captchaRef.current?.reset();
                     }}
                     className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
                   >
@@ -467,7 +439,7 @@ export default function RegisterPage() {
               setMessage("");
               setCaptchaToken(null);
               setCaptchaError("");
-              captchaRef.current?.reset();
+              setCaptchaWidgetKey((key) => key + 1);
             }}
             className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
           >

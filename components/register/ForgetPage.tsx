@@ -3,9 +3,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { createClient } from "@/lib/supabase/client";
 import { Loader2 } from "lucide-react";
+import AuthCaptcha from "./AuthCaptcha";
 
 export default function ForgetPage() {
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
@@ -19,7 +19,6 @@ export default function ForgetPage() {
   const [error, setError] = useState("");
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaError, setCaptchaError] = useState("");
-  const captchaRef = useRef<TurnstileInstance>(null);
   const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
   const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
@@ -124,7 +123,7 @@ export default function ForgetPage() {
       setLoading(false);
       if (!recovery) {
         setCaptchaToken(null);
-        captchaRef.current?.reset();
+        setCaptchaWidgetKey((key) => key + 1);
       }
     }
   }
@@ -187,11 +186,9 @@ export default function ForgetPage() {
           {!recovery && (
             <div className="space-y-2">
               {siteKey ? (
-                <Turnstile
-                  key={captchaWidgetKey}
-                  ref={captchaRef}
+                <AuthCaptcha
                   siteKey={siteKey}
-                  options={{ action: "buzaid_auth" }}
+                  widgetKey={captchaWidgetKey}
                   onSuccess={(token) => {
                     setCaptchaToken(token);
                     setCaptchaError("");
@@ -222,7 +219,6 @@ export default function ForgetPage() {
                       setCaptchaToken(null);
                       setCaptchaError("");
                       setCaptchaWidgetKey((key) => key + 1);
-                      captchaRef.current?.reset();
                     }}
                     className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
                   >
