@@ -152,7 +152,10 @@ export default function CustomerDashboard({
 
           {/* 05. QUEUE STATUS */}
           <div className="min-w-0 md:order-5 xl:order-none xl:col-span-5">
-            <QueueStatusChart counts={queueStatus} />
+            <QueueStatusChart
+              counts={queueStatus}
+              showCalled={!isBusinessOwner}
+            />
           </div>
 
           {/* 06. DISCOVER BUSINESSES */}
@@ -180,7 +183,6 @@ export default function CustomerDashboard({
             )}
           </div>
 
-          {/* 09. CALLED CUSTOMERS */}
           <div className="min-w-0 md:order-10 xl:order-none xl:col-span-4">
             {isBusinessOwner ? (
               <CalledCustomersCard customers={queueCustomers} />

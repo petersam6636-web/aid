@@ -14,20 +14,28 @@ const ReactECharts = dynamic(
 
 type Props = {
   counts: QueueStatusCounts;
+  showCalled?: boolean;
 };
 
-export default function QueueStatusChart({ counts }: Props) {
+export default function QueueStatusChart({
+  counts,
+  showCalled = true,
+}: Props) {
   const items = [
     {
       name: "Waiting",
       value: counts.waiting,
       color: "#F59E0B",
     },
-    {
-      name: "Called",
-      value: counts.called,
-      color: "#3B82F6",
-    },
+    ...(showCalled
+      ? [
+          {
+            name: "Called",
+            value: counts.called,
+            color: "#3B82F6",
+          },
+        ]
+      : []),
     {
       name: "Served",
       value: counts.served,

@@ -944,88 +944,65 @@ export default function ServicesManagement() {
               </p>
             </div>
           ) : (
-            <ul className="divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {services.map((service) => (
-                <li key={service.id} className="flex gap-4 py-5 sm:gap-5">
-                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500">
+                <li
+                  key={service.id}
+                  className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition-colors hover:border-blue-200 dark:border-slate-800 dark:bg-[#111C2E] dark:hover:border-blue-500/40"
+                >
+                  <div className="relative flex aspect-[16/8] items-center justify-center overflow-hidden bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-500">
                     {service.image_url ? (
                       <Image
                         src={service.image_url}
                         alt=""
                         fill
                         unoptimized
-                        sizes="64px"
+                        sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
                         className="object-cover"
                       />
                     ) : (
-                      <Wrench size={21} />
+                      <Wrench size={28} />
                     )}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                      <h2 className="font-semibold text-slate-900 dark:text-white">
-                        {service.service_name}
-                      </h2>
+                  <div className="flex min-w-0 flex-1 flex-col p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-blue-700 dark:text-blue-300">
+                          {service.category}
+                        </p>
+                        <h2 className="mt-1 truncate text-base font-semibold text-slate-900 dark:text-white">
+                          {service.service_name}
+                        </h2>
+                      </div>
                       {formatPrice(service.price) && (
-                        <span className="text-sm font-semibold text-blue-700 dark:text-blue-300">
+                        <span className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
                           {formatPrice(service.price)}
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {service.category}
-                    </p>
                     {service.description && (
-                      <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600 dark:text-slate-300">
+                      <p className="mt-3 line-clamp-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
                         {service.description}
                       </p>
                     )}
-                    {service.options.length > 0 && (
-                      <div className="mt-4">
-                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Options
-                        </p>
-                        <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-                          {service.options.map((option) => (
-                            <li
-                              key={option.id}
-                              className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400"
-                            >
-                              {option.image_url && (
-                                <span className="relative h-7 w-7 overflow-hidden rounded-md bg-slate-100 dark:bg-slate-800">
-                                  <Image
-                                    src={option.image_url}
-                                    alt=""
-                                    fill
-                                    unoptimized
-                                    sizes="28px"
-                                    className="object-cover"
-                                  />
-                                </span>
-                              )}
-                              <span>{option.name}</span>
-                              {formatPrice(option.price) && (
-                                <span className="font-medium text-slate-800 dark:text-slate-200">
-                                  {formatPrice(option.price)}
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {service.options.length}{" "}
+                        {service.options.length === 1 ? "option" : "options"}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setServiceDetails(service)}
-                        className="text-xs font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 transition hover:text-blue-800 dark:text-blue-300 dark:decoration-blue-500/50 dark:hover:text-blue-200"
+                        className="text-xs font-semibold text-blue-700 transition hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
                       >
-                        View more
+                        View details
                       </button>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => openOptionDialog(service)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 transition hover:text-blue-700 dark:text-slate-300 dark:hover:text-blue-300"
+                        className={`${secondaryButtonClass} min-h-9 w-full px-3 text-xs`}
                       >
                         <Plus size={14} />
                         Add sub-service

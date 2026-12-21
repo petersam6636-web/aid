@@ -15,7 +15,7 @@ import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 const navigationItems = [
   { name: "Queue", href: "/user/queue", icon: ListChecks },
   { name: "Sales", href: "/user/sales", icon: TrendingUp },
-  { name: "Services", href: "/user/product", icon: Wrench },
+  { name: "Services", href: "/user/service", icon: Wrench },
   { name: "Inbox", href: "/user/inbox", icon: Inbox },
   { name: "Settings", href: "/user/settings", icon: Settings },
 ];
