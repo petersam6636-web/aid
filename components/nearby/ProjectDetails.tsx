@@ -14,15 +14,6 @@ type ProjectDetailsProps = {
   projectId: string;
 };
 
-const cancelJoinFlow = () => {
-  if (submittingJoin) return;
-  if (pathname.startsWith("/registercustomer/")) {
-    router.replace("/home");
-    return;
-  }
-  setSelectedService(null);
-};
-
 type QueueSummary = {
   user_id: string | null;
   service_id: string;
@@ -223,6 +214,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     if (pathname.startsWith("/registercustomer/")) {
       router.replace("/home");
     }
+  };
+
+  const cancelJoinFlow = () => {
+    if (submittingJoin) return;
+    if (pathname.startsWith("/registercustomer/")) {
+      router.replace("/home");
+      return;
+    }
+    setSelectedService(null);
   };
 
   const loadProject = useCallback(async (forceRefresh = false) => {
