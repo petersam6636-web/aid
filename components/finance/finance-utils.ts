@@ -106,27 +106,36 @@ export function calculateFinance(
   };
 }
 
-export function getTodayFinancialTotals(
-  records: BusinessLedgerRow[],
-) {
-  const today = new Date();
-  const todayKey = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
+export function getFinanceDateKey(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
   ].join("-");
+}
 
+export function getLastSixFinanceDays() {
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date();
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() - index);
+
+    return {
+      date,
+      key: getFinanceDateKey(date),
+    };
+  });
+}
+
+export function getFinancialTotalsForDate(
+  records: BusinessLedgerRow[],
+  dateKey: string,
+) {
   const totals = records.reduce(
     (totals, record) => {
       const date = new Date(record.created_at);
       if (Number.isNaN(date.getTime())) return totals;
-
-      const recordKey = [
-        date.getFullYear(),
-        String(date.getMonth() + 1).padStart(2, "0"),
-        String(date.getDate()).padStart(2, "0"),
-      ].join("-");
-      if (recordKey !== todayKey) return totals;
+      if (getFinanceDateKey(date) !== dateKey) return totals;
 
       const amount = Number(record.amount);
       if (record.type === "sale") totals.sales += amount;
@@ -144,12 +153,14 @@ export function getTodayFinancialTotals(
   };
 }
 
-export function getTodaySalesStats(records: BusinessLedgerRow[]) {
-  const today = new Date().toDateString();
+export function getSalesStatsForDate(
+  records: BusinessLedgerRow[],
+  dateKey: string,
+) {
   const sales = records.filter(
     (record) =>
       record.type === "sale" &&
-      new Date(record.created_at).toDateString() === today,
+      getFinanceDateKey(new Date(record.created_at)) === dateKey,
   );
   const total = sales.reduce(
     (sum, record) => sum + Number(record.amount),

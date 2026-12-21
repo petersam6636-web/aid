@@ -19,6 +19,10 @@ import {
   RecentDebtPaymentsCard,
   FinanceActionDialogs,
 } from "./FinanceCards";
+import {
+  getFinanceDateKey,
+  getLastSixFinanceDays,
+} from "./finance-utils";
 
 import type { BusinessDebtsRow } from "@/types";
 
@@ -33,6 +37,11 @@ function DashboardContent({
   const [selectedDebt, setSelectedDebt] =
     useState<BusinessDebtsRow | null>(null);
   const { previewMode, setPreviewMode } = useFinanceDashboardState();
+  const [selectedDateKey, setSelectedDateKey] = useState(() =>
+    getFinanceDateKey(new Date()),
+  );
+  const financeDays = getLastSixFinanceDays();
+  const todayKey = getFinanceDateKey(new Date());
 
   return (
     <>
@@ -117,22 +126,78 @@ function DashboardContent({
             </div>
           )}
 
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#101827]">
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                Daily summary
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Today stays live; choose a date from the past five days to review.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+              <span>Date</span>
+              <select
+                value={selectedDateKey}
+                onChange={(event) => setSelectedDateKey(event.target.value)}
+                aria-label="Select financial summary date"
+                className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
+              >
+                {financeDays.map(({ date, key }, index) => (
+                  <option key={key} value={key}>
+                    {index === 0
+                      ? `Today · ${date.toLocaleDateString("en-GH", {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                        })}`
+                      : date.toLocaleDateString("en-GH", {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                        })}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-12 xl:gap-6">
             <section
               aria-label="Financial summary"
               className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 md:col-span-2 lg:grid-cols-4 xl:col-span-12 xl:grid-cols-12 xl:gap-5"
             >
               <div className="min-w-0 xl:col-span-3">
-                <DailyFinanceCard projectId={projectId} metric="sales" />
+                <DailyFinanceCard
+                  projectId={projectId}
+                  metric="sales"
+                  selectedDateKey={selectedDateKey}
+                  isToday={selectedDateKey === todayKey}
+                />
               </div>
               <div className="min-w-0 xl:col-span-3">
-                <DailyFinanceCard projectId={projectId} metric="netCash" />
+                <DailyFinanceCard
+                  projectId={projectId}
+                  metric="netCash"
+                  selectedDateKey={selectedDateKey}
+                  isToday={selectedDateKey === todayKey}
+                />
               </div>
               <div className="min-w-0 xl:col-span-3">
-                <DailyFinanceCard projectId={projectId} metric="income" />
+                <DailyFinanceCard
+                  projectId={projectId}
+                  metric="income"
+                  selectedDateKey={selectedDateKey}
+                  isToday={selectedDateKey === todayKey}
+                />
               </div>
               <div className="min-w-0 xl:col-span-3">
-                <DailyFinanceCard projectId={projectId} metric="expenses" />
+                <DailyFinanceCard
+                  projectId={projectId}
+                  metric="expenses"
+                  selectedDateKey={selectedDateKey}
+                  isToday={selectedDateKey === todayKey}
+                />
               </div>
             </section>
 

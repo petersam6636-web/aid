@@ -47,12 +47,13 @@ import {
 import {
   calculateFinance,
   formatMoney,
+  getFinanceDateKey,
+  getFinancialTotalsForDate,
   getDailyFinancials,
   getDailySales,
   getFinancePreviewLedger,
   getDebtBalance,
-  getTodayFinancialTotals,
-  getTodaySalesStats,
+  getSalesStatsForDate,
 } from "./finance-utils";
 
 import {
@@ -995,9 +996,13 @@ function AreaChart({
 export function DailyFinanceCard({
   projectId,
   metric,
+  selectedDateKey,
+  isToday,
 }: {
   projectId: string;
   metric: "income" | "expenses" | "sales" | "netCash";
+  selectedDateKey: string;
+  isToday: boolean;
 }) {
   const queryConfig = ({
     income: { ledgerType: "income", revisionScope: "income" },
@@ -1011,38 +1016,45 @@ export function DailyFinanceCard({
     queryConfig.revisionScope,
   );
   const totals = useMemo(
-    () => getTodayFinancialTotals(data ?? []),
-    [data],
+    () => getFinancialTotalsForDate(data ?? [], selectedDateKey),
+    [data, selectedDateKey],
   );
   const salesStats = useMemo(
-    () => getTodaySalesStats(data ?? []),
-    [data],
+    () => getSalesStatsForDate(data ?? [], selectedDateKey),
+    [data, selectedDateKey],
   );
+  const selectedDateLabel = isToday
+    ? "today"
+    : new Date(`${selectedDateKey}T12:00:00`).toLocaleDateString("en-GH", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      });
 
   const config = {
     income: {
-      title: "Income today",
-      subtitle: "Other income recorded today",
+      title: `Income ${selectedDateLabel}`,
+      subtitle: `Other income recorded ${selectedDateLabel}`,
       icon: Banknote,
       color: "green" as const,
     },
     expenses: {
-      title: "Expenses today",
-      subtitle: "Business spending recorded today",
+      title: `Expenses ${selectedDateLabel}`,
+      subtitle: `Business spending recorded ${selectedDateLabel}`,
       icon: TrendingDown,
       color: "red" as const,
     },
     sales: {
-      title: "Sales today",
+      title: `Sales ${selectedDateLabel}`,
       subtitle: salesStats.count
         ? `${salesStats.count} transactions · ${formatMoney(salesStats.average)} average sale`
-        : "No sales recorded today",
+        : `No sales recorded ${selectedDateLabel}`,
       icon: ShoppingBag,
       color: "blue" as const,
     },
     netCash: {
-      title: "Net cash today",
-      subtitle: "Sales + income - expenses",
+      title: `Net cash ${selectedDateLabel}`,
+      subtitle: `Sales + income - expenses ${selectedDateLabel}`,
       icon: Wallet,
       color: totals.netCash < 0 ? "red" as const : "green" as const,
     },
@@ -1219,7 +1231,7 @@ export function FinancialChartCard({
   const { data, loading, error } = useLedger(projectId);
 
   const totals = useMemo(
-    () => getTodayFinancialTotals(data ?? []),
+    () => getFinancialTotalsForDate(data ?? [], getFinanceDateKey(new Date())),
     [data],
   );
 
@@ -2108,7 +2120,7 @@ export function CreateDebtDialog({
         ghanaCardPath = privateImage.publicId;
       }
 
-      // Record the credit sale as a sale.
+      // Record borrowed debt as an expense, not a sale.
       const { data: debt, error: debtError } = await supabase
         .from("business_debts")
         .insert({
@@ -2134,9 +2146,9 @@ export function CreateDebtDialog({
         .insert({
           project_id: projectId,
           user_id: auth.user.id,
-          type: "sale",
+          type: "expense",
           amount: value,
-          description: `Credit sale: ${name.trim()}`,
+          description: `Borrowed debt: ${name.trim()}`,
           service_mode: null,
         });
 
@@ -2157,7 +2169,7 @@ export function CreateDebtDialog({
       }
 
       preserveUploadedFiles = true;
-      notifyLedgerChange(["sale"]);
+      notifyLedgerChange(["expense"]);
       setName("");
       setPhone("");
       setAmount("");
@@ -2197,33 +2209,33 @@ export function CreateDebtDialog({
   };
 
   return (
-    <Dialog title="Create customer debt" onClose={closeDialog} compact>
+    <Dialog title="Record borrowed debt" onClose={closeDialog} compact>
       <form onSubmit={submit} className="space-y-4">
         <AnimatedDebtSection
           title="Debt details"
-          description="Add the customer's contact and credit sale information."
+          description="Record an amount your business has borrowed and needs to repay."
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField
               wrapperClassName="sm:col-span-2 !space-y-1"
-              label="Customer full name"
+              label="Lender / creditor full name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Customer name"
+              placeholder="Lender or creditor name"
               required
             />
 
             <FormField
               wrapperClassName="!space-y-1"
-              label="Phone number"
+              label="Lender phone number"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="Customer phone"
+              placeholder="Lender phone"
             />
 
             <FormField
               wrapperClassName="!space-y-1"
-              label="Credit sale amount (GH₵)"
+              label="Borrowed amount (GH₵)"
               type="number"
               min="0.01"
               step="0.01"
@@ -2238,7 +2250,7 @@ export function CreateDebtDialog({
               label="Description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="What was purchased?"
+              placeholder="What was borrowed?"
             />
 
             <FormField
@@ -2253,7 +2265,7 @@ export function CreateDebtDialog({
 
         <AnimatedDebtSection
           title="Supporting images"
-          description="Attach proof for the credit sale. The Ghana Card image is stored privately."
+          description="Attach proof for this debt. The Ghana Card image is stored privately."
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <DebtImageField
@@ -2279,7 +2291,7 @@ export function CreateDebtDialog({
           <FormMessage message={error} />
         )}
 
-        <FormButton loading={loading}>Create debt</FormButton>
+        <FormButton loading={loading}>Record debt</FormButton>
       </form>
     </Dialog>
   );
