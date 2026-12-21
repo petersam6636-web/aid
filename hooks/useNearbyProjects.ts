@@ -23,7 +23,6 @@ type UseNearbyProjectsOptions = {
 type QueueRow = {
   project_id: string;
   service_id: string;
-  user_id: string;
   served: boolean;
   cancelled: boolean;
 };
@@ -208,7 +207,7 @@ export function useNearbyProjects({
   const locationReady = enabled && coordinatesValid;
 
   const fetchFallbackPage = useCallback(
-    async (offset: number, currentUserId: string | null): Promise<FetchedPage> => {
+    async (offset: number): Promise<FetchedPage> => {
       const { data: projectData, error: projectError } = await supabase
         .from("project")
         .select("*")
@@ -231,7 +230,7 @@ export function useNearbyProjects({
           .order("created_at", { ascending: false }),
         supabase
           .from("service_queues")
-          .select("project_id,service_id,user_id,served,cancelled")
+          .select("project_id,service_id,served,cancelled")
           .in("project_id", projectIds)
           .eq("cancelled", false)
           .limit(5000),
@@ -267,11 +266,7 @@ export function useNearbyProjects({
           served: 0,
         };
         if (!queue.cancelled && queue.served) stats.served += 1;
-        if (
-          !queue.cancelled &&
-          !queue.served &&
-          queue.user_id !== currentUserId
-        ) {
+        if (!queue.cancelled && !queue.served) {
           stats.waiting += 1;
         }
         queuesByService.set(queue.service_id, stats);
@@ -368,15 +363,6 @@ export function useNearbyProjects({
       requestVersion: number,
       append: boolean,
     ): Promise<void> => {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-      if (authError && authError.name !== "AuthSessionMissingError") {
-        throw authError;
-      }
-      const currentUserId = user?.id ?? null;
-
       let page: FetchedPage;
       let nearbyPageError: unknown = null;
 
@@ -385,7 +371,7 @@ export function useNearbyProjects({
           throw new Error("Customer location is unavailable.");
         }
         const [directoryPage, nearbyPage] = await Promise.all([
-          fetchFallbackPage(offset, currentUserId),
+          fetchFallbackPage(offset),
           (async () => {
             try {
               const { data, error: rpcError } = await supabase.rpc(
@@ -408,54 +394,8 @@ export function useNearbyProjects({
         ]);
         nearbyPageError = nearbyPage.error;
 
-        const nearbyProjectIds = nearbyPage.projects.map((project) => project.id);
-        const ownQueueCounts = new Map<
-          string,
-          Map<string, number>
-        >();
-        if (currentUserId && nearbyProjectIds.length > 0) {
-          const { data: ownQueues, error: ownQueuesError } = await supabase
-            .from("service_queues")
-            .select("project_id,service_id")
-            .eq("user_id", currentUserId)
-            .eq("served", false)
-            .eq("cancelled", false)
-            .in("project_id", nearbyProjectIds);
-          if (ownQueuesError) throw ownQueuesError;
-
-          (ownQueues ?? []).forEach((queue) => {
-            const countsByService =
-              ownQueueCounts.get(queue.project_id) ?? new Map<string, number>();
-            countsByService.set(
-              queue.service_id,
-              (countsByService.get(queue.service_id) ?? 0) + 1,
-            );
-            ownQueueCounts.set(queue.project_id, countsByService);
-          });
-        }
-
-        const adjustedNearbyProjects = nearbyPage.projects.map((project) => {
-          const ownCounts = ownQueueCounts.get(project.id);
-          const services = project.services.map((service) => ({
-            ...service,
-            people_in_queue: Math.max(
-              0,
-              service.people_in_queue - (ownCounts?.get(service.id) ?? 0),
-            ),
-          }));
-          const ownWaiting = [...(ownCounts?.values() ?? [])].reduce(
-            (total, count) => total + count,
-            0,
-          );
-          return {
-            ...project,
-            people_in_queue: Math.max(0, project.people_in_queue - ownWaiting),
-            services,
-          };
-        });
-
         const projectsById = new Map(
-          adjustedNearbyProjects.map((project) => [project.id, project]),
+          nearbyPage.projects.map((project) => [project.id, project]),
         );
         directoryPage.projects.forEach((project) => {
           if (!projectsById.has(project.id)) {
@@ -468,7 +408,7 @@ export function useNearbyProjects({
           projects: [...projectsById.values()],
         };
       } else {
-        page = await fetchFallbackPage(offset, currentUserId);
+        page = await fetchFallbackPage(offset);
       }
 
       if (requestVersion !== requestVersionRef.current) return;

@@ -212,7 +212,7 @@ export default function CurrentQueueCard({
   const verificationFeedbackTimer = useRef<number | null>(null);
   const requestStatusesRef = useRef(requestStatuses);
   const activeCustomers = customers.filter((customer) => !customer.served);
-  const visibleCustomers = activeCustomers.slice(0, 3);
+  const visibleCustomers = activeCustomers.slice(0, 6);
   const approvalCustomers = activeCustomers
     .filter((customer) => customer.projectId && customer.userMode === "phone")
     .slice(0, 6);
@@ -654,7 +654,7 @@ export default function CurrentQueueCard({
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
               <Users size={13} />
-              Top 3
+              Top 6
             </span>
             <button
               type="button"
@@ -670,7 +670,7 @@ export default function CurrentQueueCard({
       >
         {loading ? (
           <div className="space-y-3" role="status" aria-label="Loading queue">
-            {Array.from({ length: 3 }, (_, index) => (
+            {Array.from({ length: 6 }, (_, index) => (
               <div
                 key={index}
                 className="flex items-center gap-3 rounded-xl border border-slate-100 p-2.5 dark:border-slate-800"
@@ -697,7 +697,7 @@ export default function CurrentQueueCard({
         ) : (
           <ol
             className="space-y-3"
-            aria-label="First three customers in the current queue"
+            aria-label="First six customers in the current queue"
           >
             {visibleCustomers.map((customer, index) => (
               <QueueCustomerRow
