@@ -63,7 +63,12 @@ export async function POST(request: Request) {
     (isImage && !allowedImageTypes.has(file.type)) ||
     (isChatImage && !file.type.startsWith("image/"))
   ) {
-    return jsonError("Choose a JPG, PNG or WebP image.", 400);
+    return jsonError(
+      isChatImage
+        ? "Choose a supported image file."
+        : "Choose a JPG, PNG or WebP image.",
+      400,
+    );
   }
   const maxFileSize = isChatImage ? maxChatImageSize : maxImageSize;
   if (file.size === 0 || file.size > maxFileSize) {
@@ -105,7 +110,16 @@ export async function POST(request: Request) {
     return NextResponse.json({
       publicId: result.public_id,
       resourceType: result.resource_type,
-      secureUrl: purpose === "ghana-card" ? null : result.secure_url,
+      secureUrl:
+        purpose === "ghana-card"
+          ? null
+          : cloudinary.url(result.public_id, {
+              secure: true,
+              resource_type: "image",
+              version: result.version,
+              fetch_format: "auto",
+              quality: "auto",
+            }),
     });
   } catch (uploadError) {
     console.error("Cloudinary image upload failed:", uploadError);
