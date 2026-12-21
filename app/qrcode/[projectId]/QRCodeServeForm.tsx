@@ -1,15 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
-import { verifyQueuePin } from "@/lib/queue/verify-pin";
-
-function normalizeName(value: string) {
-  return value.trim().replace(/\s+/g, " ").toLowerCase();
-}
 
 export default function QRCodeServeForm({
   projectId,
@@ -17,11 +10,11 @@ export default function QRCodeServeForm({
   projectId: string;
 }) {
   const router = useRouter();
-  const supabase = useMemo(() => createClient(), []);
   const [customerName, setCustomerName] = useState("");
   const [pin, setPin] = useState("");
   const [queueCode, setQueueCode] = useState("");
   const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [served, setServed] = useState(false);
@@ -31,64 +24,34 @@ export default function QRCodeServeForm({
     setBusy(true);
     setError(null);
     try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!authData.user) {
-        throw new Error("Sign in with the business owner account to verify this queue.");
-      }
-
-      const { data: project, error: projectError } = await supabase
-        .from("project")
-        .select("user_id")
-        .eq("id", projectId)
-        .maybeSingle();
-      if (projectError) throw projectError;
-      if (!project || project.user_id !== authData.user.id) {
-        throw new Error("Sign in with this business owner account to verify the queue.");
-      }
-
-      const { data: queue, error: queueError } = await supabase
-        .from("service_queues")
-        .select("id,user_id,name,project_id,queue_code,pin_hash,served,cancelled")
-        .eq("project_id", projectId)
-        .eq("queue_code", queueCode)
-        .eq("served", false)
-        .eq("cancelled", false)
-        .maybeSingle();
-      if (queueError) throw queueError;
-      if (
-        !queue ||
-        normalizeName(queue.name) !== normalizeName(customerName) ||
-        !(await verifyQueuePin(pin, queue.pin_hash))
-      ) {
-        throw new Error("The name, PIN or queue code does not match an active queue.");
-      }
-
-      const { data: updatedQueue, error: updateError } = await supabase
-        .from("service_queues")
-        .update({ served: true, served_at: new Date().toISOString() })
-        .eq("id", queue.id)
-        .eq("project_id", projectId)
-        .eq("served", false)
-        .eq("cancelled", false)
-        .select("id")
-        .maybeSingle();
-      if (updateError) throw updateError;
-      if (!updatedQueue) {
-        throw new Error("This queue entry is no longer active.");
-      }
-
-      void cleanupServedQueue({
-        queue_id: queue.id,
-        project_id: projectId,
-        queue_code: queue.queue_code,
-        user_id: queue.user_id,
-      }).catch((cleanupError: unknown) => {
-        console.error("Could not clean up the served QR queue:", cleanupError);
+      const response = await fetch("/api/queue-qr-serve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, customerName, pin, queueCode }),
       });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message =
+          typeof result === "object" &&
+          result !== null &&
+          "error" in result &&
+          typeof result.error === "string"
+            ? result.error
+            : "The customer could not be verified and served.";
+        throw new Error(message);
+      }
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("status" in result) ||
+        result.status !== "served"
+      ) {
+        throw new Error("The queue verification response was invalid.");
+      }
+
       setConfirmationOpen(false);
       setServed(true);
-      window.setTimeout(() => router.replace("/user/queue"), 1_600);
+      window.setTimeout(() => router.replace("/home"), 1_600);
     } catch (serveError) {
       console.error("Could not verify and serve the customer:", serveError);
       setConfirmationOpen(false);
@@ -134,8 +97,8 @@ export default function QRCodeServeForm({
                 QR queue verification
               </h1>
               <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                Sign in as the business owner, then verify the customer&apos;s name,
-                6-digit PIN and queue code.
+                Enter the name, 6-digit PIN and queue code for this queue. No
+                business account sign-in is needed.
               </p>
             </div>
           </div>
@@ -221,6 +184,14 @@ export default function QRCodeServeForm({
               <ShieldCheck size={15} />
               Continue
             </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setCancelConfirmationOpen(true)}
+              className="inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
           </form>
         </section>
       )}
@@ -278,6 +249,43 @@ export default function QRCodeServeForm({
                   <Check size={15} />
                 )}
                 Yes, serve
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {cancelConfirmationOpen && !served && (
+        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="qr-cancel-confirm-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#101827]"
+          >
+            <h2
+              id="qr-cancel-confirm-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              Leave queue verification?
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Your queue will not be changed. You can return to the home page.
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelConfirmationOpen(false)}
+                className="min-h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                No, stay
+              </button>
+              <button
+                type="button"
+                onClick={() => router.replace("/home")}
+                className="min-h-11 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700"
+              >
+                Yes, go home
               </button>
             </div>
           </section>

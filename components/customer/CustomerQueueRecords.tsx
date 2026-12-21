@@ -560,7 +560,7 @@ export default function CustomerQueueRecords({
                           setCancelError(null);
                           setQueueToCancel(queue);
                         }}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+                        className="inline-flex min-h-10 w-full basis-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
                       >
                         <Ban size={15} aria-hidden="true" />
                         Cancel queue

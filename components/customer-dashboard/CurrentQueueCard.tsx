@@ -87,11 +87,9 @@ function formatJoinedAt(value: string) {
 function QueueCustomerRow({
   customer,
   index,
-  onManualServe,
 }: {
   customer: QueueCustomerPreview;
   index: number;
-  onManualServe: (customer: QueueCustomerPreview) => void;
 }) {
   const phoneHref = customer.phoneNumber?.replace(/[^\d+]/g, "");
   const statusClass =
@@ -159,16 +157,6 @@ function QueueCustomerRow({
           )}
         </div>
       </div>
-      {customer.projectId && customer.userMode === "phoneless" && (
-        <button
-          type="button"
-          onClick={() => onManualServe(customer)}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-        >
-          <ShieldCheck size={12} />
-          Verify
-        </button>
-      )}
     </li>
   );
 }
@@ -589,6 +577,7 @@ export default function CurrentQueueCard({
       const result = await postQueueServiceApproval({
         action: "manual_serve",
         queueId: customer.id,
+        projectId: customer.projectId ?? dashboardProjectId ?? undefined,
         customerName: manualName,
         pin: manualPin,
         queueCode: manualQueueCode,
@@ -715,7 +704,6 @@ export default function CurrentQueueCard({
                 key={customer.id}
                 customer={customer}
                 index={index}
-                onManualServe={openManualServe}
               />
             ))}
           </ol>
@@ -1045,7 +1033,7 @@ export default function CurrentQueueCard({
                       </span>
                     </span>
                     <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-                      Verify
+                      Select
                     </span>
                   </button>
                 </li>
@@ -1151,7 +1139,6 @@ export default function CurrentQueueCard({
                     key={customer.id}
                     customer={customer}
                     index={index}
-                    onManualServe={openManualServe}
                   />
                 ))}
               </ol>

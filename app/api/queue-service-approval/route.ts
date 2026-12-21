@@ -202,36 +202,27 @@ export async function POST(request: Request) {
       const customerName = readText(body.customerName);
       const pin = readText(body.pin);
       const queueCode = readText(body.queueCode);
-      if ((!queueId && !requestedProjectId) || !customerName || !pin || !queueCode) {
+      if (
+        !queueId ||
+        !requestedProjectId ||
+        !customerName ||
+        !pin ||
+        !queueCode
+      ) {
         return jsonError("Enter the customer's name, PIN and queue code.", 400);
       }
       if (!/^\d{6}$/.test(pin) || !/^\d{6}$/.test(queueCode)) {
         return jsonError("The PIN and queue code must be 6 digits.", 400);
       }
 
-      const queueResult = queueId
-        ? await supabase
-          .from("service_queues")
-          .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
-          .eq("id", queueId)
-          .maybeSingle()
-        : requestedProjectId
-          ? await supabase
-          .from("service_queues")
-          .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
-          .eq("project_id", requestedProjectId)
-          .eq("queue_code", queueCode)
-          .eq("served", false)
-          .eq("cancelled", false)
-          .maybeSingle()
-          : null;
-      if (!queueResult) {
-        return jsonError("Queue entry or project is required.", 400);
-      }
-      const { data: queue, error: queueError } = queueResult;
+      const { data: queue, error: queueError } = await supabase
+        .from("service_queues")
+        .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
+        .eq("id", queueId)
+        .maybeSingle();
       if (queueError) throw queueError;
       if (!queue) return jsonError("Queue entry could not be found.", 404);
-      if (requestedProjectId && queue.project_id !== requestedProjectId) {
+      if (queue.project_id !== requestedProjectId) {
         return jsonError("This queue entry belongs to a different business.", 403);
       }
 
@@ -259,6 +250,7 @@ export async function POST(request: Request) {
         .from("service_queues")
         .update({ served: true, served_at: new Date().toISOString() })
         .eq("id", queue.id)
+        .eq("project_id", requestedProjectId)
         .eq("served", false)
         .eq("cancelled", false)
         .select("id")
