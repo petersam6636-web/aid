@@ -45,6 +45,7 @@ export default function RegisterPage() {
   const [message, setMessage] = useState("");
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaError, setCaptchaError] = useState("");
+  const [useEmailCaptcha, setUseEmailCaptcha] = useState(false);
   const authPanelRef = useRef<HTMLElement>(null);
   const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
 
@@ -187,7 +188,7 @@ export default function RegisterPage() {
       setError("Account protection is not configured. Please contact support.");
       return;
     }
-    if (!captchaToken) {
+    if (!useEmailCaptcha || !captchaToken) {
       setError("Complete the security check before continuing.");
       return;
     }
@@ -326,46 +327,69 @@ export default function RegisterPage() {
             )}
 
             <div className="space-y-2">
-              {siteKey ? (
-                <AuthCaptcha
-                  siteKey={siteKey}
-                  widgetKey={captchaWidgetKey}
-                  onSuccess={(token) => {
-                    setCaptchaToken(token);
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={useEmailCaptcha}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setUseEmailCaptcha(enabled);
+                    setCaptchaToken(null);
                     setCaptchaError("");
                     setError("");
-                  }}
-                  onExpire={() => {
-                    setCaptchaToken(null);
-                    setCaptchaError("Verification expired. Please complete it again.");
-                  }}
-                  onError={() => {
-                    setCaptchaToken(null);
-                    setCaptchaError("Security verification could not load. Check your connection and try again.");
-                  }}
-                />
-              ) : (
-                <p className="text-sm text-red-600 dark:text-red-400">
-                  Account protection is not configured. Please contact support.
-                </p>
-              )}
-              {captchaError && (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="text-sm text-red-600 dark:text-red-400" role="status">
-                    {captchaError}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCaptchaToken(null);
-                      setCaptchaError("");
+                    if (enabled) {
                       setCaptchaWidgetKey((key) => key + 1);
-                    }}
-                    className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
-                  >
-                    Retry verification
-                  </button>
-                </div>
+                    }
+                  }}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                />
+                <span>Show the security check for email and password</span>
+              </label>
+
+              {useEmailCaptcha && (
+                <>
+                  {siteKey ? (
+                    <AuthCaptcha
+                      siteKey={siteKey}
+                      widgetKey={captchaWidgetKey}
+                      onSuccess={(token) => {
+                        setCaptchaToken(token);
+                        setCaptchaError("");
+                        setError("");
+                      }}
+                      onExpire={() => {
+                        setCaptchaToken(null);
+                        setCaptchaError("Verification expired. Please complete it again.");
+                      }}
+                      onError={() => {
+                        setCaptchaToken(null);
+                        setCaptchaError("Security verification could not load. Check your connection and try again.");
+                      }}
+                    />
+                  ) : (
+                    <p className="text-sm text-red-600 dark:text-red-400">
+                      Account protection is not configured. Please contact support.
+                    </p>
+                  )}
+                  {captchaError && (
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="text-sm text-red-600 dark:text-red-400" role="status">
+                        {captchaError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCaptchaToken(null);
+                          setCaptchaError("");
+                          setCaptchaWidgetKey((key) => key + 1);
+                        }}
+                        className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
+                      >
+                        Retry verification
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -391,7 +415,12 @@ export default function RegisterPage() {
 
             <button
               type="submit"
-              disabled={loading || !siteKey || !captchaToken}
+              disabled={
+                loading ||
+                !siteKey ||
+                !useEmailCaptcha ||
+                !captchaToken
+              }
               className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#101827]"
             >
               {loading ? (
@@ -439,6 +468,7 @@ export default function RegisterPage() {
               setMessage("");
               setCaptchaToken(null);
               setCaptchaError("");
+              setUseEmailCaptcha(false);
               setCaptchaWidgetKey((key) => key + 1);
             }}
             className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
