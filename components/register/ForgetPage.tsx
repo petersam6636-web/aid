@@ -20,6 +20,7 @@ export default function ForgetPage() {
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaError, setCaptchaError] = useState("");
   const captchaRef = useRef<TurnstileInstance>(null);
+  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
   const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
   useEffect(() => {
@@ -187,6 +188,7 @@ export default function ForgetPage() {
             <div className="space-y-2">
               {siteKey ? (
                 <Turnstile
+                  key={captchaWidgetKey}
                   ref={captchaRef}
                   siteKey={siteKey}
                   options={{ action: "buzaid_auth" }}
@@ -210,9 +212,23 @@ export default function ForgetPage() {
                 </p>
               )}
               {captchaError && (
-                <p className="text-sm text-red-600 dark:text-red-400" role="status">
-                  {captchaError}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="text-sm text-red-600 dark:text-red-400" role="status">
+                    {captchaError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaptchaToken(null);
+                      setCaptchaError("");
+                      setCaptchaWidgetKey((key) => key + 1);
+                      captchaRef.current?.reset();
+                    }}
+                    className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
+                  >
+                    Retry verification
+                  </button>
+                </div>
               )}
             </div>
           )}

@@ -15,7 +15,7 @@ export default function RegisterPage() {
   const router = useRouter();
   const { setUserId } = useApp();
 
-  const [isLogin, setIsLogin] = useState(false);
+  const [isLogin, setIsLogin] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -23,10 +23,26 @@ export default function RegisterPage() {
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaError, setCaptchaError] = useState("");
   const captchaRef = useRef<TurnstileInstance>(null);
+  const authPanelRef = useRef<HTMLElement>(null);
+  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const animation = authPanelRef.current?.animate(
+      [
+        { opacity: 0, transform: "scale(0.97)" },
+        { opacity: 1, transform: "scale(1)" },
+      ],
+      { duration: 150, easing: "ease-out" },
+    );
+
+    return () => animation?.cancel();
+  }, [isLogin]);
 
   useEffect(() => {
     let active = true;
@@ -258,7 +274,10 @@ export default function RegisterPage() {
           </p>
         </div>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-[#101827]">
+        <section
+          ref={authPanelRef}
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-[#101827]"
+        >
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label htmlFor="register-email" className="text-sm font-medium text-slate-800 dark:text-slate-200">
@@ -290,7 +309,7 @@ export default function RegisterPage() {
                 autoComplete={isLogin ? "current-password" : "new-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
+                placeholder={isLogin ? "Enter your password" : "At least 8 characters"}
                 className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
               />
             </div>
@@ -310,6 +329,7 @@ export default function RegisterPage() {
             <div className="space-y-2">
               {siteKey ? (
                 <Turnstile
+                  key={captchaWidgetKey}
                   ref={captchaRef}
                   siteKey={siteKey}
                   options={{ action: "buzaid_auth" }}
@@ -333,9 +353,23 @@ export default function RegisterPage() {
                 </p>
               )}
               {captchaError && (
-                <p className="text-sm text-red-600 dark:text-red-400" role="status">
-                  {captchaError}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="text-sm text-red-600 dark:text-red-400" role="status">
+                    {captchaError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaptchaToken(null);
+                      setCaptchaError("");
+                      setCaptchaWidgetKey((key) => key + 1);
+                      captchaRef.current?.reset();
+                    }}
+                    className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
+                  >
+                    Retry verification
+                  </button>
+                </div>
               )}
             </div>
 
