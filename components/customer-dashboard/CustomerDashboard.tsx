@@ -9,6 +9,7 @@ import {
 import CurrentQueueCard from "./CurrentQueueCard";
 import ActiveQueuesCard from "./ActiveQueuesCard";
 import CompletedQueuesCard from "./CompletedQueuesCard";
+import CancelledQueuesCard from "./CancelledQueuesCard";
 import QueueActivityChart from "./QueueActivityChart";
 import QueueStatusChart from "./QueueStatusChart";
 import DiscoverBusinessesCard from "./DiscoverBusinessesCard";
@@ -34,6 +35,7 @@ export default function CustomerDashboard({
   activeQueues,
   completedQueues,
   servedQueueHistory,
+  cancelledQueueHistory,
   queueCustomers,
   queueCustomersLoading,
   queueCustomersError,
@@ -141,7 +143,11 @@ export default function CustomerDashboard({
 
           {/* 04. QUEUE ACTIVITY */}
           <div className="min-w-0 md:col-span-2 md:order-4 xl:order-none xl:col-span-7">
-            <QueueActivityChart data={queueActivity} />
+            {isBusinessOwner ? (
+              <CancelledQueuesCard history={cancelledQueueHistory} />
+            ) : (
+              <QueueActivityChart data={queueActivity} />
+            )}
           </div>
 
           {/* 05. QUEUE STATUS */}

@@ -1,4 +1,7 @@
 
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -29,6 +32,9 @@ export default function CompletedQueuesCard({
   isBusinessOwner = false,
   history = [],
 }: Props) {
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const visibleHistory = showAllHistory ? history : history.slice(0, 2);
+
   return (
     <DashboardCard
       title="Completed queues"
@@ -53,32 +59,48 @@ export default function CompletedQueuesCard({
         </div>
 
         {isBusinessOwner && history.length > 0 && (
-          <div
-            aria-label="Recently served queue history"
-            className="mt-3 max-h-28 space-y-1.5 overflow-y-auto"
-          >
-            {history.map((item) => (
-              <article
-                key={item.id}
-                className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 dark:border-emerald-500/20 dark:bg-emerald-500/5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="min-w-0 truncate text-xs font-semibold text-slate-900 dark:text-white">
-                    {item.customerName}
+          <>
+            <div
+              aria-label="Recently served queue history"
+              className={`mt-3 space-y-1.5 overflow-y-auto ${
+                showAllHistory ? "max-h-40" : "max-h-28"
+              }`}
+            >
+              {visibleHistory.map((item) => (
+                <article
+                  key={item.id}
+                  className="rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 dark:border-emerald-500/20 dark:bg-emerald-500/5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 truncate text-xs font-semibold text-slate-900 dark:text-white">
+                      {item.customerName}
+                    </p>
+                    <p className="shrink-0 font-mono text-xs font-bold tracking-wider text-slate-700 dark:text-slate-200">
+                      {item.queueCode}
+                    </p>
+                  </div>
+                  <p className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                    {item.serviceName}
                   </p>
-                  <p className="shrink-0 font-mono text-xs font-bold tracking-wider text-slate-700 dark:text-slate-200">
-                    {item.queueCode}
+                  <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    Served {formatServedAt(item.servedAt)} · PIN verified
                   </p>
-                </div>
-                <p className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-300">
-                  {item.serviceName}
-                </p>
-                <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                  Served {formatServedAt(item.servedAt)} · PIN verified
-                </p>
-              </article>
-            ))}
-          </div>
+                </article>
+              ))}
+            </div>
+            {history.length > 2 && (
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  aria-expanded={showAllHistory}
+                  onClick={() => setShowAllHistory((current) => !current)}
+                  className="min-h-8 rounded-lg px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-500/10"
+                >
+                  {showAllHistory ? "Show less" : `View all (${history.length})`}
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         <Link

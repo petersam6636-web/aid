@@ -133,7 +133,9 @@ export default function QueueStatusChart({ counts }: Props) {
             <span className="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">
               {item.name}
             </span>
-
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+              {item.value.toLocaleString()}
+            </span>
           </div>
         ))}
       </div>

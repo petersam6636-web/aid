@@ -1,10 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
   Check,
   Clock3,
   Copy,
@@ -97,6 +104,14 @@ export default function CustomerQueueRecords({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [copyErrorCode, setCopyErrorCode] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [queueToCancel, setQueueToCancel] =
+    useState<CustomerQueueRecord | null>(null);
+  const [cancelName, setCancelName] = useState("");
+  const [cancelPin, setCancelPin] = useState("");
+  const [cancelQueueCode, setCancelQueueCode] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
 
   const loadRecords = useCallback(async () => {
     try {
@@ -203,6 +218,80 @@ export default function CustomerQueueRecords({
     }
   };
 
+  const cancelQueue = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!queueToCancel || cancelBusy) return;
+
+    setCancelBusy(true);
+    setCancelError(null);
+    setCancelSuccess(null);
+    try {
+      const response = await fetch("/api/queue-cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          queueId: queueToCancel.id,
+          customerName: cancelName,
+          pin: cancelPin,
+          queueCode: cancelQueueCode,
+        }),
+      });
+      const result: unknown = await response.json();
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("error" in result || "cancelledAt" in result)
+      ) {
+        throw new Error("The queue cancellation response was invalid.");
+      }
+      if (!response.ok) {
+        throw new Error(
+          "error" in result && typeof result.error === "string"
+            ? result.error
+            : "This queue could not be cancelled.",
+        );
+      }
+      if (!("cancelledAt" in result) || typeof result.cancelledAt !== "string") {
+        throw new Error("The queue cancellation response was incomplete.");
+      }
+
+      const cancelledAt = result.cancelledAt;
+      setRecords((current) =>
+        current.map((record) =>
+          record.id === queueToCancel.id
+            ? { ...record, cancelled: true, cancelled_at: cancelledAt }
+            : record,
+        ),
+      );
+      setCancelSuccess(
+        `Your queue at ${queueToCancel.project?.business_name ?? "the business"} was cancelled.`,
+      );
+      setQueueToCancel(null);
+      setCancelName("");
+      setCancelPin("");
+      setCancelQueueCode("");
+      window.dispatchEvent(new Event("buzaid:queue-records-updated"));
+    } catch (cancelFailure) {
+      console.error("Could not cancel customer queue:", cancelFailure);
+      setCancelError(
+        cancelFailure instanceof Error
+          ? cancelFailure.message
+          : "This queue could not be cancelled.",
+      );
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
+  const closeCancelDialog = () => {
+    if (cancelBusy) return;
+    setQueueToCancel(null);
+    setCancelName("");
+    setCancelPin("");
+    setCancelQueueCode("");
+    setCancelError(null);
+  };
+
   const content = pageContent[mode];
 
   return (
@@ -285,6 +374,15 @@ export default function CustomerQueueRecords({
         </section>
       )}
 
+      {cancelSuccess && mode === "active" && (
+        <p
+          role="status"
+          className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+        >
+          {cancelSuccess}
+        </p>
+      )}
+
       {loading && (
         <div
           role="status"
@@ -355,6 +453,12 @@ export default function CustomerQueueRecords({
                       <p className="mt-1 flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300">
                         <Check size={13} aria-hidden="true" />
                         Served {formatQueueDate(queue.served_at)} · PIN verified
+                      </p>
+                    )}
+                    {queue.cancelled && queue.cancelled_at && (
+                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                        <Ban size={13} aria-hidden="true" />
+                        Cancelled {formatQueueDate(queue.cancelled_at)}
                       </p>
                     )}
                   </div>
@@ -449,11 +553,136 @@ export default function CustomerQueueRecords({
                         {mode === "history" ? "Visit business" : "View business"}
                       </Link>
                     )}
+                    {mode === "active" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelError(null);
+                          setQueueToCancel(queue);
+                        }}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+                      >
+                        <Ban size={15} aria-hidden="true" />
+                        Cancel queue
+                      </button>
+                    )}
                   </div>
                 )}
               </article>
             );
           })}
+        </div>
+      )}
+
+      {queueToCancel && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !cancelBusy) {
+              closeCancelDialog();
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-queue-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E] sm:p-6"
+          >
+            <h2
+              id="cancel-queue-title"
+              className="text-lg font-bold text-slate-900 dark:text-white"
+            >
+              Cancel your queue?
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              Verify your name, 6-digit PIN and queue code to leave{" "}
+              {queueToCancel.project?.business_name ?? "this queue"}.
+            </p>
+
+            <form className="mt-5 space-y-3" onSubmit={cancelQueue}>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Customer name
+                </span>
+                <input
+                  type="text"
+                  autoComplete="name"
+                  maxLength={120}
+                  required
+                  value={cancelName}
+                  onChange={(event) => setCancelName(event.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    6-digit PIN
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    required
+                    value={cancelPin}
+                    onChange={(event) =>
+                      setCancelPin(event.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Queue code
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    required
+                    value={cancelQueueCode}
+                    onChange={(event) =>
+                      setCancelQueueCode(
+                        event.target.value.replace(/\D/g, "").slice(0, 6),
+                      )
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+              </div>
+              {cancelError && (
+                <p
+                  role="alert"
+                  className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                >
+                  {cancelError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={cancelBusy}
+                  onClick={closeCancelDialog}
+                  className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Keep queue
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancelBusy}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                >
+                  {cancelBusy && <LoaderCircle size={16} className="animate-spin" />}
+                  {cancelBusy ? "Cancelling..." : "Confirm cancel"}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
       )}
     </main>
