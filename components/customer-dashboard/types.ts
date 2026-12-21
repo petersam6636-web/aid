@@ -108,7 +108,7 @@ export type BusinessOperationsSummary = {
   queuesToday: number;
   servedToday: number;
   waiting: number;
-  called: number;
+  cancelledToday: number;
 };
 
 export type CustomerDashboardProps = {

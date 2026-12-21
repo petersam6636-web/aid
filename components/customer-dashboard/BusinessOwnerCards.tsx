@@ -30,7 +30,7 @@ export function DailyOperationsCard({
     { name: "Joined today", value: summary.queuesToday, color: "#3B82F6" },
     { name: "Served today", value: summary.servedToday, color: "#10B981" },
     { name: "Waiting now", value: summary.waiting, color: "#F59E0B" },
-    { name: "Called now", value: summary.called, color: "#8B5CF6" },
+    { name: "Cancelled today", value: summary.cancelledToday, color: "#F43F5E" },
   ];
   const peak = Math.max(0, ...metrics.map((metric) => metric.value));
   const chartData = metrics.map((metric) => ({
@@ -134,7 +134,7 @@ export function DailyOperationsCard({
   return (
     <DashboardCard
       title="Queue activity"
-      description="Customers joined and served today, with live waiting and called counts"
+      description="Customers joined and served today, with live waiting and cancellations"
       icon={<BriefcaseBusiness size={19} />}
       action={
         <Link

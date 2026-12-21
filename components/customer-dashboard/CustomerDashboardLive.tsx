@@ -299,7 +299,11 @@ async function loadDashboardData(
         getLocalDateKey(new Date(queue.served_at)) === todayKey,
     ).length,
     waiting: queueStatus.waiting,
-    called: queueStatus.called,
+    cancelledToday: queues.filter(
+      (queue) =>
+        queue.cancelled_at &&
+        getLocalDateKey(new Date(queue.cancelled_at)) === todayKey,
+    ).length,
   };
   const servedQueueHistory = queues
     .filter((queue) => queue.served)
@@ -699,7 +703,7 @@ function getDashboardPreview(isBusinessOwner = false): DashboardData {
       queuesToday: 8,
       servedToday: 4,
       waiting: 6,
-      called: 2,
+      cancelledToday: 1,
     },
     recentActivity: [
       {

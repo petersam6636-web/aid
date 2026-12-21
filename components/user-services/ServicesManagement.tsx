@@ -990,22 +990,14 @@ export default function ServicesManagement() {
                         {service.options.length}{" "}
                         {service.options.length === 1 ? "option" : "options"}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setServiceDetails(service)}
-                        className="text-xs font-semibold text-blue-700 transition hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
-                      >
-                        View details
-                      </button>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => openOptionDialog(service)}
+                        onClick={() => setServiceDetails(service)}
                         className={`${secondaryButtonClass} min-h-9 w-full px-3 text-xs`}
                       >
-                        <Plus size={14} />
-                        Add sub-service
+                        View details
                       </button>
                     </div>
                   </div>
@@ -1114,14 +1106,6 @@ export default function ServicesManagement() {
                     Optional variations, such as iPhone or Samsung A23 repairs.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={addOption}
-                  className={secondaryButtonClass}
-                >
-                  <Plus size={16} />
-                  Add option
-                </button>
               </div>
 
               {draft.options.length === 0 ? (
@@ -1197,6 +1181,14 @@ export default function ServicesManagement() {
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                 Check your service
               </h2>
+                  <button
+                  type="button"
+                  onClick={addOption}
+                  className={`${secondaryButtonClass} min-w-full w-full`}
+                >
+                  <Plus size={16} />
+                  Add option
+                </button>
               <div className="mt-5 space-y-5 border-y border-slate-200 py-5 dark:border-slate-800">
                 <div>
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">

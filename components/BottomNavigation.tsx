@@ -15,6 +15,7 @@ const navigationItems = [
 
 const hiddenRouteRoots = [
   "/register",
+  "/registercustomer",
   "/forget",
   "/auth",
   "/admin",

@@ -138,6 +138,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const projectHref = pathname.startsWith("/queue/") ? "/queue" : "/home";
   const supabase = useMemo(() => createClient(), []);
   const { userId: appUserId, authReady } = useApp();
+  const homeRedirectTimerRef = useRef<number | null>(null);
   const pendingJoinHandled = useRef(false);
   const unauthenticatedRedirectStarted = useRef(false);
   const projectQueueCodeLoad = useRef<Promise<Set<string>> | null>(null);
@@ -169,6 +170,26 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [copiedQueueCode, setCopiedQueueCode] = useState(false);
   const [queueCodeCopyError, setQueueCodeCopyError] = useState("");
   const [projectQueueCheckAttempt, setProjectQueueCheckAttempt] = useState(0);
+
+  const returnToHomeAfterJoin = useCallback(() => {
+    if (!pathname.startsWith("/registercustomer/")) return;
+    if (homeRedirectTimerRef.current !== null) {
+      window.clearTimeout(homeRedirectTimerRef.current);
+    }
+    homeRedirectTimerRef.current = window.setTimeout(
+      () => router.replace("/home"),
+      1_600,
+    );
+  }, [pathname, router]);
+
+  useEffect(
+    () => () => {
+      if (homeRedirectTimerRef.current !== null) {
+        window.clearTimeout(homeRedirectTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const copyQueueCode = async () => {
     if (!queueTicket) return;
@@ -488,6 +509,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       if (!projectOwnerId) {
         return "The business owner could not be identified.";
       }
+      if (projectOwnerId === linkUserId) return null;
 
       try {
         const { data: existingLink, error: lookupError } = await supabase
@@ -642,6 +664,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             notice: linkWarning,
           });
           setSelectedService(null);
+          returnToHomeAfterJoin();
           return;
         }
 
@@ -734,6 +757,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             ? `Your queue entry was created, but the business link could not be saved: ${linkWarning}`
             : null,
         });
+        returnToHomeAfterJoin();
         setCustomerName("");
         setCustomerPin("");
         setSelectedService(null);
@@ -752,6 +776,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       customerName,
       ensureProjectLink,
       loadProjectQueueCodes,
+      returnToHomeAfterJoin,
       projectId,
       projectHref,
       router,
@@ -1334,7 +1359,13 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 <button
                   type="button"
                   disabled={submittingJoin}
-                  onClick={() => setSelectedService(null)}
+                  onClick={() => {
+                    if (pathname.startsWith("/registercustomer/")) {
+                      router.replace("/home");
+                      return;
+                    }
+                    setSelectedService(null);
+                  }}
                   className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
                 >
                   Cancel
