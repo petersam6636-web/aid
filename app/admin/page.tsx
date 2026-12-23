@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  Database,
   LoaderCircle,
   LogOut,
   Megaphone,
@@ -26,6 +27,36 @@ type AccountRow = {
   hasBusiness: boolean;
 };
 
+type DatabaseUsage = {
+  usedBytes: number;
+  limitBytes: number;
+  freeBytes: number;
+};
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const unitIndex = Math.min(
+    Math.floor(Math.log(bytes) / Math.log(1024)),
+    units.length - 1,
+  );
+  const value = bytes / 1024 ** unitIndex;
+  return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+function formatSupabaseError(error: {
+  message?: string;
+  code?: string;
+  details?: string;
+  hint?: string;
+}): string {
+  const parts = [error.message?.trim()];
+  if (error.code) parts.push(`Code: ${error.code}`);
+  if (error.details?.trim()) parts.push(`Details: ${error.details.trim()}`);
+  if (error.hint?.trim()) parts.push(`Hint: ${error.hint.trim()}`);
+  return parts.filter(Boolean).join(" — ");
+}
+
 export default function AdminPage() {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
@@ -34,6 +65,7 @@ export default function AdminPage() {
   const [draft, setDraft] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [databaseUsage, setDatabaseUsage] = useState<DatabaseUsage | null>(null);
   const [status, setStatus] = useState<{
     type: "success" | "error";
     message: string;
@@ -101,6 +133,39 @@ export default function AdminPage() {
             businessIds.has(row.user_id),
         })),
       );
+
+      const configuredLimit = Number(
+        process.env.NEXT_PUBLIC_SUPABASE_DB_LIMIT_BYTES,
+      );
+      const limitBytes =
+        Number.isFinite(configuredLimit) && configuredLimit > 0
+          ? configuredLimit
+          : 500 * 1024 * 1024;
+      const { data: usageRows, error: usageError } = await supabase.rpc(
+        "get_admin_database_usage",
+        { p_limit_bytes: limitBytes },
+      );
+      if (usageError) {
+        console.error("Could not load database usage:", usageError);
+      } else if (
+        usageRows &&
+        typeof usageRows === "object" &&
+        "used_bytes" in usageRows
+      ) {
+        const usedBytes = Number(usageRows.used_bytes);
+        const returnedLimit = Number(usageRows.limit_bytes);
+        if (Number.isFinite(usedBytes) && usedBytes >= 0) {
+          const resolvedLimit =
+            Number.isFinite(returnedLimit) && returnedLimit > 0
+              ? returnedLimit
+              : limitBytes;
+          setDatabaseUsage({
+            usedBytes,
+            limitBytes: resolvedLimit,
+            freeBytes: Math.max(resolvedLimit - usedBytes, 0),
+          });
+        }
+      }
     } catch (loadError) {
       setStatus({
         type: "error",
@@ -135,7 +200,9 @@ export default function AdminPage() {
           attachments: [],
           conversation_id: null,
         });
-      if (insertError) throw insertError;
+      if (insertError) {
+        throw new Error(formatSupabaseError(insertError));
+      }
 
       setDraft("");
       setDialogOpen(false);
@@ -206,7 +273,7 @@ export default function AdminPage() {
           </button>
         </header>
 
-        <section className="mt-6 grid gap-3 sm:grid-cols-3">
+        <section className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {[
             {
               label: "Business users",
@@ -222,6 +289,16 @@ export default function AdminPage() {
               label: "Inactive businesses",
               value: inactiveUsers.length,
               icon: LoaderCircle,
+            },
+            {
+              label: "Database used",
+              value: databaseUsage ? formatBytes(databaseUsage.usedBytes) : "Unavailable",
+              icon: Database,
+            },
+            {
+              label: "Database left",
+              value: databaseUsage ? formatBytes(databaseUsage.freeBytes) : "Unavailable",
+              icon: Database,
             },
           ].map((card) => (
             <div

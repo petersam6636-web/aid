@@ -370,7 +370,7 @@ export default function CustomerQueueRecords({
   const showList = signedIn && !loading && !error;
 
   return (
-    <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-2xl px-4 pb-32 pt-5 sm:px-6">
+    <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-4xl px-4 pb-32 pt-5 sm:px-6">
       <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blue-500 via-blue-600 to-blue-800 p-5 text-white shadow-xl shadow-blue-600/20 dark:from-blue-600 dark:via-blue-800 dark:to-[#0F1F45] dark:shadow-none dark:ring-1 dark:ring-blue-400/20 sm:p-7">
         <span
           aria-hidden="true"

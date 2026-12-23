@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   LocateFixed,
   MapPin,
   Search,
@@ -483,7 +484,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     >
  
       <div className="mt-6">
-        <label className="relative block">
+        <label className="relative mx-auto block max-w-xl">
           <Search
             size={18}
             aria-hidden="true"
@@ -498,27 +499,27 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
           />
         </label>
-        <div
-          className="scrollbar-hide mt-3 flex gap-2 overflow-x-auto overscroll-x-contain pb-1"
-          role="group"
-          aria-label="Filter by business category"
-        >
-          {categories.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={category === option}
-              onClick={() => setCategory(option)}
-              className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
-                category === option
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "border border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:bg-blue-500/10"
-              }`}
+        {categories.length > 1 && (
+          <label className="relative mx-auto mt-3 block max-w-xl">
+            <span className="sr-only">Filter by business category</span>
+            <select
+              value={category}
+              onChange={(event) => setCategory(event.target.value)}
+              className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
             >
-              {option}
-            </button>
-          ))}
-        </div>
+              {categories.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={17}
+              aria-hidden="true"
+              className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+          </label>
+        )}
       </div>
 
       {coordinates && (

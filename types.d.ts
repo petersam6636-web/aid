@@ -762,6 +762,12 @@ export type Database = {
 
     Views: Record<string, never>;
     Functions: {
+      get_admin_database_usage: {
+        Args: {
+          p_limit_bytes?: number;
+        };
+        Returns: Json;
+      };
       get_my_linked_members: {
         Args: Record<PropertyKey, never>;
         Returns: Json;

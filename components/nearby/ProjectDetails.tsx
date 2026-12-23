@@ -530,7 +530,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       if (serviceIds.length > 0) {
         const activityStart = new Date();
         activityStart.setMinutes(0, 0, 0);
-        activityStart.setHours(activityStart.getHours() - 6);
+        activityStart.setHours(activityStart.getHours() - 5);
         const [subServiceResult, queueResult, activityResult] = await Promise.all([
           supabase
             .from("service_sub")
@@ -1138,9 +1138,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     const currentHour = new Date();
     currentHour.setMinutes(0, 0, 0);
 
-    return Array.from({ length: 7 }, (_, index) => {
+    return Array.from({ length: 6 }, (_, index) => {
       const start = new Date(currentHour);
-      start.setHours(start.getHours() - (6 - index));
+      start.setHours(start.getHours() - (5 - index));
       const end = new Date(start);
       end.setHours(end.getHours() + 1);
       const count = recentlyReceived.filter((queue) => {
@@ -1348,7 +1348,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
           {services.length > 0 && (
             <>
-              <label className="relative mt-4 block">
+              <label className="relative mx-auto mt-4 block max-w-xl">
                 <span className="sr-only">Search services</span>
                 <Search size={18} aria-hidden="true" className="absolute left-3 top-3.5 text-slate-400" />
                 <input
@@ -1360,23 +1360,25 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 />
               </label>
               {categories.length > 2 && (
-                <div className="scrollbar-hide mt-3 flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
-                  {categories.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      aria-pressed={category === item}
-                      onClick={() => setCategory(item)}
-                      className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
-                        category === item
-                          ? "bg-blue-600 text-white shadow-sm"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-                      }`}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
+                <label className="relative mx-auto mt-3 block max-w-xl">
+                  <span className="sr-only">Filter services by category</span>
+                  <select
+                    value={category}
+                    onChange={(event) => setCategory(event.target.value)}
+                    className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+                  >
+                    {categories.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={17}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                </label>
               )}
             </>
           )}
@@ -1420,7 +1422,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             How busy it has been
           </h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {activityTotal} joined in the last 7 hours, including this hour
+            {activityTotal} joined in the last 6 hours, including this hour
           </p>
           {activityWarning ? (
             <p role="status" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
