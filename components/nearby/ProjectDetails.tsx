@@ -1154,12 +1154,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       };
     });
   }, [recentlyReceived]);
-  const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
-  const activityPeakIndex = activityBuckets.reduce(
-    (peakIndex, bucket, index, buckets) =>
-      bucket.count > buckets[peakIndex].count ? index : peakIndex,
-    0,
-  );
   const activityTotal = activityBuckets.reduce((total, bucket) => total + bucket.count, 0);
 
   const categories = useMemo(
@@ -1426,7 +1420,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             How busy it has been
           </h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {activityTotal} joined in the last 6 hours, including this hour
+            {activityTotal} joined in the last 7 hours, including this hour
           </p>
           {activityWarning ? (
             <p role="status" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
@@ -1437,7 +1431,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               {activityBuckets.map((bucket, index) => (
                 <li
                   key={bucket.hour.toISOString()}
-                  aria-label={`${bucket.label}: ${bucket.count} joined, ${Math.round((bucket.count / activityPeak) * 100)} percent of busiest hour`}
+                  aria-label={`${bucket.label}: ${bucket.count} joined, ${activityTotal === 0 ? 0 : Math.round((bucket.count / activityTotal) * 100)} percent of all joins`}
                   className="flex flex-1 flex-col items-center gap-1"
                 >
                   <span className="text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
@@ -1447,17 +1441,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                     <span
                       data-bar
                       className={`w-full rounded-lg transition-[height,background-color] duration-[150ms] ease-out motion-reduce:transition-none ${
-                        bucket.count > 0 && index === activityPeakIndex
-                          ? "bg-amber-400"
-                          : "bg-blue-600"
+                        index === activityBuckets.length - 1
+                          ? "bg-blue-600"
+                          : "bg-amber-400"
                       }`}
                       style={{
-                        height: `${bucket.count === 0 ? 0 : Math.max(8, (bucket.count / activityPeak) * 100)}%`,
+                        height: `${activityTotal === 0 ? 0 : (bucket.count / activityTotal) * 100}%`,
                       }}
                     />
                   </span>
                   <span className="whitespace-nowrap text-[10px] text-slate-500 dark:text-slate-400">
                     {bucket.label}
+                  </span>
+                  <span className="whitespace-nowrap text-[9px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                    {activityTotal === 0
+                      ? "0%"
+                      : `${bucket.count}/${activityTotal} · ${Math.round((bucket.count / activityTotal) * 100)}%`}
                   </span>
                 </li>
               ))}

@@ -11,45 +11,99 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUpRight,
   Ban,
+  BellRing,
   Check,
   Clock3,
   Copy,
+  History as HistoryIcon,
+  KeyRound,
   LoaderCircle,
+  LogIn,
   MessageCircle,
   RefreshCw,
   Store,
+  Ticket,
+  Users,
+  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCustomerQueueRecords, type CustomerQueueRecord } from "@/lib/customer/queue-records";
 
 type QueueRecordsMode = "active" | "history" | "codes";
+type QueueStatus = "Served" | "Cancelled" | "Called" | "Waiting";
 
 const pageContent: Record<
   QueueRecordsMode,
-  { title: string; description: string; emptyTitle: string; emptyText: string }
+  {
+    title: string;
+    description: string;
+    emptyTitle: string;
+    emptyText: string;
+    countLabel: string;
+    icon: typeof Store;
+  }
 > = {
   active: {
     title: "Your queue",
     description: "See your active queue entries and how busy each service is.",
     emptyTitle: "No active queues",
     emptyText: "When you join a business queue, your entry will appear here.",
+    countLabel: "active",
+    icon: Ticket,
   },
   history: {
     title: "Queue history",
     description: "Review the services you have completed or cancelled.",
     emptyTitle: "No queue history yet",
     emptyText: "Completed and cancelled queue entries will appear here.",
+    countLabel: "past",
+    icon: HistoryIcon,
   },
   codes: {
     title: "Queue codes",
     description: "Find and copy the queue codes for services you have joined.",
     emptyTitle: "No queue codes yet",
     emptyText: "Your queue codes will be saved here after you join a queue.",
+    countLabel: "saved",
+    icon: KeyRound,
   },
 };
 
-function getQueueStatus(queue: CustomerQueueRecord) {
+const statusStyles: Record<QueueStatus, { badge: string; dot: string }> = {
+  Waiting: {
+    badge:
+      "bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/25",
+    dot: "bg-amber-500",
+  },
+  Called: {
+    badge:
+      "bg-blue-50 text-blue-700 ring-blue-600/20 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/30",
+    dot: "animate-pulse bg-blue-500",
+  },
+  Served: {
+    badge:
+      "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/25",
+    dot: "bg-emerald-500",
+  },
+  Cancelled: {
+    badge:
+      "bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-400/20",
+    dot: "bg-slate-400",
+  },
+};
+
+const cardClass =
+  "rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700/70 dark:bg-[#111C2E]";
+
+const focusClass =
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111C2E]";
+
+const inputClass =
+  "h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white";
+
+function getQueueStatus(queue: CustomerQueueRecord): QueueStatus {
   if (queue.served) return "Served";
   if (queue.cancelled) return "Cancelled";
   if (queue.called_at) return "Called";
@@ -74,8 +128,8 @@ function QueueProjectAvatar({
 
   if (!src || imageFailed) {
     return (
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-        <Store size={21} aria-hidden="true" />
+      <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-md shadow-blue-600/20 dark:shadow-none">
+        <Store size={24} aria-hidden="true" />
       </span>
     );
   }
@@ -85,7 +139,7 @@ function QueueProjectAvatar({
       src={src}
       alt={`${businessName} logo`}
       onError={() => setImageFailed(true)}
-      className="h-12 w-12 shrink-0 rounded-xl object-cover"
+      className="h-14 w-14 shrink-0 rounded-2xl object-cover ring-1 ring-slate-200 dark:ring-slate-700"
     />
   );
 }
@@ -194,6 +248,13 @@ export default function CustomerQueueRecords({
     };
   }, [currentUserId, loadRecords, supabase]);
 
+  // Change the "Copied" button back to "Copy" after 2 seconds.
+  useEffect(() => {
+    if (!copiedCode) return;
+    const timer = window.setTimeout(() => setCopiedCode(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedCode]);
+
   const visibleRecords = useMemo(
     () =>
       records.filter((queue) => {
@@ -294,48 +355,76 @@ export default function CustomerQueueRecords({
   };
 
   const content = pageContent[mode];
+  const HeaderIcon = content.icon;
+  const showList = signedIn && !loading && !error;
 
   return (
-    <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-3xl px-4 pb-32 pt-6 sm:px-6">
-      <header className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-            {content.title}
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {content.description}
-          </p>
+    <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-2xl px-4 pb-32 pt-5 sm:px-6">
+      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blue-500 via-blue-600 to-blue-800 p-5 text-white shadow-xl shadow-blue-600/20 dark:from-blue-600 dark:via-blue-800 dark:to-[#0F1F45] dark:shadow-none dark:ring-1 dark:ring-blue-400/20 sm:p-7">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-14 h-48 w-48 rounded-full bg-white/10"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-20 right-20 h-40 w-40 rounded-full bg-white/5"
+        />
+
+        <div className="relative flex items-center justify-between gap-4">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
+            <HeaderIcon size={23} aria-hidden="true" />
+          </span>
+          {mode === "codes" ? (
+            <Link
+              href="/settings"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white/15 px-4 text-sm font-semibold ring-1 ring-white/25 transition hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void loadRecords();
+              }}
+              disabled={loading}
+              aria-label="Refresh queue records"
+              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25 transition hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 disabled:opacity-60"
+            >
+              <RefreshCw
+                size={18}
+                aria-hidden="true"
+                className={loading ? "animate-spin" : ""}
+              />
+            </button>
+          )}
         </div>
-        {mode === "codes" ? (
-          <Link
-            href="/settings"
-            className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back
-          </Link>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setLoading(true);
-              void loadRecords();
-            }}
-            disabled={loading}
-            aria-label="Refresh queue records"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
-          </button>
+
+        <h1 className="relative mt-5 text-2xl font-extrabold tracking-tight sm:text-3xl">
+          {content.title}
+        </h1>
+        <p className="relative mt-1 max-w-md text-sm text-blue-100">
+          {content.description}
+        </p>
+        {showList && visibleRecords.length > 0 && (
+          <p className="relative mt-4 inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+            {visibleRecords.length} {content.countLabel}
+          </p>
         )}
       </header>
 
       {!signedIn && !loading && (
-        <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10">
-          <h2 className="font-semibold text-slate-900 dark:text-white">
+        <section className={`${cardClass} mt-5 px-6 py-10 text-center`}>
+          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">
+            <LogIn size={28} aria-hidden="true" />
+          </span>
+          <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
             You are not logged in
           </h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+          <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
             Log in to access your queue entries and saved queue codes.
           </p>
           <Link
@@ -346,7 +435,7 @@ export default function CustomerQueueRecords({
                   ? "/history"
                   : "/queue",
             )}`}
-            className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            className={`${focusClass} mt-5 inline-flex min-h-12 items-center justify-center rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 dark:shadow-none`}
           >
             Log in or create an account
           </Link>
@@ -356,19 +445,20 @@ export default function CustomerQueueRecords({
       {error && !loading && (
         <section
           role="alert"
-          className="mt-6 flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+          className="mt-5 flex items-start gap-3 rounded-3xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
         >
-          <AlertCircle size={19} className="mt-0.5 shrink-0" />
+          <AlertCircle size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p>{error}</p>
+            <p className="break-words">{error}</p>
             <button
               type="button"
               onClick={() => {
                 setLoading(true);
                 void loadRecords();
               }}
-              className="mt-3 font-semibold underline underline-offset-2"
+              className={`${focusClass} mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-4 font-semibold text-white hover:bg-red-700`}
             >
+              <RefreshCw size={15} aria-hidden="true" />
               Try again
             </button>
           </div>
@@ -378,182 +468,215 @@ export default function CustomerQueueRecords({
       {cancelSuccess && mode === "active" && (
         <p
           role="status"
-          className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+          className="mt-5 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
         >
+          <Check size={18} aria-hidden="true" className="shrink-0" />
           {cancelSuccess}
         </p>
       )}
 
       {loading && (
-        <div
-          role="status"
-          className="flex items-center justify-center gap-3 py-20 text-sm text-slate-500 dark:text-slate-400"
-        >
-          <LoaderCircle size={20} className="animate-spin text-blue-600" />
-          Loading your queue records...
+        <div role="status" className="mt-5 space-y-4">
+          <span className="sr-only">Loading your queue records...</span>
+          {[0, 1].map((item) => (
+            <div
+              key={item}
+              aria-hidden="true"
+              className={`${cardClass} animate-pulse p-5`}
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-14 w-14 rounded-2xl bg-slate-200 dark:bg-slate-700" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-2/3 rounded bg-slate-200 dark:bg-slate-700" />
+                  <div className="h-3 w-1/3 rounded bg-slate-100 dark:bg-slate-800" />
+                </div>
+              </div>
+              <div className="mt-5 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800" />
+            </div>
+          ))}
         </div>
       )}
 
-      {signedIn && !loading && !error && visibleRecords.length === 0 && (
-        <section className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111C2E]">
-          <Store
-            size={32}
-            className="mx-auto mb-3 text-slate-400"
-            aria-hidden="true"
-          />
-          <h2 className="font-semibold text-slate-900 dark:text-white">
+      {showList && visibleRecords.length === 0 && (
+        <section className="mt-5 rounded-3xl border-2 border-dashed border-slate-200 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111C2E]">
+          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">
+            <HeaderIcon size={28} aria-hidden="true" />
+          </span>
+          <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
             {content.emptyTitle}
           </h2>
-          <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500 dark:text-slate-400">
+          <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
             {content.emptyText}
           </p>
           {mode === "active" && (
             <Link
               href="/home"
-              className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+              className={`${focusClass} mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 dark:shadow-none`}
             >
               Explore businesses
+              <ArrowUpRight size={16} aria-hidden="true" />
             </Link>
           )}
         </section>
       )}
 
-      {signedIn && !loading && !error && visibleRecords.length > 0 && (
-        <div className="mt-6 space-y-3">
+      {showList && visibleRecords.length > 0 && (
+        <div className="mt-5 space-y-4">
           {visibleRecords.map((queue) => {
             const status = getQueueStatus(queue);
+            const businessName = queue.project?.business_name ?? "Business";
+            const isCopied = copiedCode === queue.queue_code;
+            const showWaiting = mode === "active" && !queue.called_at;
+            const isCalled = mode === "active" && status === "Called";
+
             return (
               <article
                 key={queue.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-[#111C2E] sm:p-5"
+                className={`${cardClass} overflow-hidden transition duration-200 hover:shadow-lg ${
+                  isCalled ? "ring-2 ring-blue-500" : ""
+                }`}
               >
-                <div className="flex items-start gap-3">
-                  <QueueProjectAvatar
-                    src={queue.project?.business_logo ?? null}
-                    businessName={queue.project?.business_name ?? "Business"}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <h2 className="truncate font-semibold text-slate-900 dark:text-white">
-                      {queue.project?.business_name ?? "Business"}
-                    </h2>
-                    <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
-                      {queue.service?.service_name ?? "Service"}
-                    </p>
-                    {mode === "history" && (
-                      <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                        Queue name: {queue.name}
+                {isCalled && (
+                  <p className="flex items-center gap-2 bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white">
+                    <BellRing size={16} aria-hidden="true" className="shrink-0" />
+                    It&apos;s your turn. You have been called.
+                  </p>
+                )}
+
+                <div className="p-4 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <QueueProjectAvatar
+                      src={queue.project?.business_logo ?? null}
+                      businessName={businessName}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-base font-bold text-slate-900 dark:text-white">
+                        {businessName}
+                      </h2>
+                      <p className="mt-0.5 truncate text-sm text-slate-500 dark:text-slate-400">
+                        {queue.service?.service_name ?? "Service"}
                       </p>
-                    )}
-                    {mode !== "codes" && (
-                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                        <Clock3 size={13} aria-hidden="true" />
+                      {mode !== "codes" && (
+                        <span
+                          className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${statusStyles[status].badge}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${statusStyles[status].dot}`}
+                          />
+                          {status}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {mode !== "codes" && (
+                    <div className="mt-4 space-y-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      {mode === "history" && (
+                        <p className="truncate">
+                          Queue name:{" "}
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                            {queue.name}
+                          </span>
+                        </p>
+                      )}
+                      <p className="flex items-center gap-1.5">
+                        <Clock3 size={14} aria-hidden="true" className="shrink-0" />
                         Joined {formatQueueDate(queue.created_at)}
                       </p>
-                    )}
-                    {queue.served && queue.served_at && (
-                      <p className="mt-1 flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300">
-                        <Check size={13} aria-hidden="true" />
-                        Served {formatQueueDate(queue.served_at)} · PIN verified
-                      </p>
-                    )}
-                    {queue.cancelled && queue.cancelled_at && (
-                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                        <Ban size={13} aria-hidden="true" />
-                        Cancelled {formatQueueDate(queue.cancelled_at)}
-                      </p>
-                    )}
-                  </div>
-                  {mode !== "codes" && (
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        status === "Served"
-                          ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300"
-                          : status === "Cancelled"
-                            ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                            : status === "Called"
-                              ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-                              : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
-                      }`}
-                    >
-                      {status}
-                    </span>
+                      {queue.served && queue.served_at && (
+                        <p className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+                          <Check size={14} aria-hidden="true" className="shrink-0" />
+                          Served {formatQueueDate(queue.served_at)} · PIN verified
+                        </p>
+                      )}
+                      {queue.cancelled && queue.cancelled_at && (
+                        <p className="flex items-center gap-1.5">
+                          <Ban size={14} aria-hidden="true" className="shrink-0" />
+                          Cancelled {formatQueueDate(queue.cancelled_at)}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div
-                  className={
-                    mode === "codes"
-                      ? "mt-3"
-                      : "mt-4 grid gap-3 sm:grid-cols-2"
-                  }
-                >
-                    <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-3 dark:bg-[#0B1220]">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {/* Ticket section: queue code and people waiting */}
+                <div className="border-t-2 border-dashed border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-[#0B1220]/60 sm:p-5">
+                  <div className={showWaiting ? "grid gap-3 sm:grid-cols-[1fr_auto]" : ""}>
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50 py-3 pl-4 pr-3 dark:border-blue-500/30 dark:bg-blue-500/10">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700/80 dark:text-blue-300/80">
                           Queue code
                         </p>
-                        <p className="mt-1 font-mono text-lg font-bold tracking-widest text-slate-900 dark:text-white">
+                        <p className="mt-0.5 select-all font-mono text-2xl font-extrabold tracking-[0.18em] text-blue-800 dark:text-blue-100 sm:text-3xl">
                           {queue.queue_code}
                         </p>
                       </div>
-                      {mode !== "history" && (
-                        <button
-                          type="button"
-                          onClick={() => void copyQueueCode(queue.queue_code)}
-                          aria-label={`Copy queue code ${queue.queue_code}`}
-                          className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          {copiedCode === queue.queue_code ? (
-                            <Check size={15} aria-hidden="true" />
-                          ) : (
-                            <Copy size={15} aria-hidden="true" />
-                          )}
-                          {copiedCode === queue.queue_code ? "Copied" : "Copy"}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void copyQueueCode(queue.queue_code)}
+                        aria-label={`Copy queue code ${queue.queue_code}`}
+                        className={`${focusClass} inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold text-white transition active:scale-95 ${
+                          isCopied
+                            ? "bg-emerald-600"
+                            : "bg-blue-600 shadow-md shadow-blue-600/25 hover:bg-blue-700 dark:shadow-none"
+                        }`}
+                      >
+                        {isCopied ? (
+                          <Check size={16} aria-hidden="true" />
+                        ) : (
+                          <Copy size={16} aria-hidden="true" />
+                        )}
+                        {isCopied ? "Copied" : "Copy"}
+                      </button>
                     </div>
-                    {mode === "active" && !queue.called_at && (
-                      <div className="rounded-xl bg-blue-50 px-3 py-3 dark:bg-blue-500/10">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+
+                    {showWaiting && (
+                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-[#111C2E] sm:flex-col sm:justify-center sm:gap-1">
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          <Users size={15} aria-hidden="true" />
                           People waiting
                         </p>
-                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                        <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
                           {queue.waitingCount}
                         </p>
                       </div>
                     )}
+                  </div>
+
+                  {isCopied && (
+                    <p role="status" className="sr-only">
+                      Queue code copied.
+                    </p>
+                  )}
+                  {copyError && copyErrorCode === queue.queue_code && (
+                    <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
+                      {copyError}
+                    </p>
+                  )}
                 </div>
 
-                {mode !== "history" && copiedCode === queue.queue_code && (
-                  <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-300">
-                    Queue code copied.
-                  </p>
-                )}
-                {mode !== "history" && copyError && copyErrorCode === queue.queue_code && (
-                  <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
-                    {copyError}
-                  </p>
-                )}
-
-                {mode !== "codes" && (
-                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
-                    {mode !== "history" && (
-                      <Link
-                        href={`/indox?project=${encodeURIComponent(queue.project_id)}`}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
-                      >
-                        <MessageCircle size={15} aria-hidden="true" />
-                        Chat with business
-                      </Link>
-                    )}
-                    {queue.project && (
-                      <Link
-                        href={`/queue/${encodeURIComponent(queue.project_id)}`}
-                        className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                      >
-                        {mode === "history" ? "Visit business" : "View business"}
-                      </Link>
-                    )}
+                {mode !== "codes" && (mode === "active" || queue.project) && (
+                  <div className="border-t border-slate-100 p-4 dark:border-slate-700/70 sm:px-5">
+                    <div className="flex flex-wrap gap-2">
+                      {mode === "active" && (
+                        <Link
+                          href={`/indox?project=${encodeURIComponent(queue.project_id)}`}
+                          className={`${focusClass} inline-flex min-h-11 flex-1 basis-40 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white transition hover:bg-blue-700`}
+                        >
+                          <MessageCircle size={16} aria-hidden="true" />
+                          Chat with business
+                        </Link>
+                      )}
+                      {queue.project && (
+                        <Link
+                          href={`/queue/${encodeURIComponent(queue.project_id)}`}
+                          className={`${focusClass} inline-flex min-h-11 flex-1 basis-32 items-center justify-center whitespace-nowrap rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:bg-blue-500/10 dark:hover:text-blue-300`}
+                        >
+                          {mode === "history" ? "Visit business" : "View business"}
+                        </Link>
+                      )}
+                    </div>
                     {mode === "active" && (
                       <button
                         type="button"
@@ -564,9 +687,9 @@ export default function CustomerQueueRecords({
                           setCancelQueueCode(queue.queue_code);
                           setQueueToCancel(queue);
                         }}
-                        className="inline-flex min-h-10 w-full basis-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+                        className={`${focusClass} mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10`}
                       >
-                        <Ban size={15} aria-hidden="true" />
+                        <Ban size={16} aria-hidden="true" />
                         Cancel queue
                       </button>
                     )}
@@ -580,22 +703,39 @@ export default function CustomerQueueRecords({
 
       {queueToCancel && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !cancelBusy) {
               closeCancelDialog();
             }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") closeCancelDialog();
           }}
         >
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="cancel-queue-title"
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E] sm:p-6"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-700 dark:bg-[#111C2E] sm:rounded-3xl sm:p-6"
           >
+            <div className="flex items-start justify-between gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300">
+                <Ban size={22} aria-hidden="true" />
+              </span>
+              <button
+                type="button"
+                disabled={cancelBusy}
+                onClick={closeCancelDialog}
+                aria-label="Close"
+                className={`${focusClass} flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800`}
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
             <h2
               id="cancel-queue-title"
-              className="text-lg font-bold text-slate-900 dark:text-white"
+              className="mt-4 text-xl font-bold text-slate-900 dark:text-white"
             >
               Cancel your queue?
             </h2>
@@ -604,7 +744,7 @@ export default function CustomerQueueRecords({
               {queueToCancel.project?.business_name ?? "this queue"}.
             </p>
 
-            <form className="mt-5 space-y-3" onSubmit={cancelQueue}>
+            <form className="mt-5 space-y-4" onSubmit={cancelQueue}>
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Customer name
@@ -616,7 +756,7 @@ export default function CustomerQueueRecords({
                   required
                   value={cancelName}
                   onChange={(event) => setCancelName(event.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                  className={`${inputClass} text-base`}
                 />
               </label>
               <div className="grid grid-cols-2 gap-3">
@@ -628,6 +768,7 @@ export default function CustomerQueueRecords({
                     type="password"
                     inputMode="numeric"
                     autoComplete="off"
+                    autoFocus
                     maxLength={6}
                     pattern="[0-9]{6}"
                     required
@@ -635,7 +776,7 @@ export default function CustomerQueueRecords({
                     onChange={(event) =>
                       setCancelPin(event.target.value.replace(/\D/g, "").slice(0, 6))
                     }
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                    className={`${inputClass} text-center font-mono text-base tracking-[0.3em]`}
                   />
                 </label>
                 <label className="block">
@@ -655,33 +796,36 @@ export default function CustomerQueueRecords({
                         event.target.value.replace(/\D/g, "").slice(0, 6),
                       )
                     }
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                    className={`${inputClass} text-center font-mono text-base tracking-[0.2em]`}
                   />
                 </label>
               </div>
               {cancelError && (
                 <p
                   role="alert"
-                  className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
+                  className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
                 >
+                  <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
                   {cancelError}
                 </p>
               )}
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="grid grid-cols-2 gap-3 pt-1">
                 <button
                   type="button"
                   disabled={cancelBusy}
                   onClick={closeCancelDialog}
-                  className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className={`${focusClass} min-h-12 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800`}
                 >
                   Keep queue
                 </button>
                 <button
                   type="submit"
                   disabled={cancelBusy}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                  className={`${focusClass} inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60`}
                 >
-                  {cancelBusy && <LoaderCircle size={16} className="animate-spin" />}
+                  {cancelBusy && (
+                    <LoaderCircle size={16} aria-hidden="true" className="animate-spin" />
+                  )}
                   {cancelBusy ? "Cancelling..." : "Confirm cancel"}
                 </button>
               </div>
