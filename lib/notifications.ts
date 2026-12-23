@@ -9,6 +9,25 @@ export type NotificationRegistrationResult = {
   message: string;
 };
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null) {
+    const record = error as {
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+      code?: unknown;
+    };
+    const message = typeof record.message === "string" ? record.message : "";
+    const code = typeof record.code === "string" ? record.code : "";
+    const details = typeof record.details === "string" ? record.details : "";
+    const hint = typeof record.hint === "string" ? record.hint : "";
+    const parts = [message, code ? `Code: ${code}` : "", details, hint].filter(Boolean);
+    if (parts.length > 0) return parts.join(" | ");
+  }
+  return "Push notifications could not be enabled.";
+}
+
 export async function enablePushNotifications(): Promise<NotificationRegistrationResult> {
   try {
     const supabase = createClient();
@@ -19,6 +38,12 @@ export async function enablePushNotifications(): Promise<NotificationRegistratio
 
     if (!("Notification" in window) || !("serviceWorker" in navigator)) {
       throw new Error("Your browser does not support push notifications.");
+    }
+
+    if (!window.isSecureContext) {
+      throw new Error(
+        "Push notifications require HTTPS or a secure localhost address.",
+      );
     }
 
     if (Notification.permission === "denied") {
@@ -41,18 +66,41 @@ export async function enablePushNotifications(): Promise<NotificationRegistratio
     }
 
     const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
+    const requiredFirebaseConfig = {
+      apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+      authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+      projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+      messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+      appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+      storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+    };
+    const missingFirebaseConfig = Object.entries(requiredFirebaseConfig)
+      .filter(([, value]) => !value)
+      .map(([key]) => key);
+    if (missingFirebaseConfig.length > 0) {
+      throw new Error(
+        `Firebase client configuration is missing: ${missingFirebaseConfig.join(", ")}.`,
+      );
+    }
     if (!vapidKey) {
-      throw new Error("Firebase push configuration is incomplete.");
+      throw new Error("Firebase VAPID key is missing (NEXT_PUBLIC_FIREBASE_VAPID_KEY).");
     }
 
     const registration = await navigator.serviceWorker.register(
       "/firebase-messaging-sw.js",
+      { scope: "/" },
     );
+    await navigator.serviceWorker.ready;
 
-    const token = await getToken(messaging, {
-      vapidKey,
-      serviceWorkerRegistration: registration,
-    });
+    let token: string;
+    try {
+      token = await getToken(messaging, {
+        vapidKey,
+        serviceWorkerRegistration: registration,
+      });
+    } catch (error) {
+      throw new Error(`Firebase could not create a device token: ${describeError(error)}`);
+    }
     if (!token) throw new Error("Unable to obtain the device push token.");
 
     const { error: saveError } = await supabase
@@ -76,10 +124,7 @@ export async function enablePushNotifications(): Promise<NotificationRegistratio
     console.error("Could not register push notifications:", error);
     return {
       success: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Push notifications could not be enabled.",
+      message: describeError(error),
     };
   }
 }

@@ -342,16 +342,15 @@ export default function UserSettingsPage() {
           >
             <div className={`${cardClass} p-4 sm:p-5`}>
               <ChatPreferencesSettings />
-            </div>
-          </SettingsSection>
-
-          <SettingsSection
-            id="notifications-heading"
-            title="Notifications"
-            description="Receive device alerts for new messages and announcements."
-          >
-            <div className={`${cardClass} p-4 sm:p-5`}>
-              <EnableNotifications />
+              <div className="mt-3 border-t border-slate-200 pt-4 dark:border-slate-700">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Push notifications
+                </p>
+                <p className="mt-1 mb-3 text-sm text-slate-500 dark:text-slate-400">
+                  Receive device alerts for new chat and announcement messages.
+                </p>
+                <EnableNotifications />
+              </div>
             </div>
           </SettingsSection>
 
