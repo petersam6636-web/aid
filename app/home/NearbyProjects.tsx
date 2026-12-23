@@ -479,10 +479,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   return (
     <section
       id="nearby-projects"
-      className="mx-auto w-full max-w-7xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8"
+      className="mx-auto w-full max-w-6xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8"
     >
  
-      <div className="mt-6 grid gap-3 sm:grid-cols-[minmax(0,1fr)_230px]">
+      <div className="mt-6">
         <label className="relative block">
           <Search
             size={18}
@@ -498,18 +498,27 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
           />
         </label>
-        <select
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
+        <div
+          className="scrollbar-hide mt-3 flex gap-2 overflow-x-auto overscroll-x-contain pb-1"
+          role="group"
           aria-label="Filter by business category"
-          className="h-12 rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
         >
           {categories.map((option) => (
-            <option key={option} value={option}>
+            <button
+              key={option}
+              type="button"
+              aria-pressed={category === option}
+              onClick={() => setCategory(option)}
+              className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
+                category === option
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "border border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:bg-blue-500/10"
+              }`}
+            >
               {option}
-            </option>
+            </button>
           ))}
-        </select>
+        </div>
       </div>
 
       {coordinates && (

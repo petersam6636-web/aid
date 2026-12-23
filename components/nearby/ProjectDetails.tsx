@@ -336,7 +336,7 @@ export function ProjectDetailsSkeleton() {
       role="status"
       aria-label="Loading business details"
       aria-busy="true"
-      className="mx-auto min-h-screen w-full max-w-5xl space-y-4 px-4 pb-32 pt-6 sm:px-6 lg:px-8"
+      className="mx-auto min-h-screen w-full max-w-6xl space-y-4 px-4 pb-32 pt-6 sm:px-6 lg:px-8"
     >
       <span className="sr-only">Loading business details and services...</span>
       <div className={`${block} h-5 w-36`} />
@@ -737,6 +737,41 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    let refreshTimer: number | null = null;
+    const refreshActivity = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        if (active) void loadProject(true);
+      }, 150);
+    };
+
+    const channel = supabase
+      .channel(`project-activity:${projectId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "service_queues",
+          filter: `project_id=eq.${projectId}`,
+        },
+        refreshActivity,
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live project activity updates are unavailable:", status);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      void supabase.removeChannel(channel);
+    };
+  }, [loadProject, projectId, supabase]);
+
   const ensureProjectLink = useCallback(
     async (linkUserId: string): Promise<string | null> => {
       const projectOwnerId = snapshot?.project.user_id;
@@ -1099,6 +1134,11 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     });
   }, [recentlyReceived]);
   const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
+  const activityPeakIndex = activityBuckets.reduce(
+    (peakIndex, bucket, index, buckets) =>
+      bucket.count > buckets[peakIndex].count ? index : peakIndex,
+    0,
+  );
   const activityTotal = activityBuckets.reduce((total, bucket) => total + bucket.count, 0);
 
   const categories = useMemo(
@@ -1132,13 +1172,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         y: 24, autoAlpha: 0, duration: 0.6, stagger: 0.1, ease: "power3.out",
         clearProps: "transform,opacity,visibility",
       });
-      const bars = gsap.utils.toArray<HTMLElement>("[data-bar]");
-      if (bars.length) {
-        gsap.from(bars, {
-          scaleY: 0, transformOrigin: "bottom", duration: 0.8,
-          delay: 0.3, stagger: 0.07, ease: "back.out(1.4)",
-        });
-      }
     },
     { scope: pageRef, dependencies: [ready] },
   );
@@ -1208,7 +1241,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           : "Join this queue";
 
   return (
-    <main ref={pageRef} className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
+    <main ref={pageRef} className="mx-auto min-h-screen w-full max-w-6xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
       <Link
         href={projectHref}
         className="mb-4 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-slate-600 hover:text-blue-700 dark:text-slate-300 dark:hover:text-blue-300"
@@ -1250,7 +1283,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           </div>
           <section
             aria-label="Current queue status"
-            className="flex items-center gap-4 rounded-2xl bg-amber-300 px-5 py-4 text-slate-950 sm:flex-col sm:gap-1 sm:text-center"
+            className="flex items-center gap-4 rounded-2xl bg-blue-600 px-5 py-4 text-white shadow-sm sm:flex-col sm:gap-1 sm:text-center"
           >
             <span data-count className="inline-block text-5xl font-black tabular-nums">
               {totalWaiting}
@@ -1321,7 +1354,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                       onClick={() => setCategory(item)}
                       className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
                         category === item
-                          ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                          ? "bg-blue-600 text-white shadow-sm"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
                       }`}
                     >
@@ -1383,7 +1416,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               {activityBuckets.map((bucket, index) => (
                 <li
                   key={bucket.hour.toISOString()}
-                  aria-label={`${bucket.label}: ${bucket.count} joined`}
+                  aria-label={`${bucket.label}: ${bucket.count} joined, ${Math.round((bucket.count / activityPeak) * 100)} percent of busiest hour`}
                   className="flex flex-1 flex-col items-center gap-1"
                 >
                   <span className="text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
@@ -1392,8 +1425,14 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                   <span className="flex w-full flex-1 items-end rounded-lg bg-slate-100 dark:bg-slate-800">
                     <span
                       data-bar
-                      className={`w-full rounded-lg ${index === 6 ? "bg-amber-400" : "bg-blue-600"}`}
-                      style={{ height: `${(bucket.count / activityPeak) * 100}%` }}
+                      className={`w-full rounded-lg transition-[height,background-color] duration-[150ms] ease-out motion-reduce:transition-none ${
+                        bucket.count > 0 && index === activityPeakIndex
+                          ? "bg-amber-400"
+                          : "bg-blue-600"
+                      }`}
+                      style={{
+                        height: `${bucket.count === 0 ? 0 : Math.max(8, (bucket.count / activityPeak) * 100)}%`,
+                      }}
                     />
                   </span>
                   <span className="whitespace-nowrap text-[10px] text-slate-500 dark:text-slate-400">
@@ -1494,7 +1533,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
             {queueTicket.serviceName} at {project.business_name}
           </p>
-          <div className="mt-5 rounded-2xl border-2 border-dashed border-amber-500 bg-amber-50 p-5 text-center dark:bg-amber-500/10">
+          <div className="mt-5 rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50 p-5 text-center dark:border-blue-400 dark:bg-blue-500/10">
             <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Your queue code</p>
             <p className="mt-1 select-all text-4xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
               {queueTicket.queueCode}
