@@ -1085,24 +1085,40 @@ export function DailyFinanceCard({
 
 export function SalesChartCard({
   projectId,
+  selectedDateKey,
+  isToday,
 }: {
   projectId: string;
+  selectedDateKey: string;
+  isToday: boolean;
 }) {
   const { data, loading, error } = useLedger(projectId);
 
   const daily = getDailySales(data ?? []);
-
-  const total = daily.reduce(
-    (sum, item) => sum + item.sales,
-    0
-  );
+  const selectedStats = getSalesStatsForDate(data ?? [], selectedDateKey);
+  const selectedTotal = data
+    ? (data ?? [])
+        .filter(
+          (record) =>
+            record.type === "sale" &&
+            getFinanceDateKey(new Date(record.created_at)) === selectedDateKey,
+        )
+        .reduce((sum, record) => sum + Number(record.amount), 0)
+    : 0;
+  const selectedDateLabel = isToday
+    ? "Today"
+    : new Date(`${selectedDateKey}T12:00:00`).toLocaleDateString("en-GH", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      });
   const peakSales = Math.max(0, ...daily.map((item) => item.sales));
 
   return (
     <section className={`${cardClass} flex h-full min-h-[330px] flex-col border-blue-100/80 bg-blue-50/40 dark:border-blue-500/15 dark:bg-blue-500/[0.03]`}>
       <CardTitle
         title="Sales performance"
-        subtitle="Daily sales · Last 7 days · Peak day = 100%"
+        subtitle={`${selectedDateLabel} · ${selectedStats.count} transactions · 7-day chart`}
         icon={ShoppingBag}
       />
 
@@ -1114,7 +1130,7 @@ export function SalesChartCard({
         <>
           <div className="mt-auto">
             <p className="mt-5 text-2xl font-bold text-slate-950 dark:text-white">
-              {formatMoney(total)}
+              {formatMoney(selectedTotal)}
             </p>
 
             <AreaChart
@@ -1144,9 +1160,11 @@ export function SalesChartCard({
 function FinanceDonut({
   income,
   expenses,
+  dateLabel = "Today's",
 }: {
   income: number;
   expenses: number;
+  dateLabel?: string;
 }) {
   const positiveIncome = Math.max(0, income);
   const positiveExpenses = Math.max(0, expenses);
@@ -1200,7 +1218,7 @@ function FinanceDonut({
   return (
     <div
       role="img"
-      aria-label={`Today's income is ${formatMoney(income)} and expenses are ${formatMoney(expenses)}`}
+      aria-label={`${dateLabel} income is ${formatMoney(income)} and expenses are ${formatMoney(expenses)}`}
       className="relative mx-auto my-1 h-40 w-40 sm:h-44 sm:w-44"
     >
       <ReactECharts
@@ -1225,20 +1243,31 @@ function FinanceDonut({
 
 export function FinancialChartCard({
   projectId,
+  selectedDateKey,
+  isToday,
 }: {
   projectId: string;
+  selectedDateKey: string;
+  isToday: boolean;
 }) {
   const { data, loading, error } = useLedger(projectId);
 
   const totals = useMemo(
-    () => getFinancialTotalsForDate(data ?? [], getFinanceDateKey(new Date())),
-    [data],
+    () => getFinancialTotalsForDate(data ?? [], selectedDateKey),
+    [data, selectedDateKey],
   );
+  const selectedDateLabel = isToday
+    ? "Today's"
+    : `${new Date(`${selectedDateKey}T12:00:00`).toLocaleDateString("en-GH", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      })}'s`;
 
   return (
     <section className={`${cardClass} flex h-full min-h-[330px] flex-col border-orange-100/80 bg-orange-50/35 dark:border-orange-500/15 dark:bg-orange-500/[0.03]`}>
       <CardTitle
-        title="Today's breakdown"
+        title={`${selectedDateLabel} breakdown`}
         subtitle="Income and expenses"
         icon={Wallet}
       />
@@ -1253,7 +1282,7 @@ export function FinancialChartCard({
             role="status"
             className="mx-auto inline-flex items-center justify-center rounded-full border border-dashed border-orange-200 bg-white/70 px-4 py-2 text-xs font-medium text-slate-500 dark:border-orange-500/25 dark:bg-slate-900/40 dark:text-slate-400"
           >
-            No income or expenses recorded today
+            No income or expenses recorded {isToday ? "today" : "for this date"}
           </div>
         </div>
       ) : (
@@ -1261,6 +1290,7 @@ export function FinancialChartCard({
           <FinanceDonut
             income={totals.income}
             expenses={totals.expenses}
+            dateLabel={`${selectedDateLabel} `}
           />
 
           <div className="mt-2 grid grid-cols-2 gap-3">
@@ -2120,7 +2150,7 @@ export function CreateDebtDialog({
         ghanaCardPath = privateImage.publicId;
       }
 
-      // Record borrowed debt as an expense, not a sale.
+      // Record borrowed debt as both an expense and a sale.
       const { data: debt, error: debtError } = await supabase
         .from("business_debts")
         .insert({
@@ -2143,14 +2173,24 @@ export function CreateDebtDialog({
 
       const { error: ledgerError } = await supabase
         .from("business_ledger")
-        .insert({
-          project_id: projectId,
-          user_id: auth.user.id,
-          type: "expense",
-          amount: value,
-          description: `Borrowed debt: ${name.trim()}`,
-          service_mode: null,
-        });
+        .insert([
+          {
+            project_id: projectId,
+            user_id: auth.user.id,
+            type: "expense",
+            amount: value,
+            description: `Borrowed debt: ${name.trim()}`,
+            service_mode: null,
+          },
+          {
+            project_id: projectId,
+            user_id: auth.user.id,
+            type: "sale",
+            amount: value,
+            description: `Debt amount for ${name.trim()}`,
+            service_mode: null,
+          },
+        ]);
 
       if (ledgerError) {
         const { error: rollbackError } = await supabase
@@ -2169,7 +2209,7 @@ export function CreateDebtDialog({
       }
 
       preserveUploadedFiles = true;
-      notifyLedgerChange(["expense"]);
+      notifyLedgerChange(["expense", "sale"]);
       setName("");
       setPhone("");
       setAmount("");
@@ -2307,6 +2347,7 @@ export function RecordDebtPaymentDialog({
   onClose: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
+  const { notifyLedgerChange } = useFinanceDashboardState();
 
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("");
@@ -2352,17 +2393,49 @@ export function RecordDebtPaymentDialog({
       const nextPaid = Number(current.amount_paid) + value;
       const nextBalance = Math.max(0, currentBalance - value);
 
+      const { data: auth, error: authError } =
+        await supabase.auth.getUser();
+
+      if (authError) throw authError;
+      if (!auth.user) {
+        throw new Error("Please sign in again.");
+      }
+
+      const { data: income, error: incomeError } = await supabase
+        .from("business_ledger")
+        .insert({
+          project_id: projectId,
+          user_id: auth.user.id,
+          type: "income",
+          amount: value,
+          description: `Debt payment from ${activeDebt.full_name}${method.trim() ? ` (${method.trim()})` : ""}`,
+          service_mode: null,
+        })
+        .select("id")
+        .single();
+
+      if (incomeError) throw incomeError;
+
       // Save the actual repayment.
-      const { error: paymentError } = await supabase
+      const { data: payment, error: paymentError } = await supabase
         .from("debt_payments")
         .insert({
           debt_id: activeDebt.id,
           amount: value,
           payment_method: method.trim() || null,
           note: note.trim() || null,
-        });
+        })
+        .select("id")
+        .single();
 
-      if (paymentError) throw paymentError;
+      if (paymentError) {
+        await supabase
+          .from("business_ledger")
+          .delete()
+          .eq("id", income.id)
+          .eq("project_id", projectId);
+        throw paymentError;
+      }
 
       // Update the debt's outstanding balance.
       const { error: updateError } = await supabase
@@ -2376,11 +2449,21 @@ export function RecordDebtPaymentDialog({
         .eq("project_id", projectId);
 
       if (updateError) {
+        await supabase
+          .from("debt_payments")
+          .delete()
+          .eq("id", payment.id);
+        await supabase
+          .from("business_ledger")
+          .delete()
+          .eq("id", income.id)
+          .eq("project_id", projectId);
         throw new Error(
           `Payment was recorded, but the debt balance update failed: ${updateError.message}. Please reconcile this payment before recording another.`,
         );
       }
 
+      notifyLedgerChange(["income"]);
       onClose();
     } catch (err) {
       setError(getFinanceErrorMessage(err, "Unable to record payment."));

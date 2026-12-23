@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
@@ -31,6 +31,38 @@ const themeOptions: {
   { value: "system", label: "Auto", icon: Monitor },
   { value: "dark", label: "Dark", icon: Moon },
 ];
+
+const cardClass =
+  "rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-[#111C2E]";
+
+function SettingsSection({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-labelledby={id}
+      className="grid gap-4 py-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-10"
+    >
+      <div>
+        <h2 id={id} className="text-sm font-semibold text-slate-900 dark:text-white">
+          {title}
+        </h2>
+        <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">
+          {description}
+        </p>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
 
 export default function UserSettingsPage() {
   const { theme, setTheme } = useApp();
@@ -160,232 +192,231 @@ export default function UserSettingsPage() {
   };
 
   return (
-    <main className="px-2.5 py-5 sm:px-4 lg:px-6">
-      <section className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-[#111C2E] sm:p-6">
-        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-          Settings
-        </h1>
-        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          Manage your appearance and business account session.
-        </p>
-
-        <section
-          aria-labelledby="appearance-heading"
-          className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-700"
-        >
-          <h2
-            id="appearance-heading"
-            className="text-base font-semibold text-slate-900 dark:text-white"
-          >
-            Appearance
-          </h2>
+    <main className="px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
+      <div className="mx-auto max-w-5xl">
+        <header className="pb-6">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
+            Settings
+          </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Choose light or dark mode, or follow your device setting.
+            Manage your business, preferences and account.
           </p>
-          <div
-            className="mt-4 grid grid-cols-3 gap-2"
-            role="group"
-            aria-label="Theme preference"
-          >
-            {themeOptions.map(({ value, label, icon: Icon }) => {
-              const isSelected = theme === value;
+        </header>
 
-              return (
+        <div className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+          <SettingsSection
+            id="share-business-heading"
+            title="Business page"
+            description="Let customers find you with a link or QR code."
+          >
+            <div className={`${cardClass} p-4 sm:p-5`}>
+              {project.status === "loading" || project.status === "idle" ? (
+                <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
+                  Loading your business…
+                </p>
+              ) : project.status === "error" || !project.data ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p role="alert" className="text-sm text-red-600 dark:text-red-300">
+                    {project.error ?? "Your business could not be loaded."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void loadProject(true)}
+                    className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                    <QrCode size={20} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {project.data.business_name}
+                    </p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      Customers can scan to join your queue.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openBusinessShare}
+                    className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 sm:w-auto"
+                  >
+                    <Share2 size={16} aria-hidden="true" />
+                    Share business
+                  </button>
+                </div>
+              )}
+
+              {shareError && !isShareOpen && (
+                <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">
+                  {shareError}
+                </p>
+              )}
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            id="appearance-heading"
+            title="Appearance"
+            description="Choose a theme, or follow your device setting."
+          >
+            <div className={`${cardClass} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5`}>
+              <p className="text-sm font-medium text-slate-900 dark:text-white">Theme</p>
+              <div
+                role="group"
+                aria-label="Theme preference"
+                className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900"
+              >
+                {themeOptions.map(({ value, label, icon: Icon }) => {
+                  const isSelected = theme === value;
+
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setTheme(value)}
+                      className={`flex min-h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        isSelected
+                          ? "bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white"
+                          : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                      }`}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            id="chat-settings-heading"
+            title="Chat"
+            description="Control how chat works for your account."
+          >
+            <div className={`${cardClass} p-4 sm:p-5`}>
+              <ChatPreferencesSettings />
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            id="account-heading"
+            title="Account"
+            description="Manage your sign-in session."
+          >
+            <div className={`${cardClass} p-4 sm:p-5`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  Sign out of your business account.
+                </p>
                 <button
-                  key={value}
                   type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setTheme(value)}
-                  className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                    isSelected
-                      ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-200"
-                      : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  }`}
+                  onClick={handleSignOut}
+                  disabled={isSigningOut}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-red-600 transition hover:border-red-200 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:text-red-300 dark:hover:bg-red-500/10"
                 >
-                  <Icon size={16} aria-hidden="true" />
-                  {label}
+                  <LogOut size={16} aria-hidden="true" />
+                  {isSigningOut ? "Signing out..." : "Sign out"}
                 </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section
-          aria-labelledby="share-business-heading"
-          className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-700"
-        >
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-              <QrCode size={19} aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2
-                id="share-business-heading"
-                className="text-base font-semibold text-slate-900 dark:text-white"
-              >
-                Share business
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Share your business page with a QR code or a link.
-              </p>
+              </div>
+              {signOutError && (
+                <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">
+                  Could not sign out: {signOutError}
+                </p>
+              )}
             </div>
-          </div>
-
-          {project.status === "loading" || project.status === "idle" ? (
-            <p role="status" className="mt-4 text-sm text-slate-500 dark:text-slate-400">
-              Loading your business…
-            </p>
-          ) : project.status === "error" || !project.data ? (
-            <div className="mt-4">
-              <p role="alert" className="text-sm text-red-600 dark:text-red-300">
-                {project.error ?? "Your business could not be loaded."}
-              </p>
-              <button
-                type="button"
-                onClick={() => void loadProject(true)}
-                className="mt-2 text-sm font-semibold text-blue-700 underline underline-offset-2 dark:text-blue-300"
-              >
-                Try again
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={openBusinessShare}
-              className="mt-4 flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/10"
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <QrCode size={18} aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-                  Share business
-                </span>
-                <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
-                  {project.data.business_name}
-                </span>
-              </span>
-              <Share2 size={17} className="shrink-0 text-blue-700 dark:text-blue-300" />
-            </button>
-          )}
-
-          {shareError && !isShareOpen && (
-            <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">
-              {shareError}
-            </p>
-          )}
-        </section>
-
-        <ChatPreferencesSettings />
-
-        {signOutError && (
-          <p
-            role="alert"
-            className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300"
-          >
-            Could not sign out: {signOutError}
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={handleSignOut}
-          disabled={isSigningOut}
-          className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <LogOut size={16} />
-          {isSigningOut ? "Signing out..." : "Sign out"}
-        </button>
-      </section>
+          </SettingsSection>
+        </div>
+      </div>
 
       {isShareOpen && shareUrl && project.data && (
         <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-blue-950/75 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
           onClick={() => setIsShareOpen(false)}
         >
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="business-share-title"
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-white/30 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
+            className={`${cardClass} max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto p-5 shadow-2xl`}
             onClick={(event) => event.stopPropagation()}
           >
-            <header className="relative overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-blue-900 px-4 py-4 text-white sm:px-6">
-              <div className="pointer-events-none absolute -right-8 -top-14 h-32 w-32 rounded-full border-[18px] border-white/10" />
-              <div className="relative flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-100">
-                    Buzaid business
-                  </p>
-                  <h2 id="business-share-title" className="mt-1 text-lg font-bold">
-                    Share {project.data.business_name}
-                  </h2>
-                  <p className="mt-1 text-xs text-blue-100">
-                    Scan to view this business and join its queue.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsShareOpen(false)}
-                  aria-label="Close share business dialog"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <X size={18} />
-                </button>
+            <header className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2 id="business-share-title" className="text-base font-semibold text-slate-900 dark:text-white">
+                  Share {project.data.business_name}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  Scan to view this business and join its queue.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsShareOpen(false)}
+                aria-label="Close share business dialog"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-slate-800"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
             </header>
 
-            <div className="p-4 sm:p-5">
-              <div
-                ref={qrContainerRef}
-                className="mx-auto flex w-fit items-center justify-center rounded-2xl border border-slate-100 bg-white p-3 shadow-sm"
-              >
-                <QRCodeSVG
-                  value={shareUrl}
-                  size={192}
-                  className="h-[min(48vw,12rem)] w-[min(48vw,12rem)]"
-                  level="M"
-                  marginSize={3}
-                  title={`QR code for ${project.data.business_name}`}
-                />
-              </div>
-              <p className="mx-auto mt-3 max-w-sm break-all text-center text-xs text-slate-500 dark:text-slate-400">
+            <div
+              ref={qrContainerRef}
+              className="mx-auto mt-5 w-fit rounded-xl border border-slate-200 bg-white p-3"
+            >
+              <QRCodeSVG
+                value={shareUrl}
+                size={192}
+                className="h-[min(48vw,12rem)] w-[min(48vw,12rem)]"
+                level="M"
+                marginSize={3}
+                title={`QR code for ${project.data.business_name}`}
+              />
+            </div>
+
+            <div className="mt-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1 pl-3 dark:border-slate-700 dark:bg-slate-900">
+              <p title={shareUrl} className="min-w-0 flex-1 truncate text-xs text-slate-500 dark:text-slate-400">
                 {shareUrl}
               </p>
-
-              <div className="mx-auto mt-4 grid max-w-sm grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void copyBusinessLink()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  {shareFeedback === "Business link copied." ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  Copy link
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadA4QrSheet}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white transition hover:bg-blue-700"
-                >
-                  <Download size={16} aria-hidden="true" />
-                  Download A4
-                </button>
-              </div>
-              {shareFeedback && (
-                <p role="status" className="mt-3 text-center text-sm text-green-700 dark:text-green-400">
-                  {shareFeedback}
-                </p>
-              )}
-              {shareError && (
-                <p role="alert" className="mt-3 text-center text-sm text-red-600 dark:text-red-300">
-                  {shareError}
-                </p>
-              )}
+              <button
+                type="button"
+                onClick={() => void copyBusinessLink()}
+                className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {shareFeedback === "Business link copied." ? (
+                  <Check size={15} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} aria-hidden="true" />
+                )}
+                Copy
+              </button>
             </div>
+
+            <button
+              type="button"
+              onClick={downloadA4QrSheet}
+              className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Download size={16} aria-hidden="true" />
+              Download A4 QR sheet
+            </button>
+
+            {shareFeedback && (
+              <p role="status" className="mt-3 text-center text-sm text-green-700 dark:text-green-400">
+                {shareFeedback}
+              </p>
+            )}
+            {shareError && (
+              <p role="alert" className="mt-3 text-center text-sm text-red-600 dark:text-red-300">
+                {shareError}
+              </p>
+            )}
           </section>
         </div>
       )}

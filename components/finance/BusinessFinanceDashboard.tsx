@@ -202,10 +202,18 @@ function DashboardContent({
             </section>
 
             <div className="min-w-0 md:col-span-2 xl:col-span-8">
-              <SalesChartCard projectId={projectId} />
+              <SalesChartCard
+                projectId={projectId}
+                selectedDateKey={selectedDateKey}
+                isToday={selectedDateKey === todayKey}
+              />
             </div>
             <div className="min-w-0 xl:col-span-4">
-              <FinancialChartCard projectId={projectId} />
+              <FinancialChartCard
+                projectId={projectId}
+                selectedDateKey={selectedDateKey}
+                isToday={selectedDateKey === todayKey}
+              />
             </div>
 
             <div className="min-w-0 md:col-span-2 xl:col-span-12">
