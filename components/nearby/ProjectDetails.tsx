@@ -2,17 +2,21 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, MapPin, Store, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
+import {
+  ArrowLeft, Check, ChevronDown, Copy, MapPin, Search, Store, Users, X,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { generateSixDigitCode } from "@/lib/queue/code";
 import { hashQueuePin } from "@/lib/queue/pin";
 import { useApp } from "@/lib/useApp";
 import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
 
-type ProjectDetailsProps = {
-  projectId: string;
-};
+gsap.registerPlugin(useGSAP);
+
+type ProjectDetailsProps = { projectId: string };
 
 type QueueSummary = {
   user_id: string | null;
@@ -21,10 +25,7 @@ type QueueSummary = {
   cancelled: boolean;
 };
 
-type RecentlyReceivedQueue = {
-  id: string;
-  created_at: string;
-};
+type RecentlyReceivedQueue = { id: string; created_at: string };
 
 type ProjectDetailsSnapshot = {
   project: ProjectRow;
@@ -54,6 +55,19 @@ const projectQueueCodeCache = new Map<
   { codes: Set<string>; cachedAt: number }
 >();
 
+/* ---------- shared styles ---------- */
+
+const PANEL =
+  "rounded-2xl border border-slate-200 bg-white dark:border-slate-700/70 dark:bg-[#111C2E]";
+const PRIMARY =
+  "inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60";
+const INPUT =
+  "h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white";
+const WARNING =
+  "mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200";
+
+/* ---------- helpers ---------- */
+
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "object" && error !== null) {
@@ -65,9 +79,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
       (part): part is string => typeof part === "string" && part.trim().length > 0,
     );
     const code =
-      "code" in error && typeof error.code === "string"
-        ? ` (${error.code})`
-        : "";
+      "code" in error && typeof error.code === "string" ? ` (${error.code})` : "";
     if (parts.length > 0) return `${parts.join(" ")}${code}`;
   }
   return fallback;
@@ -90,44 +102,238 @@ function getLocation(project: ProjectRow): string {
   );
 }
 
+const prefersReducedMotion = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- small components ---------- */
+
+function SafeImage({
+  src, alt, className, fallback,
+}: {
+  src: string | null;
+  alt: string;
+  className: string;
+  fallback: ReactNode;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) return <>{fallback}</>;
+  return (
+    <img src={src} alt={alt} className={className} onError={() => setFailedSrc(src)} />
+  );
+}
+
+function Modal({
+  labelledBy, onBackdrop, layer, children,
+}: {
+  labelledBy: string;
+  onBackdrop?: () => void;
+  layer: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      gsap.from(ref.current, { autoAlpha: 0, duration: 0.2 });
+      gsap.from("[data-sheet]", { y: 60, duration: 0.45, ease: "power3.out" });
+    },
+    { scope: ref },
+  );
+
+  return (
+    <div
+      ref={ref}
+      onClick={onBackdrop}
+      className={`fixed inset-0 ${layer} flex items-end justify-center bg-slate-950/65 backdrop-blur-sm sm:items-center sm:p-4`}
+    >
+      <section
+        data-sheet
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        onClick={(event) => event.stopPropagation()}
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl dark:bg-[#111C2E] sm:rounded-3xl"
+      >
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function ServiceCard({
+  service, options, waiting, served, open, onToggle, onJoin,
+  joinLabel, joinDisabled, showActiveQueueLink, resolveImage,
+}: {
+  service: ServicesRow;
+  options: ServiceSubRow[];
+  waiting: number;
+  served: number;
+  open: boolean;
+  onToggle: () => void;
+  onJoin: () => void;
+  joinLabel: string;
+  joinDisabled: boolean;
+  showActiveQueueLink: boolean;
+  resolveImage: (path: string | null) => string | null;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const panelId = `service-panel-${service.id}`;
+
+  useGSAP(
+    () => {
+      const reduce = prefersReducedMotion();
+      gsap.to("[data-panel]", {
+        height: open ? "auto" : 0,
+        autoAlpha: open ? 1 : 0,
+        duration: reduce ? 0 : 0.4,
+        ease: "power2.inOut",
+        overwrite: true,
+      });
+      gsap.to("[data-chevron]", { rotate: open ? 180 : 0, duration: reduce ? 0 : 0.3 });
+      if (open && !reduce) {
+        gsap.fromTo(
+          "[data-option]",
+          { x: -12, autoAlpha: 0 },
+          { x: 0, autoAlpha: 1, stagger: 0.06, delay: 0.15, duration: 0.3, overwrite: true },
+        );
+      }
+    },
+    { scope: ref, dependencies: [open] },
+  );
+
+  const initial = (
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-2xl font-black text-blue-700 dark:bg-blue-500/10 dark:text-blue-200">
+      {service.service_name.charAt(0).toUpperCase()}
+    </span>
+  );
+
+  return (
+    <article
+      ref={ref}
+      className={`${PANEL} overflow-hidden transition-colors ${open ? "border-blue-500 dark:border-blue-500" : "hover:border-blue-300"}`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="flex w-full items-center gap-4 p-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:p-5"
+      >
+        <SafeImage
+          src={resolveImage(service.image_url)}
+          alt=""
+          className="h-16 w-16 shrink-0 rounded-2xl object-cover"
+          fallback={initial}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block font-bold text-slate-900 dark:text-white">
+            {service.service_name}
+          </span>
+          <span className="block text-sm text-slate-500 dark:text-slate-400">
+            {service.category}
+          </span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
+            <span className="font-bold text-blue-700 dark:text-blue-300">
+              {formatPrice(service.price)}
+            </span>
+            <span className="text-slate-600 dark:text-slate-300">{waiting} waiting</span>
+          </span>
+        </span>
+        <span data-chevron className="shrink-0 text-slate-400">
+          <ChevronDown size={20} aria-hidden="true" />
+        </span>
+      </button>
+
+      <div
+        id={panelId}
+        data-panel
+        className="overflow-hidden"
+        style={{ height: 0, visibility: "hidden" }}
+      >
+        <div className="border-t border-slate-100 px-4 pb-4 pt-4 dark:border-slate-700 sm:px-5 sm:pb-5">
+          <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+            {service.description || "No description has been added for this service."}
+          </p>
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+            {served} customer{served === 1 ? "" : "s"} served
+          </p>
+
+          {options.length > 0 && (
+            <>
+              <h3 className="mt-4 text-sm font-bold text-slate-900 dark:text-white">
+                What’s offered ({options.length})
+              </h3>
+              <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-700">
+                {options.map((option) => (
+                  <li key={option.id} data-option className="flex items-start gap-3 py-3">
+                    <SafeImage
+                      src={resolveImage(option.image_url)}
+                      alt=""
+                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                      fallback={null}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                        {option.name}
+                      </p>
+                      {option.description && (
+                        <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                          {option.description}
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 text-sm font-bold text-slate-900 dark:text-white">
+                      {formatPrice(option.price)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="px-4 pb-4 sm:px-5 sm:pb-5">
+        <button
+          type="button"
+          disabled={joinDisabled}
+          onClick={onJoin}
+          className={`${PRIMARY} w-full`}
+        >
+          {joinLabel}
+        </button>
+        {showActiveQueueLink && (
+          <Link
+            href="/queue"
+            className="mt-2 flex min-h-11 items-center justify-center rounded-xl text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-500/10"
+          >
+            View your active queue
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function ProjectDetailsSkeleton() {
+  const block = "animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800";
   return (
     <main
       role="status"
       aria-label="Loading business details"
       aria-busy="true"
-      className="mx-auto min-h-screen w-full max-w-5xl space-y-6 px-4 pb-32 pt-6 sm:px-6 lg:px-8"
+      className="mx-auto min-h-screen w-full max-w-5xl space-y-4 px-4 pb-32 pt-6 sm:px-6 lg:px-8"
     >
       <span className="sr-only">Loading business details and services...</span>
-      <div className="h-5 w-36 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
-      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
-        <div className="h-56 animate-pulse bg-slate-200 dark:bg-slate-800 sm:h-72" />
-        <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto] sm:items-center sm:p-7">
-          <div className="space-y-3">
-            <div className="h-4 w-full max-w-2xl animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
-            <div className="h-4 w-2/3 max-w-xl animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-            <div className="h-8 w-52 animate-pulse rounded-full bg-blue-100 dark:bg-blue-500/10" />
-          </div>
-          <div className="h-12 w-full animate-pulse rounded-xl bg-blue-200 dark:bg-blue-500/20 sm:w-44" />
-        </div>
-      </section>
-      <section>
-        <div className="h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
-        <div className="mt-2 h-4 w-40 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {[0, 1, 2, 3].map((card) => (
-            <div
-              key={card}
-              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-[#111C2E]"
-            >
-              <div className="h-5 w-2/3 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
-              <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="h-4 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <div className={`${block} h-5 w-36`} />
+      <div className={`${block} h-72`} />
+      <div className={`${block} h-24`} />
+      <div className="grid gap-4 md:grid-cols-2">
+        {[0, 1, 2, 3].map((card) => (
+          <div key={card} className={`${block} h-44`} />
+        ))}
+      </div>
     </main>
   );
 }
@@ -142,6 +348,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const pendingJoinHandled = useRef(false);
   const unauthenticatedRedirectStarted = useRef(false);
   const projectQueueCodeLoad = useRef<Promise<Set<string>> | null>(null);
+  const pageRef = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState<ProjectDetailsSnapshot | null>(
     () => projectDetailsCache.get(projectId)?.snapshot ?? null,
   );
@@ -154,7 +361,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [activityWarning, setActivityWarning] = useState(
     () => projectDetailsCache.get(projectId)?.snapshot.activityWarning ?? false,
   );
-  const [logoImageFailed, setLogoImageFailed] = useState(false);
   const [refreshWarning, setRefreshWarning] = useState("");
   const [error, setError] = useState("");
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
@@ -170,6 +376,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [copiedQueueCode, setCopiedQueueCode] = useState(false);
   const [queueCodeCopyError, setQueueCodeCopyError] = useState("");
   const [projectQueueCheckAttempt, setProjectQueueCheckAttempt] = useState(0);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("All");
+  const [openServiceId, setOpenServiceId] = useState<string | null>(null);
 
   const returnToHomeAfterJoin = useCallback(() => {
     if (!pathname.startsWith("/registercustomer/")) return;
@@ -193,7 +402,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
   const copyQueueCode = async () => {
     if (!queueTicket) return;
-
     setQueueCodeCopyError("");
     try {
       await navigator.clipboard.writeText(queueTicket.queueCode);
@@ -211,9 +419,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       homeRedirectTimerRef.current = null;
     }
     setQueueTicket(null);
-    if (pathname.startsWith("/registercustomer/")) {
-      router.replace("/home");
-    }
+    if (pathname.startsWith("/registercustomer/")) router.replace("/home");
   };
 
   const cancelJoinFlow = () => {
@@ -232,10 +438,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setQueueWarning(cached.snapshot.queueWarning);
       setActivityWarning(cached.snapshot.activityWarning);
       setLoading(false);
-      if (
-        !forceRefresh &&
-        Date.now() - cached.cachedAt < PROJECT_DETAILS_CACHE_TTL_MS
-      ) {
+      if (!forceRefresh && Date.now() - cached.cachedAt < PROJECT_DETAILS_CACHE_TTL_MS) {
         return;
       }
     } else {
@@ -307,10 +510,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         subServices = (subServiceResult.data ?? []) as unknown as ServiceSubRow[];
 
         if (queueResult.error) {
-          console.error(
-            "Could not load project queue counts:",
-            queueResult.error.message,
-          );
+          console.error("Could not load project queue counts:", queueResult.error.message);
           hasQueueWarning = true;
         } else {
           queues = (queueResult.data ?? []) as QueueSummary[];
@@ -336,24 +536,17 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         queueWarning: hasQueueWarning,
         activityWarning: hasActivityWarning,
       };
-      projectDetailsCache.set(projectId, {
-        snapshot: nextSnapshot,
-        cachedAt: Date.now(),
-      });
+      projectDetailsCache.set(projectId, { snapshot: nextSnapshot, cachedAt: Date.now() });
       setSnapshot(nextSnapshot);
       setQueueWarning(hasQueueWarning);
       setActivityWarning(hasActivityWarning);
     } catch (loadError) {
       console.error("Project details loading error:", loadError);
       if (cached) {
-        setRefreshWarning(
-          "Could not refresh these details. The saved version is still shown.",
-        );
+        setRefreshWarning("Could not refresh these details. The saved version is still shown.");
       } else {
         setError(
-          loadError instanceof Error
-            ? loadError.message
-            : "This business could not be loaded.",
+          loadError instanceof Error ? loadError.message : "This business could not be loaded.",
         );
       }
     } finally {
@@ -368,7 +561,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     }
     if (projectQueueCodeLoad.current) return projectQueueCodeLoad.current;
 
-    const loadingCodes = (async () => {
+    const loadingCodes: Promise<Set<string>> = (async () => {
       const codes = new Set<string>();
       for (let offset = 0; ; offset += PROJECT_QUEUE_CODE_PAGE_SIZE) {
         const { data, error: codeError } = await supabase
@@ -383,12 +576,11 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       projectQueueCodeCache.set(projectId, { codes, cachedAt: Date.now() });
       return codes;
-    })()
-      .finally(() => {
-        if (projectQueueCodeLoad.current === loadingCodes) {
-          projectQueueCodeLoad.current = null;
-        }
-      });
+    })().finally(() => {
+      if (projectQueueCodeLoad.current === loadingCodes) {
+        projectQueueCodeLoad.current = null;
+      }
+    });
 
     projectQueueCodeLoad.current = loadingCodes;
     return loadingCodes;
@@ -413,33 +605,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         projectQueueCodeCache.delete(projectId);
         projectQueueCodeLoad.current = null;
         void loadProjectQueueCodes().catch((codeLoadError: unknown) => {
-          if (active) {
-            console.error("Could not refresh project queue codes:", codeLoadError);
-          }
+          if (active) console.error("Could not refresh project queue codes:", codeLoadError);
         });
       }, 100);
     };
     const refreshLocalQueueCodes = (event: Event) => {
-      const { projectId: changedProjectId } = (
-        event as CustomEvent<{ projectId?: string }>
-      ).detail ?? {};
+      const { projectId: changedProjectId } =
+        (event as CustomEvent<{ projectId?: string }>).detail ?? {};
       if (changedProjectId === projectId) refreshQueueCodes();
     };
 
-    window.addEventListener(
-      "buzaid:queue-code-reservations-updated",
-      refreshLocalQueueCodes,
-    );
+    window.addEventListener("buzaid:queue-code-reservations-updated", refreshLocalQueueCodes);
     const channel = supabase
       .channel(`queue-code-reservations:${projectId}:${appUserId}`)
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "queue_code",
-          filter: `project_id=eq.${projectId}`,
-        },
+        { event: "*", schema: "public", table: "queue_code", filter: `project_id=eq.${projectId}` },
         refreshQueueCodes,
       )
       .subscribe((status) => {
@@ -451,17 +632,13 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     return () => {
       active = false;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      window.removeEventListener(
-        "buzaid:queue-code-reservations-updated",
-        refreshLocalQueueCodes,
-      );
+      window.removeEventListener("buzaid:queue-code-reservations-updated", refreshLocalQueueCodes);
       void supabase.removeChannel(channel);
     };
   }, [appUserId, authReady, loadProjectQueueCodes, projectId, supabase]);
 
   useEffect(() => {
     if (!authReady) return;
-
     let active = true;
     const loadActiveQueue = async () => {
       setCheckingProjectQueue(Boolean(appUserId));
@@ -491,9 +668,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         if (active) {
           setHasActiveProjectQueue(false);
           setProjectQueueCheckError(
-            queueError instanceof Error
-              ? queueError.message
-              : "Could not check whether you already joined this business.",
+            getErrorMessage(queueError, "Could not check whether you already joined this business."),
           );
         }
       } finally {
@@ -511,24 +686,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     const refreshProjectQueueStatus = () => {
       setProjectQueueCheckAttempt((attempt) => attempt + 1);
     };
-    window.addEventListener(
-      "buzaid:queue-records-updated",
-      refreshProjectQueueStatus,
-    );
+    window.addEventListener("buzaid:queue-records-updated", refreshProjectQueueStatus);
     return () => {
-      window.removeEventListener(
-        "buzaid:queue-records-updated",
-        refreshProjectQueueStatus,
-      );
+      window.removeEventListener("buzaid:queue-records-updated", refreshProjectQueueStatus);
     };
   }, []);
 
   const ensureProjectLink = useCallback(
     async (linkUserId: string): Promise<string | null> => {
       const projectOwnerId = snapshot?.project.user_id;
-      if (!projectOwnerId) {
-        return "The business owner could not be identified.";
-      }
+      if (!projectOwnerId) return "The business owner could not be identified.";
       if (projectOwnerId === linkUserId) return null;
 
       try {
@@ -613,9 +780,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       } catch (profileError) {
         console.error("Could not load the customer profile:", profileError);
         setJoinError(
-          profileError instanceof Error
-            ? profileError.message
-            : "Your profile could not be loaded. Please try again.",
+          getErrorMessage(profileError, "Your profile could not be loaded. Please try again."),
         );
         return false;
       } finally {
@@ -623,16 +788,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId,
-      authReady,
-      checkingProjectQueue,
-      hasActiveProjectQueue,
-      pathname,
-      projectHref,
-      projectId,
-      projectQueueCheckError,
-      router,
-      supabase,
+      appUserId, checkingProjectQueue, hasActiveProjectQueue, pathname,
+      projectHref, projectId, projectQueueCheckError, router, supabase,
     ],
   );
 
@@ -686,9 +843,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           setQueueTicket({
             queueCode: activeQueue.queue_code,
             serviceName:
-              snapshot?.services.find(
-                (service) => service.id === activeQueue.service_id,
-              )?.service_name ?? selectedService.service_name,
+              snapshot?.services.find((service) => service.id === activeQueue.service_id)
+                ?.service_name ?? selectedService.service_name,
             title: "You already joined this business",
             notice: linkWarning,
           });
@@ -749,9 +905,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               console.error("Could not release an unused queue code:", releaseError);
               throw new Error("The unused queue code could not be released.");
             }
-            if (insertError.code === "23505") {
-              continue;
-            }
+            if (insertError.code === "23505") continue;
             throw insertError;
           }
 
@@ -763,12 +917,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           throw new Error("A unique queue code could not be generated. Please retry.");
         }
 
-        const linkWarning = appUserId
-          ? await ensureProjectLink(appUserId)
-          : null;
+        const linkWarning = appUserId ? await ensureProjectLink(appUserId) : null;
         setHasActiveProjectQueue(true);
-        const currentSnapshot =
-          projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
+        const currentSnapshot = projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
         if (currentSnapshot) {
           const updatedSnapshot = {
             ...currentSnapshot,
@@ -782,10 +933,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               },
             ],
           };
-          projectDetailsCache.set(projectId, {
-            snapshot: updatedSnapshot,
-            cachedAt: Date.now(),
-          });
+          projectDetailsCache.set(projectId, { snapshot: updatedSnapshot, cachedAt: Date.now() });
           setSnapshot(updatedSnapshot);
         }
 
@@ -814,19 +962,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId,
-      customerName,
-      ensureProjectLink,
-      loadProjectQueueCodes,
-      pathname,
-      returnToHomeAfterJoin,
-      projectId,
-      projectHref,
-      router,
-      selectedService,
-      snapshot,
-      supabase,
-      customerPin,
+      appUserId, customerName, customerPin, ensureProjectLink, loadProjectQueueCodes,
+      pathname, returnToHomeAfterJoin, projectId, projectHref, router,
+      selectedService, snapshot, supabase,
     ],
   );
 
@@ -836,61 +974,42 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       if (!unauthenticatedRedirectStarted.current) {
         unauthenticatedRedirectStarted.current = true;
         const destination = `${pathname}${window.location.search}`;
-        router.replace(
-          `/register?next=${encodeURIComponent(destination)}`,
-        );
+        router.replace(`/register?next=${encodeURIComponent(destination)}`);
       }
       return;
     }
-
     void loadProject();
   }, [appUserId, authReady, loadProject, pathname, router]);
 
   const project = snapshot?.project ?? null;
-  const services = snapshot?.services ?? [];
-  const subServices = snapshot?.subServices ?? [];
-  const queues = snapshot?.queues ?? [];
-  const recentlyReceived = snapshot?.recentlyReceived ?? [];
+  const services = useMemo(() => snapshot?.services ?? [], [snapshot]);
+  const subServices = useMemo(() => snapshot?.subServices ?? [], [snapshot]);
+  const queues = useMemo(() => snapshot?.queues ?? [], [snapshot]);
+  const recentlyReceived = useMemo(() => snapshot?.recentlyReceived ?? [], [snapshot]);
 
   useEffect(() => {
-    if (
-      !authReady ||
-      !appUserId ||
-      loading ||
-      !project ||
-      pendingJoinHandled.current
-    ) {
-      return;
-    }
+    if (!authReady || !appUserId || loading || !project || pendingJoinHandled.current) return;
 
     const requestedServiceId = new URLSearchParams(window.location.search).get("join");
     if (!requestedServiceId) return;
     pendingJoinHandled.current = true;
 
-    const requestedService = services.find(
-      (service) => service.id === requestedServiceId,
-    );
+    const requestedService = services.find((service) => service.id === requestedServiceId);
     if (!requestedService) {
       setJoinError("That service is no longer available.");
       router.replace(`${projectHref}/${encodeURIComponent(projectId)}`, { scroll: false });
       return;
     }
 
+    setOpenServiceId(requestedService.id);
     void openQueueDialog(requestedService).then((opened) => {
       if (opened) {
         router.replace(`${projectHref}/${encodeURIComponent(projectId)}`, { scroll: false });
       }
     });
   }, [
-    appUserId,
-    authReady,
-    loading,
-    openQueueDialog,
-    project,
-    projectHref,
-    projectId,
-    router,
-    services,
+    appUserId, authReady, loading, openQueueDialog, project,
+    projectHref, projectId, router, services,
   ]);
 
   const serviceStats = useMemo(() => {
@@ -905,14 +1024,12 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     });
     return stats;
   }, [appUserId, queues]);
+
   const totalWaiting = useMemo(
-    () =>
-      [...serviceStats.values()].reduce(
-        (total, stats) => total + stats.waiting,
-        0,
-      ),
+    () => [...serviceStats.values()].reduce((total, stats) => total + stats.waiting, 0),
     [serviceStats],
   );
+
   const activityBuckets = useMemo(() => {
     const currentHour = new Date();
     currentHour.setMinutes(0, 0, 0);
@@ -926,7 +1043,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         const receivedAt = new Date(queue.created_at);
         return receivedAt >= start && receivedAt < end;
       }).length;
-
       return {
         hour: start,
         count,
@@ -935,22 +1051,72 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     });
   }, [recentlyReceived]);
   const activityPeak = Math.max(1, ...activityBuckets.map((bucket) => bucket.count));
-  const activityPoints = activityBuckets.map((bucket, index) => ({
-    ...bucket,
-    percentage: Math.round((bucket.count / activityPeak) * 100),
-    x: 58 + (index / Math.max(1, activityBuckets.length - 1)) * 622,
-  }));
-  const activityLine = activityPoints
-    .map((point, index) => {
-      const y = 174 - (point.percentage / 100) * 150;
-      return `${index === 0 ? "M" : "L"} ${point.x} ${y}`;
-    })
-    .join(" ");
-  const activityArea = `${activityLine} L 680 174 L 58 174 Z`;
+  const activityTotal = activityBuckets.reduce((total, bucket) => total + bucket.count, 0);
 
-  if (!authReady || !appUserId || loading) {
-    return <ProjectDetailsSkeleton />;
-  }
+  const categories = useMemo(
+    () => ["All", ...Array.from(new Set(services.map((service) => service.category)))],
+    [services],
+  );
+  const visibleServices = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return services.filter((service) => {
+      if (category !== "All" && service.category !== category) return false;
+      if (!term) return true;
+      return [
+        service.service_name,
+        service.category,
+        service.description,
+        ...subServices
+          .filter((sub) => sub.service_id === service.id)
+          .flatMap((sub) => [sub.name, sub.description]),
+      ].some((text) => text?.toLowerCase().includes(term));
+    });
+  }, [category, search, services, subServices]);
+
+  // Public customers (no account) may view /registercustomer/ pages.
+  const canView = Boolean(appUserId) || pathname.startsWith("/registercustomer/");
+  const ready = authReady && canView && !loading && !error && Boolean(project);
+
+  useGSAP(
+    () => {
+      if (!ready || prefersReducedMotion()) return;
+      gsap.from("[data-enter]", {
+        y: 24, autoAlpha: 0, duration: 0.6, stagger: 0.1, ease: "power3.out",
+        clearProps: "transform,opacity,visibility",
+      });
+      const bars = gsap.utils.toArray<HTMLElement>("[data-bar]");
+      if (bars.length) {
+        gsap.from(bars, {
+          scaleY: 0, transformOrigin: "bottom", duration: 0.8,
+          delay: 0.3, stagger: 0.07, ease: "back.out(1.4)",
+        });
+      }
+    },
+    { scope: pageRef, dependencies: [ready] },
+  );
+
+  useGSAP(
+    () => {
+      if (!ready || prefersReducedMotion()) return;
+      gsap.fromTo(
+        "[data-count]",
+        { scale: 1.35 },
+        { scale: 1, duration: 0.5, ease: "back.out(2)" },
+      );
+    },
+    { scope: pageRef, dependencies: [ready, totalWaiting] },
+  );
+
+  const resolveImage = useCallback(
+    (path: string | null): string | null => {
+      if (!path) return null;
+      if (/^https?:\/\//i.test(path)) return path;
+      return supabase.storage.from("attachments").getPublicUrl(path).data.publicUrl;
+    },
+    [supabase],
+  );
+
+  if (!authReady || !canView || loading) return <ProjectDetailsSkeleton />;
 
   if (error || !project) {
     return (
@@ -962,533 +1128,347 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
           <ArrowLeft size={17} />
           Back to discovery
         </Link>
-        <div
-          role={error ? "alert" : "status"}
-          className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-[#111C2E]"
-        >
+        <div role={error ? "alert" : "status"} className={`${PANEL} mt-6 p-6`}>
           <h1 className="font-bold text-slate-900 dark:text-white">
             {error ? "Business details could not be loaded" : "Business not found"}
           </h1>
           {error && (
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{error}</p>
-          )}
-          {error && (
-            <button
-              type="button"
-              onClick={() => void loadProject(true)}
-              className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
-            >
-              Try again
-            </button>
+            <>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{error}</p>
+              <button type="button" onClick={() => void loadProject(true)} className={`${PRIMARY} mt-4`}>
+                Try again
+              </button>
+            </>
           )}
         </div>
       </main>
     );
   }
 
-  const logoUrl = project.business_logo
-    ? /^https?:\/\//i.test(project.business_logo)
-      ? project.business_logo
-      : supabase.storage.from("attachments").getPublicUrl(project.business_logo).data.publicUrl
-    : null;
+  const logoUrl = resolveImage(project.business_logo);
+  const joinDisabled =
+    checkingJoinAuth || submittingJoin || checkingProjectQueue ||
+    hasActiveProjectQueue || Boolean(projectQueueCheckError);
+  const joinLabel = checkingProjectQueue
+    ? "Checking your queue..."
+    : projectQueueCheckError
+      ? "Queue check unavailable"
+      : hasActiveProjectQueue
+        ? "Already joined this business"
+        : checkingJoinAuth
+          ? "Checking account..."
+          : "Join this queue";
+
   return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
+    <main ref={pageRef} className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-32 pt-6 sm:px-6 lg:px-8">
       <Link
         href={projectHref}
-        className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition hover:text-blue-700 dark:text-slate-300 dark:hover:text-blue-300"
+        className="mb-4 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-slate-600 hover:text-blue-700 dark:text-slate-300 dark:hover:text-blue-300"
       >
         <ArrowLeft size={17} />
         Back to discovery
       </Link>
 
-      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
-        <div className="relative flex min-h-56 items-center justify-center bg-blue-50 dark:bg-slate-800 sm:min-h-72">
-          {logoUrl && !logoImageFailed ? (
-            <img
-              src={logoUrl}
-              alt={`${project.business_name} logo`}
-              onError={() => setLogoImageFailed(true)}
-              className="absolute inset-0 h-full w-full object-cover"
-            />
-          ) : (
-            <Store size={56} className="text-blue-600 dark:text-blue-300" />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/10 to-transparent" />
-          <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8">
-            <p className="text-sm font-semibold text-blue-100">{project.category}</p>
-            <h1 className="mt-1 text-2xl font-black text-white sm:text-4xl">
+      {/* Business header */}
+      <header data-enter className="overflow-hidden rounded-3xl bg-[#0B1B3A] text-white">
+        <div className="relative h-44 sm:h-64">
+          <SafeImage
+            src={logoUrl}
+            alt={`${project.business_name} logo`}
+            className="h-full w-full object-cover"
+            fallback={
+              <div className="flex h-full items-center justify-center bg-blue-900">
+                <Store size={56} className="text-blue-300" aria-hidden="true" />
+              </div>
+            }
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B1B3A] to-transparent" />
+        </div>
+        <div className="relative grid gap-5 p-5 sm:grid-cols-[1fr_auto] sm:items-end sm:p-8">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight sm:text-5xl">
               {project.business_name}
             </h1>
-            <p className="mt-2 flex items-center gap-1.5 text-sm text-white/85">
-              <MapPin size={15} aria-hidden="true" />
-              {getLocation(project)}
+            <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-blue-200">
+              <span>{project.category}</span>
+              <span className="flex items-center gap-1.5">
+                <MapPin size={15} aria-hidden="true" />
+                {getLocation(project)}
+              </span>
             </p>
-          </div>
-        </div>
-
-        <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto] sm:items-center sm:p-7">
-          <div>
-            <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+            <p className="mt-3 max-w-xl text-sm leading-6 text-slate-200">
               {project.description || "Explore the services available at this business."}
             </p>
           </div>
-        </div>
-      </section>
-
-      <section
-        aria-label="Current queue status"
-        className="mt-4 flex flex-col gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-500/30 dark:bg-blue-500/10 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
-            <Users size={24} aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
-              People waiting now
-            </p>
-            <p className="mt-0.5 text-3xl font-black leading-none text-slate-950 dark:text-white">
-              {totalWaiting}
-            </p>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-              Choose a service below to join its queue.
-            </p>
-          </div>
-        </div>
-        <div className="flex min-w-0 items-center gap-3 border-t border-blue-200 pt-4 dark:border-blue-500/30 sm:border-t-0 sm:border-l sm:pl-5 sm:pt-0">
-          {logoUrl && !logoImageFailed ? (
-            <img
-              src={logoUrl}
-              alt=""
-              onError={() => setLogoImageFailed(true)}
-              className="h-11 w-11 shrink-0 rounded-xl object-cover"
-            />
-          ) : (
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 dark:bg-[#111C2E] dark:text-blue-300">
-              <Store size={20} aria-hidden="true" />
-            </span>
-          )}
-          <span className="truncate font-semibold text-slate-900 dark:text-white">
-            {project.business_name}
-          </span>
-        </div>
-      </section>
-
-      <section
-        aria-labelledby="recent-activity-heading"
-        className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-[#111C2E]"
-      >
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2
-              id="recent-activity-heading"
-              className="font-semibold text-slate-900 dark:text-white"
-            >
-              Customers received
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Hourly activity for the last 6 hours, including this hour
-            </p>
-          </div>
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {activityBuckets.reduce((total, bucket) => total + bucket.count, 0)} received
-          </span>
-        </div>
-        {activityWarning ? (
-          <p role="status" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
-            Recent activity could not be loaded.
-          </p>
-        ) : (
-          <svg
-            role="img"
-            aria-label={`Customers received by hour: ${activityBuckets
-              .map((bucket) => `${bucket.label}: ${bucket.count}`)
-              .join(", ")}`}
-            viewBox="0 0 700 220"
-            preserveAspectRatio="none"
-            className="mt-4 h-48 w-full overflow-visible"
+          <section
+            aria-label="Current queue status"
+            className="flex items-center gap-4 rounded-2xl bg-amber-300 px-5 py-4 text-slate-950 sm:flex-col sm:gap-1 sm:text-center"
           >
-            <defs>
-              <linearGradient id="queue-activity-fill" x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor="#2563EB" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="#2563EB" stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            {[100, 75, 50, 25, 0].map((tick) => {
-              const y = 24 + ((100 - tick) / 100) * 150;
-              return (
-                <g key={tick}>
-                  <text
-                    x="0"
-                    y={y + 4}
-                    className="fill-slate-500 text-[11px] dark:fill-slate-400"
-                  >
-                    {tick}%
-                  </text>
-                  <line
-                    x1="52"
-                    x2="690"
-                    y1={y}
-                    y2={y}
-                    stroke="currentColor"
-                    strokeDasharray={tick === 0 ? undefined : "3 5"}
-                    className="text-slate-200 dark:text-slate-700"
-                    strokeWidth="1"
-                  />
-                </g>
-              );
-            })}
-            <path d={activityArea} fill="url(#queue-activity-fill)" />
-            <path
-              d={activityLine}
-              fill="none"
-              stroke="#2563EB"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="3"
-              vectorEffect="non-scaling-stroke"
-            />
-            {activityPoints.map((point) => {
-              const y = 174 - (point.percentage / 100) * 150;
-              return (
-                <g key={point.hour.toISOString()}>
-                  <circle
-                    cx={point.x}
-                    cy={y}
-                    r="4"
-                    fill="#2563EB"
-                    stroke="white"
-                    strokeWidth="2"
-                  />
-                  <text
-                    x={point.x}
-                    y="207"
-                    textAnchor="middle"
-                    className="fill-slate-500 text-[10px] dark:fill-slate-400"
-                  >
-                    {point.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        )}
-      </section>
+            <span data-count className="inline-block text-5xl font-black tabular-nums">
+              {totalWaiting}
+            </span>
+            <span className="text-sm font-bold">
+              {totalWaiting === 1 ? "person" : "people"} waiting now
+            </span>
+          </section>
+        </div>
+      </header>
 
       {refreshWarning && (
-        <p
-          role="status"
-          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
-        >
+        <p role="status" className={WARNING}>
           {refreshWarning}
-          <button
-            type="button"
-            onClick={() => void loadProject(true)}
-            className="ml-2 font-semibold underline underline-offset-2"
-          >
+          <button type="button" onClick={() => void loadProject(true)} className="ml-2 font-semibold underline">
             Retry
           </button>
         </p>
       )}
-
       {projectQueueCheckError && (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
-        >
-          We couldn&apos;t verify whether you already joined this business.
+        <p role="alert" className={WARNING}>
+          We couldn’t verify whether you already joined this business.
           <button
             type="button"
             onClick={() => setProjectQueueCheckAttempt((attempt) => attempt + 1)}
-            className="ml-2 font-semibold underline underline-offset-2"
+            className="ml-2 font-semibold underline"
           >
             Check again
           </button>
         </p>
       )}
-
       {queueWarning && (
-        <p
-          role="status"
-          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
-        >
+        <p role="status" className={WARNING}>
           Queue counts could not be loaded. Service details are still available.
         </p>
       )}
 
+      <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1fr_300px]">
+        {/* Services */}
+        <section data-enter aria-labelledby="services-heading" className="min-w-0">
+          <h2 id="services-heading" className="text-2xl font-bold text-slate-900 dark:text-white">
+            Choose a service
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Tap a service to see its details, then join its queue.
+          </p>
+
+          {services.length > 0 && (
+            <>
+              <label className="relative mt-4 block">
+                <span className="sr-only">Search services</span>
+                <Search size={18} aria-hidden="true" className="absolute left-3 top-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search services and options"
+                  className={`${INPUT} pl-10`}
+                />
+              </label>
+              {categories.length > 2 && (
+                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                  {categories.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-pressed={category === item}
+                      onClick={() => setCategory(item)}
+                      className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
+                        category === item
+                          ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {visibleServices.length === 0 ? (
+            <p className="mt-4 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              {services.length === 0
+                ? "This business has not added any services yet."
+                : "No service matches. Try another word or choose All."}
+            </p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {visibleServices.map((service) => {
+                const stats = serviceStats.get(service.id) ?? { waiting: 0, served: 0 };
+                return (
+                  <ServiceCard
+                    key={service.id}
+                    service={service}
+                    options={subServices.filter((sub) => sub.service_id === service.id)}
+                    waiting={stats.waiting}
+                    served={stats.served}
+                    open={openServiceId === service.id}
+                    onToggle={() =>
+                      setOpenServiceId((id) => (id === service.id ? null : service.id))
+                    }
+                    onJoin={() => void openQueueDialog(service)}
+                    joinLabel={joinLabel}
+                    joinDisabled={joinDisabled}
+                    showActiveQueueLink={hasActiveProjectQueue}
+                    resolveImage={resolveImage}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Activity chart */}
+        <aside data-enter aria-labelledby="activity-heading" className={`${PANEL} p-5 lg:sticky lg:top-6`}>
+          <h2 id="activity-heading" className="font-bold text-slate-900 dark:text-white">
+            How busy it has been
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            {activityTotal} joined in the last 6 hours, including this hour
+          </p>
+          {activityWarning ? (
+            <p role="status" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
+              Recent activity could not be loaded.
+            </p>
+          ) : (
+            <ul className="mt-5 flex h-44 items-stretch gap-2">
+              {activityBuckets.map((bucket, index) => (
+                <li
+                  key={bucket.hour.toISOString()}
+                  aria-label={`${bucket.label}: ${bucket.count} joined`}
+                  className="flex flex-1 flex-col items-center gap-1"
+                >
+                  <span className="text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                    {bucket.count}
+                  </span>
+                  <span className="flex w-full flex-1 items-end rounded-lg bg-slate-100 dark:bg-slate-800">
+                    <span
+                      data-bar
+                      className={`w-full rounded-lg ${index === 6 ? "bg-amber-400" : "bg-blue-600"}`}
+                      style={{ height: `${(bucket.count / activityPeak) * 100}%` }}
+                    />
+                  </span>
+                  <span className="whitespace-nowrap text-[10px] text-slate-500 dark:text-slate-400">
+                    {bucket.label}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+      </div>
+
       {joinError && !selectedService && (
-        <p
+        <div
           role="alert"
-          className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+          className="fixed inset-x-4 bottom-24 z-[110] mx-auto flex max-w-md items-start gap-3 rounded-xl bg-red-700 p-4 text-sm text-white shadow-xl"
         >
-          {joinError}
-        </p>
+          <span className="flex-1">{joinError}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => setJoinError("")}>
+            <X size={18} />
+          </button>
+        </div>
       )}
 
-      <section className="mt-8" aria-labelledby="services-heading">
-        <h2
-          id="services-heading"
-          className="text-xl font-bold text-slate-900 dark:text-white sm:text-2xl"
-        >
-          Services
-        </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          {services.length} service{services.length === 1 ? "" : "s"} available
-        </p>
-
-        {services.length === 0 ? (
-          <p className="mt-4 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-            This business has not added any services yet.
-          </p>
-        ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {services.map((service) => {
-              const stats = serviceStats.get(service.id) ?? { waiting: 0, served: 0 };
-              const options = subServices.filter(
-                (subService) => subService.service_id === service.id,
-              );
-              return (
-                <article
-                  key={service.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-[#111C2E]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-900 dark:text-white">
-                        {service.service_name}
-                      </p>
-                      <p className="mt-1 text-xs font-medium uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                        {service.category}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-sm font-bold text-slate-900 dark:text-white">
-                      {formatPrice(service.price)}
-                    </span>
-                  </div>
-                  {service.description && (
-                    <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
-                      {service.description}
-                    </p>
-                  )}
-                  <div className="mt-4 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <Users size={14} className="text-blue-600 dark:text-blue-400" />
-                    {stats.waiting} waiting · {stats.served} served
-                  </div>
-                  {options.length > 0 && (
-                    <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-700">
-                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Options
-                      </p>
-                      <ul className="mt-2 space-y-2">
-                        {options.map((option) => (
-                          <li
-                            key={option.id}
-                            className="flex items-center justify-between gap-3 text-sm"
-                          >
-                            <span className="text-slate-600 dark:text-slate-300">
-                              {option.name}
-                            </span>
-                            <span className="shrink-0 font-semibold text-slate-800 dark:text-slate-100">
-                              {formatPrice(option.price)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    disabled={
-                      !authReady ||
-                      checkingJoinAuth ||
-                      submittingJoin ||
-                      checkingProjectQueue ||
-                      hasActiveProjectQueue ||
-                      Boolean(projectQueueCheckError)
-                    }
-                    onClick={() => void openQueueDialog(service)}
-                    className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {checkingProjectQueue
-                      ? "Checking your queue..."
-                      : projectQueueCheckError
-                        ? "Queue check unavailable"
-                        : hasActiveProjectQueue
-                          ? "Already joined this business"
-                          : checkingJoinAuth
-                            ? "Checking account..."
-                            : "Join this queue"}
-                  </button>
-                  {hasActiveProjectQueue && (
-                    <Link
-                      href="/queue"
-                      className="mt-2 inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-blue-200 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-500/30 dark:text-blue-300 dark:hover:bg-blue-500/10"
-                    >
-                      View your active queue
-                    </Link>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
       {selectedService && (
-        <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-          onClick={cancelJoinFlow}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="join-queue-title"
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2
-              id="join-queue-title"
-              className="text-xl font-bold text-slate-950 dark:text-white"
-            >
-              Join {selectedService.service_name}
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Enter the name the business should call. We’ll generate a queue
-              code and a one-time PIN for you.
-            </p>
-            <form onSubmit={submitQueueJoin} className="mt-5 space-y-4">
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                Your name
-                <input
-                  autoComplete="name"
-                  required
-                  maxLength={100}
-                  value={customerName}
-                  onChange={(event) => setCustomerName(event.target.value)}
-                  className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
-                />
-              </label>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                6-digit PIN
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  autoComplete="new-password"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  value={customerPin}
-                  onChange={(event) =>
-                    setCustomerPin(event.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  placeholder="Choose a 6-digit PIN"
-                  className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
-                />
-                <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                  You will need this PIN to verify your queue entry.
-                </span>
-              </label>
-              {joinError && (
-                <p
-                  role="alert"
-                  className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200"
-                >
-                  {joinError}
-                </p>
-              )}
-              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  disabled={submittingJoin}
-                  onClick={cancelJoinFlow}
-                  className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingJoin}
-                  className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {submittingJoin ? "Joining..." : "Confirm and join"}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
+        <Modal labelledBy="join-queue-title" onBackdrop={cancelJoinFlow} layer="z-[120]">
+          <h2 id="join-queue-title" className="text-xl font-bold text-slate-950 dark:text-white">
+            Join {selectedService.service_name}
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+            Enter the name the business should call and choose a PIN. We’ll give you a queue code.
+          </p>
+          <form onSubmit={submitQueueJoin} className="mt-5 space-y-4">
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              Your name
+              <input
+                autoComplete="name"
+                required
+                maxLength={100}
+                value={customerName}
+                onChange={(event) => setCustomerName(event.target.value)}
+                className={`${INPUT} mt-2`}
+              />
+            </label>
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              6-digit PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+                value={customerPin}
+                onChange={(event) =>
+                  setCustomerPin(event.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                placeholder="Choose a 6-digit PIN"
+                className={`${INPUT} mt-2`}
+              />
+              <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                You will need this PIN to verify your queue entry.
+              </span>
+            </label>
+            {joinError && (
+              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">
+                {joinError}
+              </p>
+            )}
+            <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={submittingJoin}
+                onClick={cancelJoinFlow}
+                className="min-h-12 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={submittingJoin} className={PRIMARY}>
+                {submittingJoin ? "Joining..." : "Confirm and join"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {queueTicket && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="queue-ticket-title"
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-[#111C2E]"
-          >
-            <h2
-              id="queue-ticket-title"
-              className="text-xl font-bold text-slate-950 dark:text-white"
-            >
-              {queueTicket.title}
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              {queueTicket.serviceName}
+        <Modal labelledBy="queue-ticket-title" layer="z-[130]">
+          <h2 id="queue-ticket-title" className="text-xl font-bold text-slate-950 dark:text-white">
+            {queueTicket.title}
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            {queueTicket.serviceName} at {project.business_name}
+          </p>
+          <div className="mt-5 rounded-2xl border-2 border-dashed border-amber-500 bg-amber-50 p-5 text-center dark:bg-amber-500/10">
+            <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Your queue code</p>
+            <p className="mt-1 select-all text-4xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
+              {queueTicket.queueCode}
             </p>
-            <div className="mt-5 rounded-2xl bg-blue-50 p-4 dark:bg-blue-500/10">
-              <p className="text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-200">
-                Queue code
-              </p>
-              <div className="mt-1 flex items-center justify-between gap-3">
-                <p className="font-mono text-3xl font-black tracking-[0.2em] text-slate-950 dark:text-white">
-                  {queueTicket.queueCode}
-                </p>
-                <button
-                  type="button"
-                  aria-label={`Copy queue code ${queueTicket.queueCode}`}
-                  onClick={() => void copyQueueCode()}
-                  className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-400/30 dark:bg-[#111C2E] dark:text-blue-200 dark:hover:bg-[#172A46]"
-                >
-                  {copiedQueueCode ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  {copiedQueueCode ? "Copied" : "Copy"}
-                </button>
-              </div>
-            </div>
-            {copiedQueueCode && (
-              <p role="status" className="mt-2 text-sm text-green-700 dark:text-green-300">
-                Queue code copied.
-              </p>
-            )}
-            {queueCodeCopyError && (
-              <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">
-                {queueCodeCopyError}
-              </p>
-            )}
-            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
-              Your PIN was hashed before storage. Keep it private for future
-              queue verification.
-            </p>
-            {queueTicket.notice && (
-              <p
-                role="status"
-                className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
-              >
-                {queueTicket.notice}
-              </p>
-            )}
             <button
               type="button"
-              onClick={closeQueueTicket}
-              className="mt-5 min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+              aria-label={`Copy queue code ${queueTicket.queueCode}`}
+              onClick={() => void copyQueueCode()}
+              className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-slate-800 dark:bg-slate-800 dark:text-white"
             >
-              Done
+              {copiedQueueCode ? <Check size={16} /> : <Copy size={16} />}
+              {copiedQueueCode ? "Copied" : "Copy code"}
             </button>
-          </section>
-        </div>
+          </div>
+          {copiedQueueCode && <p role="status" className="sr-only">Queue code copied.</p>}
+          {queueCodeCopyError && (
+            <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">
+              {queueCodeCopyError}
+            </p>
+          )}
+          <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+            Keep your PIN private. The business uses it to verify your queue entry.
+          </p>
+          {queueTicket.notice && <p role="status" className={WARNING}>{queueTicket.notice}</p>}
+          <button type="button" onClick={closeQueueTicket} className={`${PRIMARY} mt-5 w-full`}>
+            Done
+          </button>
+        </Modal>
       )}
     </main>
   );
