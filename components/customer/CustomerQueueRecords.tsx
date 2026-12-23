@@ -101,7 +101,7 @@ const focusClass =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111C2E]";
 
 const inputClass =
-  "h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white";
+  "h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/15 dark:border-slate-600 dark:bg-[#080F1C] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-400 dark:focus:ring-blue-500/20";
 
 function getQueueStatus(queue: CustomerQueueRecord): QueueStatus {
   if (queue.served) return "Served";
@@ -166,6 +166,8 @@ export default function CustomerQueueRecords({
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
+  const [cancelDialogVisible, setCancelDialogVisible] = useState(false);
+  const [cancellingQueueId, setCancellingQueueId] = useState<string | null>(null);
 
   const loadRecords = useCallback(async () => {
     try {
@@ -318,21 +320,27 @@ export default function CustomerQueueRecords({
       }
 
       const cancelledAt = result.cancelledAt;
-      setRecords((current) =>
-        current.map((record) =>
-          record.id === queueToCancel.id
-            ? { ...record, cancelled: true, cancelled_at: cancelledAt }
-            : record,
-        ),
-      );
+      const cancelledQueue = queueToCancel;
+      setCancelDialogVisible(false);
+      setCancellingQueueId(cancelledQueue.id);
       setCancelSuccess(
-        `Your queue at ${queueToCancel.project?.business_name ?? "the business"} was cancelled.`,
+        `Your queue at ${cancelledQueue.project?.business_name ?? "the business"} was cancelled.`,
       );
-      setQueueToCancel(null);
-      setCancelName("");
-      setCancelPin("");
-      setCancelQueueCode("");
-      window.dispatchEvent(new Event("buzaid:queue-records-updated"));
+      window.setTimeout(() => {
+        setRecords((current) =>
+          current.map((record) =>
+            record.id === cancelledQueue.id
+              ? { ...record, cancelled: true, cancelled_at: cancelledAt }
+              : record,
+          ),
+        );
+        setQueueToCancel(null);
+        setCancelName("");
+        setCancelPin("");
+        setCancelQueueCode("");
+        setCancellingQueueId(null);
+        window.dispatchEvent(new Event("buzaid:queue-records-updated"));
+      }, 300);
     } catch (cancelFailure) {
       console.error("Could not cancel customer queue:", cancelFailure);
       setCancelError(
@@ -347,11 +355,14 @@ export default function CustomerQueueRecords({
 
   const closeCancelDialog = () => {
     if (cancelBusy) return;
-    setQueueToCancel(null);
-    setCancelName("");
-    setCancelPin("");
-    setCancelQueueCode("");
-    setCancelError(null);
+    setCancelDialogVisible(false);
+    window.setTimeout(() => {
+      setQueueToCancel(null);
+      setCancelName("");
+      setCancelPin("");
+      setCancelQueueCode("");
+      setCancelError(null);
+    }, 280);
   };
 
   const content = pageContent[mode];
@@ -382,24 +393,7 @@ export default function CustomerQueueRecords({
               <ArrowLeft size={16} aria-hidden="true" />
               Back
             </Link>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setLoading(true);
-                void loadRecords();
-              }}
-              disabled={loading}
-              aria-label="Refresh queue records"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25 transition hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 disabled:opacity-60"
-            >
-              <RefreshCw
-                size={18}
-                aria-hidden="true"
-                className={loading ? "animate-spin" : ""}
-              />
-            </button>
-          )}
+          ) : null}
         </div>
 
         <h1 className="relative mt-5 text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -532,8 +526,12 @@ export default function CustomerQueueRecords({
             return (
               <article
                 key={queue.id}
-                className={`${cardClass} overflow-hidden transition duration-200 hover:shadow-lg ${
+                className={`${cardClass} overflow-hidden transition-[transform,opacity,box-shadow] duration-300 ease-out hover:shadow-lg motion-reduce:transition-none ${
                   isCalled ? "ring-2 ring-blue-500" : ""
+                } ${
+                  cancellingQueueId === queue.id
+                    ? "translate-y-10 scale-[0.98] opacity-0"
+                    : "translate-y-0 scale-100 opacity-100"
                 }`}
               >
                 {isCalled && (
@@ -686,8 +684,14 @@ export default function CustomerQueueRecords({
                           setCancelPin("");
                           setCancelQueueCode(queue.queue_code);
                           setQueueToCancel(queue);
+                          setCancelDialogVisible(false);
+                          window.requestAnimationFrame(() => {
+                            window.requestAnimationFrame(() =>
+                              setCancelDialogVisible(true),
+                            );
+                          });
                         }}
-                        className={`${focusClass} mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10`}
+                        className={`${focusClass} mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-red-600 transition-[transform,background-color] duration-200 hover:bg-red-50 active:scale-[0.98] dark:text-red-300 dark:hover:bg-red-500/10`}
                       >
                         <Ban size={16} aria-hidden="true" />
                         Cancel queue
@@ -703,7 +707,9 @@ export default function CustomerQueueRecords({
 
       {queueToCancel && (
         <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-4"
+          className={`fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm transition-[opacity,background-color] duration-[280ms] ease-out sm:items-center sm:p-4 ${
+            cancelDialogVisible ? "opacity-100" : "opacity-0"
+          }`}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !cancelBusy) {
               closeCancelDialog();
@@ -717,7 +723,11 @@ export default function CustomerQueueRecords({
             role="dialog"
             aria-modal="true"
             aria-labelledby="cancel-queue-title"
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-700 dark:bg-[#111C2E] sm:rounded-3xl sm:p-6"
+            className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl transition-[transform,opacity] duration-[280ms] ease-out dark:border-slate-700 dark:bg-[#111C2E] sm:rounded-3xl sm:p-6 ${
+              cancelDialogVisible
+                ? "translate-y-0 opacity-100"
+                : "translate-y-full opacity-0 sm:translate-y-6 sm:scale-[0.98]"
+            }`}
           >
             <div className="flex items-start justify-between gap-3">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300">

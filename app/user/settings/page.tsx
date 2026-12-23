@@ -49,7 +49,7 @@ function SettingsSection({
   return (
     <section
       aria-labelledby={id}
-      className="grid gap-4 py-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-10"
+      className="grid gap-3 py-5 sm:py-6 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6"
     >
       <div>
         <h2 id={id} className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -264,7 +264,7 @@ export default function UserSettingsPage() {
             title="Appearance"
             description="Choose a theme, or follow your device setting."
           >
-            <div className={`${cardClass} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5`}>
+            <div className={`${cardClass} flex flex-col gap-3 p-4 sm:p-5`}>
               <p className="text-sm font-medium text-slate-900 dark:text-white">Theme</p>
               <div
                 role="group"

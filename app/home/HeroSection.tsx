@@ -1,25 +1,14 @@
-
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  ArrowUpRight,
-  MapPin,
-  Sparkles,
-  Store,
-  Tag,
-  Clock3,
-  Layers3,
-} from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, MapPin, Store } from "lucide-react";
 import type { Database } from "@/types";
 import { useApp } from "@/lib/useApp";
 
-type HeroSectionProps = {
-  supabase: SupabaseClient<Database>;
-};
+type HeroSectionProps = { supabase: SupabaseClient<Database> };
 
 type BusinessInfo = {
   id: string;
@@ -56,20 +45,6 @@ type SubService = {
   created_at: string | null;
 };
 
-type HeroService = {
-  id: string;
-  projectId: string;
-  name: string;
-  category: string;
-  description: string;
-  price: number | null;
-  imageUrl: string | null;
-  businessLogo: string | null;
-  business: BusinessInfo;
-  subServices: SubService[];
-  popularity: number;
-};
-
 type HeroSlide = {
   id: string;
   projectId: string | null;
@@ -85,66 +60,38 @@ type HeroSlide = {
   isFallback?: boolean;
 };
 
+const fallback = (
+  id: string,
+  category: string,
+  title: string,
+  description: string,
+  businessName: string,
+  location: string,
+): HeroSlide => ({
+  id, category, title, description, businessName, location,
+  projectId: null, imageUrl: null, price: null, businessLogo: null,
+  subServices: [], isFallback: true,
+});
+
 const FALLBACK_SLIDES: HeroSlide[] = [
-  {
-    id: "fallback-1",
-    projectId: null,
-    title: "Everything you need, in one place.",
-    description:
-      "Discover businesses and services around you. Find the right people for the things that matter.",
-    category: "WELCOME TO BUZAID",
-    imageUrl: null,
-    price: null,
-    businessName: "Discover Buzaid",
-    businessLogo: null,
-    location: "Explore local services",
-    subServices: [],
-    isFallback: true,
-  },
-  {
-    id: "fallback-2",
-    projectId: null,
-    title: "Find services that make life easier.",
-    description:
-      "Explore different services, compare available options and connect with businesses effortlessly.",
-    category: "DISCOVER MORE",
-    imageUrl: null,
-    price: null,
-    businessName: "Your marketplace",
-    businessLogo: null,
-    location: "Services around you",
-    subServices: [],
-    isFallback: true,
-  },
-  {
-    id: "fallback-3",
-    projectId: null,
-    title: "Your next great service starts here.",
-    description:
-      "Discover local businesses and enjoy a simpler way to access the services you need.",
-    category: "SIMPLE. SMART. CONVENIENT.",
-    imageUrl: null,
-    price: null,
-    businessName: "Buzaid Marketplace",
-    businessLogo: null,
-    location: "Made for everyday life",
-    subServices: [],
-    isFallback: true,
-  },
+  fallback("fallback-1", "Welcome to Buzaid", "Everything you need, in one place.",
+    "Discover businesses and services around you. Find the right people for the things that matter.",
+    "Discover Buzaid", "Explore local services"),
+  fallback("fallback-2", "Discover more", "Find services that make life easier.",
+    "Explore different services, compare available options and connect with businesses effortlessly.",
+    "Your marketplace", "Services around you"),
+  fallback("fallback-3", "Simple, smart, convenient", "Your next great service starts here.",
+    "Discover local businesses and enjoy a simpler way to access the services you need.",
+    "Buzaid Marketplace", "Made for everyday life"),
 ];
 
 const SLIDE_INTERVAL = 6500;
 
-function getBusiness(
-  project: BusinessInfo | BusinessInfo[] | null
-): BusinessInfo | null {
-  if (Array.isArray(project)) return project[0] ?? null;
-  return project;
-}
+const arrowButton =
+  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800";
 
 function formatPrice(price: number | null): string {
   if (price === null || price === undefined) return "Ask for price";
-
   return new Intl.NumberFormat("en-GH", {
     style: "currency",
     currency: "GHS",
@@ -160,36 +107,10 @@ function getLocation(business: BusinessInfo): string {
   );
 }
 
-function getStorageImageUrl(
-  supabase: SupabaseClient<Database>,
-  imagePath: string | null,
-): string | null {
-  if (!imagePath) return null;
-  if (/^https?:\/\//i.test(imagePath)) return imagePath;
-
-  return supabase.storage.from("attachments").getPublicUrl(imagePath).data
-    .publicUrl;
-}
-
-function createSlides(services: HeroService[]): HeroSlide[] {
-  return services.map((service) => ({
-    id: service.id,
-    projectId: service.projectId,
-    title: service.name,
-    description:
-      service.description ||
-      `Explore ${service.name} from ${service.business.business_name}.`,
-    category: service.category || "POPULAR SERVICE",
-    imageUrl:
-      service.imageUrl ||
-      service.subServices.find((sub) => sub.image_url)?.image_url ||
-      null,
-    price: service.price,
-    businessName: service.business.business_name,
-    businessLogo: service.businessLogo,
-    location: getLocation(service.business),
-    subServices: service.subServices,
-  }));
+function getStorageImageUrl(supabase: SupabaseClient<Database>, path: string | null) {
+  if (!path) return null;
+  if (/^https?:\/\//i.test(path)) return path;
+  return supabase.storage.from("attachments").getPublicUrl(path).data.publicUrl;
 }
 
 export default function HeroSection({ supabase }: HeroSectionProps) {
@@ -201,165 +122,103 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
   const [paused, setPaused] = useState(false);
 
   const loadServices = useCallback(async () => {
+    const showSlides = (next: HeroSlide[]) => {
+      setSlides(next);
+      setActiveIndex(0);
+    };
+
     try {
       setLoading(true);
 
-      // Get businesses and their services.
-      const { data: serviceData, error: serviceError } = await supabase
+      const { data, error } = await supabase
         .from("services")
         .select(`
-          id,
-          project_id,
-          service_name,
-          category,
-          description,
-          price,
-          image_url,
-          created_at,
+          id, project_id, service_name, category, description, price, image_url, created_at,
           project:project!services_project_id_fkey (
-            id,
-            business_name,
-            business_logo,
-            category,
-            description,
-            country,
-            city,
-            town,
-            village,
-            suburb
+            id, business_name, business_logo, category, description,
+            country, city, town, village, suburb
           )
         `)
         .order("created_at", { ascending: false })
         .limit(40);
 
-      if (serviceError) throw serviceError;
+      if (error) throw error;
 
-      const records = (serviceData ?? []) as unknown as ServiceRecord[];
+      const available = ((data ?? []) as unknown as ServiceRecord[]).flatMap((service) => {
+        const business = Array.isArray(service.project) ? service.project[0] : service.project;
+        return business && service.service_name?.trim() ? [{ service, business }] : [];
+      });
 
-      const availableServices = records
-        .map((service) => ({
-          service,
-          business: getBusiness(service.project),
-        }))
-        .filter(
-          (
-            item
-          ): item is {
-            service: ServiceRecord;
-            business: BusinessInfo;
-          } =>
-            Boolean(item.business) &&
-            Boolean(item.service.service_name?.trim())
-        );
-
-      if (availableServices.length === 0) {
-        setSlides(FALLBACK_SLIDES);
-        setActiveIndex(0);
+      if (available.length === 0) {
+        showSlides(FALLBACK_SLIDES);
         return;
       }
 
-      const serviceIds = availableServices.map(
-        (item) => item.service.id
-      );
+      const ids = available.map((item) => item.service.id);
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      const thirtyDaysAgo = new Date(
-        Date.now() - 30 * 24 * 60 * 60 * 1000
-      ).toISOString();
-
-      // Popularity is based on non-cancelled queue requests
-      // during the last 30 days.
-      const [queueResult, subServiceResult] = await Promise.all([
+      // Popularity = non-cancelled queue requests in the last 30 days.
+      const [queues, subs] = await Promise.all([
         supabase
           .from("service_queues")
           .select("service_id")
-          .in("service_id", serviceIds)
+          .in("service_id", ids)
           .eq("cancelled", false)
           .gte("created_at", thirtyDaysAgo)
           .limit(5000),
-
         supabase
           .from("service_sub")
-          .select(`
-            id,
-            service_id,
-            name,
-            description,
-            price,
-            image_url,
-            created_at
-          `)
-          .in("service_id", serviceIds)
+          .select("id, service_id, name, description, price, image_url, created_at")
+          .in("service_id", ids)
           .order("created_at", { ascending: false })
           .limit(150),
       ]);
 
-      if (queueResult.error) throw queueResult.error;
-      if (subServiceResult.error) throw subServiceResult.error;
+      if (queues.error) throw queues.error;
+      if (subs.error) throw subs.error;
 
-      // Count requests per service.
-      const popularityMap: Record<string, number> = {};
-
-      (queueResult.data ?? []).forEach((queue: { service_id: string }) => {
-        popularityMap[queue.service_id] =
-          (popularityMap[queue.service_id] || 0) + 1;
+      const popularity: Record<string, number> = {};
+      (queues.data ?? []).forEach((queue: { service_id: string }) => {
+        popularity[queue.service_id] = (popularity[queue.service_id] || 0) + 1;
       });
 
-      // Group subservices under their parent service.
-      const subServiceMap: Record<string, SubService[]> = {};
-
-      ((subServiceResult.data ?? []) as SubService[]).forEach((sub) => {
-        if (!subServiceMap[sub.service_id]) {
-          subServiceMap[sub.service_id] = [];
-        }
-
-        subServiceMap[sub.service_id].push(sub);
+      const subMap: Record<string, SubService[]> = {};
+      ((subs.data ?? []) as SubService[]).forEach((sub) => {
+        (subMap[sub.service_id] ??= []).push({
+          ...sub,
+          image_url: getStorageImageUrl(supabase, sub.image_url),
+        });
       });
 
-      const rankedServices: HeroService[] = availableServices
-        .map(({ service, business }) => ({
-          id: service.id,
-          projectId: service.project_id,
-          name: service.service_name,
-          category: service.category,
-          description: service.description || "",
-          price: service.price,
-          imageUrl: getStorageImageUrl(supabase, service.image_url),
-          businessLogo: getStorageImageUrl(
-            supabase,
-            business.business_logo,
-          ),
-          business,
-          subServices: (subServiceMap[service.id] || []).map((sub) => ({
-            ...sub,
-            image_url: getStorageImageUrl(supabase, sub.image_url),
-          })),
-          popularity: popularityMap[service.id] || 0,
-        }))
-        .sort((a, b) => {
-          // First prioritize popular services.
-          if (b.popularity !== a.popularity) {
-            return b.popularity - a.popularity;
-          }
-
-          // Then prioritize services with images.
-          if (Boolean(a.imageUrl) !== Boolean(b.imageUrl)) {
-            return a.imageUrl ? -1 : 1;
-          }
-
-          return 0;
+      const ranked = available
+        .map(({ service, business }) => {
+          const options = subMap[service.id] ?? [];
+          const image = getStorageImageUrl(supabase, service.image_url);
+          const slide: HeroSlide = {
+            id: service.id,
+            projectId: service.project_id,
+            title: service.service_name,
+            description:
+              service.description ||
+              `Explore ${service.service_name} from ${business.business_name}.`,
+            category: service.category || "Popular service",
+            imageUrl: image || options.find((o) => o.image_url)?.image_url || null,
+            price: service.price,
+            businessName: business.business_name,
+            businessLogo: getStorageImageUrl(supabase, business.business_logo),
+            location: getLocation(business),
+            subServices: options,
+          };
+          return { slide, score: popularity[service.id] || 0, hasImage: Boolean(image) };
         })
-        .slice(0, 10);
+        .sort((a, b) => b.score - a.score || Number(b.hasImage) - Number(a.hasImage))
+        .slice(0, 10)
+        .map((item) => item.slide);
 
-      const newSlides = createSlides(rankedServices);
-
-      setSlides(
-        newSlides.length > 0 ? newSlides : FALLBACK_SLIDES
-      );
-      setActiveIndex(0);
+      showSlides(ranked);
     } catch (error) {
       console.error("HeroSection loading error:", error);
-      setSlides(FALLBACK_SLIDES);
-      setActiveIndex(0);
+      showSlides(FALLBACK_SLIDES);
     } finally {
       setLoading(false);
     }
@@ -369,266 +228,163 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
     void loadServices();
   }, [loadServices]);
 
-  // Automatically switch slides.
+  // Auto slide. The timer restarts after every slide change.
   useEffect(() => {
     if (paused || slides.length <= 1) return;
-
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       setActiveIndex((current) => (current + 1) % slides.length);
     }, SLIDE_INTERVAL);
+    return () => window.clearTimeout(timer);
+  }, [activeIndex, paused, slides.length]);
 
-    return () => window.clearInterval(timer);
-  }, [paused, slides.length]);
+  const slide = slides[activeIndex] ?? FALLBACK_SLIDES[0];
+  const options = slide.subServices.slice(0, 3);
 
-  const currentSlide = slides[activeIndex] ?? FALLBACK_SLIDES[0];
+  const move = (step: number) =>
+    setActiveIndex((current) => (current + step + slides.length) % slides.length);
 
   const handleExplore = () => {
-    if (currentSlide.projectId) {
-      const projectPath = `/home/${encodeURIComponent(currentSlide.projectId)}`;
-      if (authReady && !userId) {
-        router.push(`/register?next=${encodeURIComponent(projectPath)}`);
-      } else {
-        router.push(projectPath);
-      }
+    if (slide.projectId) {
+      const path = `/home/${encodeURIComponent(slide.projectId)}`;
+      router.push(authReady && !userId ? `/register?next=${encodeURIComponent(path)}` : path);
       return;
     }
-
-    document.getElementById("nearby-projects")?.scrollIntoView({
-      behavior: "smooth",
-      block: "start",
-    });
+    document.getElementById("nearby-projects")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-
-  const subServices = useMemo(
-    () => currentSlide.subServices.slice(0, 3),
-    [currentSlide]
-  );
 
   return (
     <section className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8 lg:py-6">
+      <style>{`@keyframes hero-progress { from { transform: scaleX(0); } }`}</style>
+
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:rounded-[36px] lg:min-h-[420px]"
+        className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-blue-900/5 transition-colors duration-300 dark:border-slate-700 dark:bg-[#111C2E] dark:shadow-black/30"
       >
-        {/* Background image */}
-        <div
-          key={currentSlide.id}
-          className="absolute inset-0 bg-cover bg-center transition-all duration-1000"
-          style={{
-            backgroundImage: currentSlide.imageUrl
-              ? `url("${currentSlide.imageUrl}")`
-              : undefined,
-          }}
-        />
-
-        {/* Background fallback decoration */}
-        {!currentSlide.imageUrl && (
-          <div className="absolute inset-0 overflow-hidden bg-gradient-to-br from-blue-100 via-blue-50 to-sky-100 dark:from-[#123D70] dark:via-[#0D2850] dark:to-[#07152B]">
-            <div className="absolute -right-20 -top-28 h-[400px] w-[400px] rounded-full bg-blue-500/30 blur-[100px] dark:bg-blue-500/30" />
-            <div className="absolute -bottom-40 right-1/4 h-[400px] w-[400px] rounded-full bg-sky-400/30 blur-[100px] dark:bg-cyan-500/15" />
-          </div>
-        )}
-
-        {/* Image overlays */}
-        <div className="absolute inset-0 bg-gradient-to-r from-blue-50/90 via-blue-50/80 to-blue-100/55 dark:from-[#06152A]/95 dark:via-[#0B2450]/85 dark:to-[#06152A]/55" />
-        <div className="absolute inset-0 bg-gradient-to-t from-blue-100/60 via-transparent to-blue-50/10 dark:from-[#06152A]/80 dark:via-transparent dark:to-[#06152A]/10" />
-
-        {/* Decorative elements */}
-        <div className="pointer-events-none absolute -right-20 -top-24 h-96 w-96 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
-        <div className="pointer-events-none absolute -right-5 -top-9 h-80 w-80 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
-
-        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:p-8 lg:min-h-[420px] lg:p-8">
-
-          {/* Top information */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-300 bg-blue-100/90 px-3.5 py-2 text-blue-950 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/50 dark:text-blue-50">
-              <Sparkles size={14} className="text-blue-600 dark:text-blue-300" />
-              <span className="text-[10px] font-bold uppercase tracking-[0.17em] sm:text-xs">
-                {currentSlide.category}
-              </span>
-            </div>
-
-            <div className="hidden items-center gap-2 rounded-full border border-blue-200 bg-blue-50/90 px-4 py-2 text-blue-900 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/40 dark:text-blue-100 sm:flex">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600 dark:bg-blue-400" />
-              <span className="text-xs font-medium">
-                Discover with Buzaid
-              </span>
-            </div>
-          </div>
-
-          {/* Main content */}
-          <div
-            key={currentSlide.id + "-content"}
-            className="hero-enter grid items-center gap-8 py-8 sm:py-14 lg:grid-cols-[1fr_0.75fr] lg:gap-10 lg:py-4"
-          >
-            <div className="max-w-2xl">
-              <div className="mb-5 flex items-center gap-2 text-blue-700 dark:text-blue-300">
-                <span className="h-px w-8 bg-blue-600 dark:bg-blue-400" />
-                <span className="text-xs font-semibold uppercase tracking-[0.2em]">
-                  {currentSlide.isFallback
-                    ? "Your local marketplace"
-                    : "Featured discovery"}
-                </span>
+        <div key={slide.id} className="hero-enter grid lg:min-h-[460px] lg:grid-cols-2">
+          {/* Picture */}
+          <div className="relative min-h-[230px] sm:min-h-[320px] lg:order-2">
+            {slide.imageUrl ? (
+              <div
+                role="img"
+                aria-label={slide.title}
+                className="absolute inset-0 bg-cover bg-center"
+                style={{ backgroundImage: `url("${slide.imageUrl}")` }}
+              />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-blue-500 to-blue-800 dark:from-blue-700 dark:to-[#0B1B36]">
+                <Store size={96} strokeWidth={1.2} className="text-white/80" aria-hidden="true" />
               </div>
+            )}
 
-              <h1 className="max-w-2xl text-4xl font-black leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[52px] xl:text-[58px]">
-                {currentSlide.title}
-              </h1>
-
-              <p className="mt-5 max-w-xl text-sm leading-7 text-slate-600 dark:text-slate-300 sm:text-base lg:text-base">
-                {currentSlide.description}
-              </p>
-
-              <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-slate-600 dark:text-slate-300 sm:text-sm">
-                <div className="flex items-center gap-2">
-                  <MapPin size={15} className="text-blue-600 dark:text-blue-400" />
-                  <span>{currentSlide.location}</span>
-                </div>
-
-                {!currentSlide.isFallback && (
-                  <div className="flex items-center gap-2">
-                    <Tag size={15} className="text-blue-600 dark:text-blue-400" />
-                    <span>{formatPrice(currentSlide.price)}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-9 flex flex-wrap items-center gap-3 lg:mt-6">
-                <button
-                  onClick={handleExplore}
-                  className="inline-flex items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition-all duration-300 hover:-translate-y-1 hover:bg-blue-700 active:scale-95 dark:shadow-blue-900/30 dark:hover:bg-blue-500"
-                >
-                  {currentSlide.isFallback
-                    ? "Explore services"
-                    : "Explore service"}
-                  <ArrowUpRight size={18} />
-                </button>
-
-                <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-3 text-sm text-blue-900 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/40 dark:text-blue-100">
-                  <Sparkles size={16} className="text-blue-600 dark:text-blue-300" />
-                  <span>Discover something new</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Business information card */}
-            <div className="hidden lg:flex justify-end">
-              <div className="w-full max-w-[340px] rounded-[26px] border border-blue-200 bg-blue-50/90 p-5 shadow-xl shadow-blue-950/10 backdrop-blur-xl dark:border-blue-200/20 dark:bg-blue-950/55 dark:shadow-2xl lg:p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-slate-600 dark:text-white/70">
-                    <Store size={16} />
-                    <span className="text-xs font-semibold uppercase tracking-wider">
-                      Business spotlight
+            {options.length > 0 && (
+              <ul className="absolute inset-x-4 bottom-4 hidden rounded-2xl bg-white/95 px-4 py-2 shadow-lg backdrop-blur dark:bg-[#0B1220]/90 sm:block">
+                {options.map((option) => (
+                  <li key={option.id} className="flex justify-between gap-3 py-1.5 text-sm">
+                    <span className="truncate text-slate-700 dark:text-slate-200">{option.name}</span>
+                    <span className="shrink-0 font-bold text-slate-900 dark:text-white">
+                      {formatPrice(option.price)}
                     </span>
-                  </div>
-
-                  <Sparkles size={17} className="text-blue-600 dark:text-blue-300" />
-                </div>
-
-                <div className="mt-7 flex items-center gap-3 lg:mt-4">
-                  {currentSlide.businessLogo ? (
-                    <Image
-                      src={currentSlide.businessLogo}
-                      alt={currentSlide.businessName}
-                      width={56}
-                      height={56}
-                      unoptimized
-                      className="h-14 w-14 rounded-2xl object-cover border border-white/20 bg-white/10"
-                    />
-                  ) : (
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-300">
-                      <Store size={26} />
-                    </div>
-                  )}
-
-                  <div className="min-w-0">
-                    <p className="truncate font-bold text-slate-950 dark:text-white">
-                      {currentSlide.businessName}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                      {currentSlide.location}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="my-6 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
-
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-600 dark:text-slate-300">
-                    Starting price
-                  </span>
-                  <span className="text-lg font-extrabold text-slate-950 dark:text-white">
-                    {formatPrice(currentSlide.price)}
-                  </span>
-                </div>
-
-                {subServices.length > 0 && (
-                  <>
-                    <div className="my-5 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
-
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-                      <Layers3 size={15} className="text-blue-600 dark:text-blue-300" />
-                      Available options
-                    </div>
-
-                    <div className="mt-3 space-y-2 lg:space-y-1.5">
-                      {subServices.map((sub) => (
-                        <div
-                          key={sub.id}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-blue-100/80 px-3 py-2.5 dark:bg-blue-900/50 lg:py-2"
-                        >
-                          <span className="truncate text-xs text-slate-700 dark:text-slate-200">
-                            {sub.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-bold text-blue-800 dark:text-white">
-                            {formatPrice(sub.price)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                <div className="mt-6 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-200 lg:mt-4">
-                  <Clock3 size={14} />
-                  <span>Discover local services on Buzaid</span>
-                </div>
-              </div>
-            </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Bottom navigation */}
-          <div className="flex items-center justify-between gap-4 border-t border-blue-100 pt-5 dark:border-white/15">
-            <div className="flex items-center gap-2">
-              {slides.map((slide, index) => (
-                <button
-                  key={slide.id}
-                  aria-label={`Go to slide ${index + 1}`}
-                  onClick={() => setActiveIndex(index)}
-                  className={`h-1.5 rounded-full transition-all duration-500 ${
-                    activeIndex === index
-                      ? "w-10 bg-blue-600 dark:bg-blue-400"
-                      : "w-3 bg-blue-300 hover:bg-blue-500 dark:bg-blue-200/30 dark:hover:bg-blue-200/60"
-                  }`}
+          {/* Text */}
+          <div className="flex min-w-0 flex-col justify-center p-6 sm:p-10 lg:order-1">
+            <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+              {slide.category}
+            </span>
+
+            <h1 className="mt-4 line-clamp-3 break-words text-3xl font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white sm:text-4xl lg:text-5xl">
+              {slide.title}
+            </h1>
+
+            <p className="mt-4 line-clamp-3 max-w-md text-base leading-7 text-slate-600 dark:text-slate-300">
+              {slide.description}
+            </p>
+
+            <div className="mt-6 flex items-center gap-3 border-y border-slate-200 py-4 dark:border-slate-700">
+              {slide.businessLogo ? (
+                <Image
+                  src={slide.businessLogo}
+                  alt=""
+                  width={48}
+                  height={48}
+                  unoptimized
+                  className="h-12 w-12 shrink-0 rounded-xl object-cover"
                 />
-              ))}
+              ) : (
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  <Store size={22} aria-hidden="true" />
+                </span>
+              )}
 
-              <span className="ml-3 hidden text-xs text-slate-500 dark:text-white/60 sm:inline">
-                {String(activeIndex + 1).padStart(2, "0")} /{" "}
-                {String(slides.length).padStart(2, "0")}
-              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-bold text-slate-900 dark:text-white">{slide.businessName}</p>
+                <p className="mt-0.5 flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400">
+                  <MapPin size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{slide.location}</span>
+                </p>
+              </div>
+
+              {!slide.isFallback && (
+                <div className="shrink-0 text-right">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Price</p>
+                  <p className="font-extrabold text-slate-900 dark:text-white">{formatPrice(slide.price)}</p>
+                </div>
+              )}
             </div>
 
+            <button
+              type="button"
+              onClick={handleExplore}
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-blue-700 active:scale-95 dark:hover:bg-blue-500 sm:w-fit"
+            >
+              {slide.isFallback ? "Explore services" : "Explore service"}
+              <ArrowUpRight size={18} aria-hidden="true" />
+            </button>
           </div>
+        </div>
+
+        {/* Slide controls */}
+        <div className="flex items-center gap-3 border-t border-slate-200 px-6 py-3 dark:border-slate-700 sm:px-10">
+          <div className="flex min-w-0 flex-1 gap-1.5">
+            {slides.map((item, index) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`Go to slide ${index + 1}`}
+                aria-current={activeIndex === index}
+                onClick={() => setActiveIndex(index)}
+                className="h-6 max-w-12 flex-1"
+              >
+                <span className="block h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                  {activeIndex === index && (
+                    <span
+                      className="block h-full origin-left bg-blue-600 dark:bg-blue-400"
+                      style={paused ? undefined : { animation: `hero-progress ${SLIDE_INTERVAL}ms linear` }}
+                    />
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <button type="button" aria-label="Previous slide" onClick={() => move(-1)} className={arrowButton}>
+            <ChevronLeft size={18} />
+          </button>
+          <button type="button" aria-label="Next slide" onClick={() => move(1)} className={arrowButton}>
+            <ChevronRight size={18} />
+          </button>
         </div>
       </div>
 
       {loading && (
-        <div className="mt-3 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
+        <p className="mt-3 text-center text-xs text-slate-600 dark:text-slate-400">
           Discovering services...
-        </div>
+        </p>
       )}
     </section>
   );
