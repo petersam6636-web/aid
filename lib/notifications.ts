@@ -30,39 +30,39 @@ function describeError(error: unknown): string {
     const parts = [message, code ? `Code: ${code}` : "", details, hint].filter(Boolean);
     if (parts.length > 0) return parts.join(" | ");
   }
-
-  export async function getPushNotificationStatus(): Promise<PushNotificationStatus> {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      return { enabled: false, permission: "default" };
-    }
-
-    const permission = Notification.permission;
-    if (permission !== "granted") {
-      return { enabled: false, permission };
-    }
-
-    try {
-      const supabase = createClient();
-      const { data: authData } = await supabase.auth.getUser();
-      if (!authData.user) return { enabled: false, permission };
-
-      const registration = await navigator.serviceWorker
-        ?.getRegistration("/firebase-messaging-sw.js");
-      if (!registration) return { enabled: false, permission };
-
-      const { count, error } = await supabase
-        .from("push_subscriptions")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", authData.user.id);
-      return {
-        enabled: !error && (count ?? 0) > 0,
-        permission,
-      };
-    } catch {
-      return { enabled: false, permission };
-    }
-  }
   return "Push notifications could not be enabled.";
+}
+
+export async function getPushNotificationStatus(): Promise<PushNotificationStatus> {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return { enabled: false, permission: "default" };
+  }
+
+  const permission = Notification.permission;
+  if (permission !== "granted") {
+    return { enabled: false, permission };
+  }
+
+  try {
+    const supabase = createClient();
+    const { data: authData } = await supabase.auth.getUser();
+    if (!authData.user) return { enabled: false, permission };
+
+    const registration =
+      await navigator.serviceWorker?.getRegistration("/");
+    if (!registration) return { enabled: false, permission };
+
+    const { count, error } = await supabase
+      .from("push_subscriptions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", authData.user.id);
+    return {
+      enabled: !error && (count ?? 0) > 0,
+      permission,
+    };
+  } catch {
+    return { enabled: false, permission };
+  }
 }
 
 export async function enablePushNotifications(): Promise<NotificationRegistrationResult> {
