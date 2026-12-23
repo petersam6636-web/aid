@@ -484,23 +484,24 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     >
  
       <div className="mt-6">
-        <label className="relative mx-auto block max-w-xl">
-          <Search
-            size={18}
-            aria-hidden="true"
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search businesses, services or locations"
-            aria-label="Search businesses, services or locations"
-            className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
-          />
-        </label>
+        <div className="mx-auto flex max-w-xl flex-col gap-3 sm:flex-row">
+          <label className="relative block min-w-0 flex-1">
+            <Search
+              size={18}
+              aria-hidden="true"
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search businesses, services or locations"
+              aria-label="Search businesses, services or locations"
+              className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
+            />
+          </label>
         {categories.length > 1 && (
-          <label className="relative mx-auto mt-3 block max-w-xl">
+          <label className="relative block w-full sm:w-44 sm:shrink-0">
             <span className="sr-only">Filter by business category</span>
             <select
               value={category}
@@ -520,6 +521,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             />
           </label>
         )}
+        </div>
       </div>
 
       {coordinates && (

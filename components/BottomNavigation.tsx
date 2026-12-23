@@ -132,7 +132,9 @@ export default function BottomNavigation() {
   const activePathname =
     pendingNavigation?.pathname === pathname
       ? pendingNavigation.href
-      : pathname;
+      : pathname.startsWith("/profile")
+        ? "/settings"
+        : pathname;
   const currentIndex = navigationItems.findIndex((item) =>
     isRouteOrChild(activePathname, item.href)
   );

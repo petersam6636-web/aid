@@ -1348,38 +1348,40 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
           {services.length > 0 && (
             <>
-              <label className="relative mx-auto mt-4 block max-w-xl">
-                <span className="sr-only">Search services</span>
-                <Search size={18} aria-hidden="true" className="absolute left-3 top-3.5 text-slate-400" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search services and options"
-                  className={`${INPUT} pl-10`}
-                />
-              </label>
-              {categories.length > 2 && (
-                <label className="relative mx-auto mt-3 block max-w-xl">
-                  <span className="sr-only">Filter services by category</span>
-                  <select
-                    value={category}
-                    onChange={(event) => setCategory(event.target.value)}
-                    className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
-                  >
-                    {categories.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={17}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+              <div className="mx-auto mt-4 flex max-w-xl flex-col gap-3 sm:flex-row">
+                <label className="relative block min-w-0 flex-1">
+                  <span className="sr-only">Search services</span>
+                  <Search size={18} aria-hidden="true" className="absolute left-3 top-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search services and options"
+                    className={`${INPUT} pl-10`}
                   />
                 </label>
-              )}
+                {categories.length > 2 && (
+                  <label className="relative block w-full sm:w-44 sm:shrink-0">
+                    <span className="sr-only">Filter services by category</span>
+                    <select
+                      value={category}
+                      onChange={(event) => setCategory(event.target.value)}
+                      className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+                    >
+                      {categories.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={17}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                  </label>
+                )}
+              </div>
             </>
           )}
 
