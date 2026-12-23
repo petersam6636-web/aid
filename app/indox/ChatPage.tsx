@@ -904,9 +904,6 @@ export default function ChatPage() {
         );
       })
       .sort((left, right) => {
-        if (left.is_announcement !== right.is_announcement) {
-          return left.is_announcement ? -1 : 1;
-        }
         const leftSummary = left.conversation_id
           ? messageSummaries[left.conversation_id]
           : undefined;

@@ -293,6 +293,10 @@ async function handler(request: Request): Promise<Response> {
         body: JSON.stringify({
           message: {
             token: subscription.fcm_token,
+            notification: {
+              title,
+              body,
+            },
             data: {
               title,
               body,
