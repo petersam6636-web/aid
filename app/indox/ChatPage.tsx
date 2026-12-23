@@ -913,6 +913,10 @@ export default function ChatPage() {
         const rightSummary = right.conversation_id
           ? messageSummaries[right.conversation_id]
           : undefined;
+        const unreadDifference =
+          (rightSummary?.unreadCount ?? 0) -
+          (leftSummary?.unreadCount ?? 0);
+        if (unreadDifference !== 0) return unreadDifference;
         const leftTimestamp = leftSummary?.lastMessageAt ?? left.linked_at;
         const rightTimestamp = rightSummary?.lastMessageAt ?? right.linked_at;
         return new Date(rightTimestamp).getTime() - new Date(leftTimestamp).getTime();

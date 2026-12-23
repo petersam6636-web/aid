@@ -1,13 +1,30 @@
 "use client";
 
-import { useState } from "react";
-import { Bell, LoaderCircle } from "lucide-react";
-import { enablePushNotifications } from "@/lib/notifications";
+import { useEffect, useState } from "react";
+import { Bell, Check, LoaderCircle } from "lucide-react";
+import {
+  enablePushNotifications,
+  getPushNotificationStatus,
+} from "@/lib/notifications";
 
 export default function EnableNotifications() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState<boolean | null>(null);
+  const [enabled, setEnabled] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    void getPushNotificationStatus().then((status) => {
+      if (!active) return;
+      setEnabled(status.enabled);
+      setCheckingStatus(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleEnable = async () => {
     if (loading) return;
@@ -17,6 +34,7 @@ export default function EnableNotifications() {
     const result = await enablePushNotifications();
     setSuccess(result.success);
     setMessage(result.message);
+    if (result.success) setEnabled(true);
     setLoading(false);
   };
 
@@ -25,15 +43,27 @@ export default function EnableNotifications() {
       <button
         type="button"
         onClick={() => void handleEnable()}
-        disabled={loading}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+        disabled={loading || checkingStatus || enabled}
+        className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-70 ${
+          enabled
+            ? "border border-green-200 bg-green-50 text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300"
+            : "bg-blue-600 text-white hover:bg-blue-700"
+        }`}
       >
         {loading ? (
           <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+        ) : enabled ? (
+          <Check size={16} aria-hidden="true" />
         ) : (
           <Bell size={16} aria-hidden="true" />
         )}
-        {loading ? "Enabling..." : "Enable notifications"}
+        {checkingStatus
+          ? "Checking..."
+          : loading
+            ? "Enabling..."
+            : enabled
+              ? "Notifications enabled"
+              : "Enable notifications"}
       </button>
       {message && (
         <p

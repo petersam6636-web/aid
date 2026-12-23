@@ -9,6 +9,11 @@ export type NotificationRegistrationResult = {
   message: string;
 };
 
+export type PushNotificationStatus = {
+  enabled: boolean;
+  permission: NotificationPermission;
+};
+
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "object" && error !== null) {
@@ -24,6 +29,38 @@ function describeError(error: unknown): string {
     const hint = typeof record.hint === "string" ? record.hint : "";
     const parts = [message, code ? `Code: ${code}` : "", details, hint].filter(Boolean);
     if (parts.length > 0) return parts.join(" | ");
+  }
+
+  export async function getPushNotificationStatus(): Promise<PushNotificationStatus> {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      return { enabled: false, permission: "default" };
+    }
+
+    const permission = Notification.permission;
+    if (permission !== "granted") {
+      return { enabled: false, permission };
+    }
+
+    try {
+      const supabase = createClient();
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) return { enabled: false, permission };
+
+      const registration = await navigator.serviceWorker
+        ?.getRegistration("/firebase-messaging-sw.js");
+      if (!registration) return { enabled: false, permission };
+
+      const { count, error } = await supabase
+        .from("push_subscriptions")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", authData.user.id);
+      return {
+        enabled: !error && (count ?? 0) > 0,
+        permission,
+      };
+    } catch {
+      return { enabled: false, permission };
+    }
   }
   return "Push notifications could not be enabled.";
 }
@@ -134,5 +171,34 @@ export async function listenForForegroundMessages(
 ): Promise<() => void> {
   const messaging = await getFirebaseMessaging();
   if (!messaging) return () => {};
-  return onMessage(messaging, callback);
+  return onMessage(messaging, (payload) => {
+    callback(payload);
+    if (
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      const data =
+        payload && typeof payload === "object" && "data" in payload
+          ? (payload as { data?: Record<string, string> }).data
+          : undefined;
+      const notification = payload.notification;
+      const title = data?.title || notification?.title || "Buzaid notification";
+      const body = data?.body || notification?.body || "You have a new update.";
+      const destination = data?.destination || "/indox";
+      const browserNotification = new Notification(title, {
+        body,
+        icon: "/logo.png",
+        tag: data?.conversation_id
+          ? `buzaid-chat-${data.conversation_id}`
+          : "buzaid-message",
+        data: { destination },
+      });
+      browserNotification.onclick = () => {
+        browserNotification.close();
+        window.focus();
+        window.location.assign(destination);
+      };
+    }
+  });
 }

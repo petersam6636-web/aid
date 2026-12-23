@@ -205,7 +205,7 @@ export default function BottomNavigation() {
               <Icon size={23} strokeWidth={isActive ? 2.1 : 1.8} />
               <span className="sr-only">{item.name}</span>
               {item.href === "/indox" && unreadCount > 0 && (
-                <span className="absolute right-1 top-1 z-30 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#101B2D]">
+                <span className="absolute right-1 top-1 z-30 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-blue-600 px-1 text-[10px] font-bold leading-none text-white dark:border-[#101B2D]">
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               )}
