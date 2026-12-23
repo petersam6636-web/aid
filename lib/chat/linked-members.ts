@@ -154,8 +154,27 @@ export async function getLinkedMembers(
   if (inFlight) return inFlight;
 
   const request = loadLinkedMembers(supabase, userId).then((members) => {
-    membersCache.set(cacheKey, { members, cachedAt: Date.now() });
-    return members;
+    const withAnnouncements: LinkedMember[] = [
+      {
+        user_id: "announcement",
+        project_id: "announcement",
+        business_name: "Announcement",
+        business_logo: "/logo.png",
+        category: "Buzaid",
+        service_name: null,
+        description: "Official announcements from Buzaid",
+        city: null,
+        town: null,
+        suburb: null,
+        country: null,
+        conversation_id: "announcement",
+        linked_at: new Date(0).toISOString(),
+        is_announcement: true,
+      },
+      ...members,
+    ];
+    membersCache.set(cacheKey, { members: withAnnouncements, cachedAt: Date.now() });
+    return withAnnouncements;
   });
   inFlightRequests.set(cacheKey, request);
 

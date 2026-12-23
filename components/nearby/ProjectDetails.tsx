@@ -1267,7 +1267,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       {/* Business header */}
       <header data-enter className="overflow-hidden rounded-3xl bg-[#0B1B3A] text-white">
-        <div className="relative h-44 sm:h-64">
+        <div className="relative h-64 sm:h-80 lg:h-[26rem]">
           <SafeImage
             src={logoUrl}
             alt={`${project.business_name} logo`}

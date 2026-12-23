@@ -730,7 +730,37 @@ export default function ChatPage() {
       )
         .then((summaries) => {
           if (summaryRequestId.current === request) {
-            setMessageSummaries(summaries);
+            if (!isCustomerInbox) {
+              setMessageSummaries(summaries);
+              return;
+            }
+
+            void supabase
+              .from("user_messages")
+              .select("id,content,attachments,is_read,created_at")
+              .eq("user_id", authData.user.id)
+              .order("created_at", { ascending: false })
+              .limit(100)
+              .then(({ data, error: announcementError }) => {
+                if (summaryRequestId.current !== request) return;
+                if (announcementError) {
+                  console.error("Could not load announcement previews:", announcementError);
+                  setMessageSummaries(summaries);
+                  return;
+                }
+                const rows = data ?? [];
+                const latest = rows[0];
+                setMessageSummaries({
+                  ...summaries,
+                  announcement: {
+                    unreadCount: rows.filter((row) => !row.is_read).length,
+                    lastMessage: latest?.content?.trim()
+                      || (Array.isArray(latest?.attachments) ? "Announcement attachment" : "")
+                      || "No announcements yet",
+                    lastMessageAt: latest?.created_at ?? null,
+                  },
+                });
+              });
           }
         })
         .catch((summaryError: unknown) => {
@@ -796,6 +826,36 @@ export default function ChatPage() {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       window.removeEventListener("buzaid:linked-members-updated", refreshMembers);
       void supabase.removeChannel(channel);
+    };
+  }, [currentUserId, fetchMembers, isCustomerInbox, supabase]);
+
+  useEffect(() => {
+    if (!currentUserId || !isCustomerInbox) return;
+
+    const announcementChannel = supabase
+      .channel(`chat-announcements:${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "user_messages",
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        () => {
+          void unlockChatSounds().then(playReceiveSound);
+          void fetchMembers(true, true);
+          window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        },
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error("Live announcement updates are unavailable:", status);
+        }
+      });
+
+    return () => {
+      void supabase.removeChannel(announcementChannel);
     };
   }, [currentUserId, fetchMembers, isCustomerInbox, supabase]);
 
@@ -1056,6 +1116,36 @@ export default function ChatPage() {
         });
         setConversationId("announcement");
         setMessages(announcementMessages);
+        const unreadAnnouncementIds = (data ?? [])
+          .map((row) => row as Record<string, unknown>)
+          .filter((row) => row.is_read !== true)
+          .map((row) => row.id)
+          .filter((id): id is string => typeof id === "string");
+        if (unreadAnnouncementIds.length > 0) {
+          const { error: markReadError } = await supabase
+            .from("user_messages")
+            .update({ is_read: true })
+            .in("id", unreadAnnouncementIds);
+          if (markReadError) {
+            console.error("Could not mark announcements as read:", markReadError);
+          }
+        }
+        setMessages((current) =>
+          current.map((message) => ({ ...message, is_read: true })),
+        );
+        setMessageSummaries((previous) => ({
+          ...previous,
+          announcement: {
+            unreadCount: 0,
+            lastMessage:
+              announcementMessages.at(-1)
+                ? getMessagePreview(announcementMessages.at(-1)!)
+                : "No announcements yet",
+            lastMessageAt:
+              announcementMessages.at(-1)?.created_at ?? null,
+          },
+        }));
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
         setChatLoading(false);
         return;
       }

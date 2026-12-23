@@ -97,7 +97,7 @@ export default function ProfilePage() {
   };
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-2xl px-5 pb-28 pt-6 sm:pt-10">
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-5 pb-28 pt-6 sm:px-6 sm:pt-10 lg:px-8">
       <header className="flex items-center gap-4">
         <Link
           href="/settings"
@@ -172,7 +172,7 @@ export default function ProfilePage() {
       {/* Business */}
       <section
         aria-labelledby="business-owner-heading"
-        className="relative mt-10 overflow-hidden rounded-3xl bg-slate-900 p-6 text-white dark:border dark:border-slate-700 dark:bg-[#172A46] sm:p-8"
+        className="relative mt-10 overflow-hidden rounded-3xl bg-blue-600 p-6 text-white sm:p-8"
       >
         <Store
           size={170}

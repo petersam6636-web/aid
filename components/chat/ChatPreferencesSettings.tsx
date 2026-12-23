@@ -67,10 +67,7 @@ export default function ChatPreferencesSettings() {
       </summary>
       <div className="border-t border-slate-100 px-4 dark:border-slate-700 sm:px-5">
         {options.map(({ key, title, description, icon: Icon }) => (
-          <label
-            key={key}
-            className="flex cursor-pointer items-center gap-3 py-3"
-          >
+          <div key={key} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
               <Icon size={18} aria-hidden="true" />
             </span>
@@ -82,18 +79,34 @@ export default function ChatPreferencesSettings() {
                 {description}
               </span>
             </span>
-            <input
-              type="checkbox"
-              checked={preferences[key]}
-              onChange={(event) => {
-                const next = updateChatPreferences({
-                  [key]: event.target.checked,
-                });
-                setPreferences(next);
-              }}
-              className="h-5 w-5 shrink-0 accent-blue-600"
-            />
-          </label>
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+              {[
+                { value: true, label: "On" },
+                { value: false, label: "Off" },
+              ].map((choice) => (
+                <label
+                  key={choice.label}
+                  className={`flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold transition ${
+                    preferences[key] === choice.value
+                      ? "border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-500/10 dark:text-blue-300"
+                      : "border-slate-200 text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:text-slate-300"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={key}
+                    checked={preferences[key] === choice.value}
+                    onChange={() => {
+                      const next = updateChatPreferences({ [key]: choice.value });
+                      setPreferences(next);
+                    }}
+                    className="h-3.5 w-3.5 accent-blue-600"
+                  />
+                  {choice.label}
+                </label>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
     </details>

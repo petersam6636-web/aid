@@ -33,6 +33,12 @@ type DatabaseUsage = {
   freeBytes: number;
 };
 
+type AnnouncementRow = {
+  id: string;
+  content: string;
+  created_at: string;
+};
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -65,6 +71,8 @@ export default function AdminPage() {
   const [draft, setDraft] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
+  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | null>(null);
   const [databaseUsage, setDatabaseUsage] = useState<DatabaseUsage | null>(null);
   const [status, setStatus] = useState<{
     type: "success" | "error";
@@ -134,6 +142,21 @@ export default function AdminPage() {
         })),
       );
 
+      const { data: announcementRows, error: announcementsError } =
+        await supabase
+          .from("admin_message")
+          .select("id,content,created_at")
+          .order("created_at", { ascending: false })
+          .limit(50);
+      if (announcementsError) throw announcementsError;
+      setAnnouncements(
+        (announcementRows ?? []).map((row) => ({
+          id: row.id,
+          content: row.content,
+          created_at: row.created_at,
+        })),
+      );
+
       const configuredLimit = Number(
         process.env.NEXT_PUBLIC_SUPABASE_DB_LIMIT_BYTES,
       );
@@ -192,20 +215,25 @@ export default function AdminPage() {
       if (authError) throw authError;
       if (!authData.user) throw new Error("Please sign in first.");
 
-      const { error: insertError } = await supabase
+      const { data: sentMessage, error: insertError } = await supabase
         .from("admin_message")
         .insert({
           sender_id: authData.user.id,
           content,
           attachments: [],
           conversation_id: null,
-        });
+        })
+        .select("id,content,created_at")
+        .single();
       if (insertError) {
         throw new Error(formatSupabaseError(insertError));
       }
 
       setDraft("");
       setDialogOpen(false);
+      if (sentMessage) {
+        setAnnouncements((current) => [sentMessage, ...current]);
+      }
       setStatus({
         type: "success",
         message: "Announcement sent to all business users.",
@@ -220,6 +248,46 @@ export default function AdminPage() {
       });
     } finally {
       setSending(false);
+    }
+  };
+
+  const deleteAnnouncement = async (announcement: AnnouncementRow) => {
+    if (!window.confirm("Delete this announcement? It will be removed for recipients.")) {
+      return;
+    }
+
+    setDeletingAnnouncementId(announcement.id);
+    setStatus(null);
+    try {
+      const { error: recipientError } = await supabase
+        .from("user_messages")
+        .delete()
+        .eq("admin_message_id", announcement.id);
+      if (recipientError) throw recipientError;
+
+      const { error: announcementError } = await supabase
+        .from("admin_message")
+        .delete()
+        .eq("id", announcement.id);
+      if (announcementError) throw announcementError;
+
+      setAnnouncements((current) =>
+        current.filter((row) => row.id !== announcement.id),
+      );
+      setStatus({
+        type: "success",
+        message: "Announcement deleted.",
+      });
+    } catch (deleteError) {
+      setStatus({
+        type: "error",
+        message:
+          deleteError instanceof Error
+            ? deleteError.message
+            : "The announcement could not be deleted.",
+      });
+    } finally {
+      setDeletingAnnouncementId(null);
     }
   };
 
@@ -255,7 +323,7 @@ export default function AdminPage() {
 
   return (
     <main className="min-h-[100dvh] bg-slate-50 px-4 py-6 text-slate-900 dark:bg-[#0B1220] dark:text-white sm:px-6">
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-7xl">
         <header className="flex items-center justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-300">
@@ -344,6 +412,56 @@ export default function AdminPage() {
             {status.message}
           </p>
         )}
+
+        <section className="mt-6">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-bold">Sent announcements</h2>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {announcements.length}
+            </span>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
+            {announcements.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                No announcements sent yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-700">
+                {announcements.map((announcement) => (
+                  <article
+                    key={announcement.id}
+                    className="flex items-start gap-3 px-4 py-4"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                      <Megaphone size={17} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-100">
+                        {announcement.content}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {new Date(announcement.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void deleteAnnouncement(announcement)}
+                      disabled={deletingAnnouncementId === announcement.id}
+                      aria-label="Delete announcement"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-500/10"
+                    >
+                      {deletingAnnouncementId === announcement.id ? (
+                        <LoaderCircle size={16} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={16} />
+                      )}
+                    </button>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
 
         <section className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#111C2E]">
           {loading ? (

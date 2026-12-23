@@ -24,7 +24,7 @@ const focusRing =
 export default function CustomerSettingsPage() {
   return (
     <CustomerAuthGate nextPath="/settings">
-      <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-3xl px-4 pb-32 pt-8 sm:px-6 sm:pt-12">
+      <main className="mx-auto min-h-[calc(100dvh-120px)] w-full max-w-6xl px-4 pb-32 pt-8 sm:px-6 sm:pt-12 lg:px-8">
         <header>
           <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 transition-colors duration-300 dark:text-white sm:text-5xl">
             Settings
