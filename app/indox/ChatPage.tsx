@@ -1553,7 +1553,7 @@ export default function ChatPage() {
         className={`mx-auto flex overflow-hidden border border-slate-200 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] ${
           isInbox
             ? "h-full min-h-0 w-full max-w-none border-0 shadow-none md:overflow-visible"
-            : "h-[calc(100dvh-104px)] min-h-[540px] max-w-[1500px] sm:rounded-xl"
+            : "h-[calc(100dvh-104px)] min-h-[540px] max-w-6xl sm:rounded-xl"
         }`}
       >
 

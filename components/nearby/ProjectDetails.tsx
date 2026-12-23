@@ -473,7 +473,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     window.setTimeout(() => {
       setJoinDialogClosing(false);
       setSelectedService(null);
-    }, 150);
+    }, 50);
   };
 
   const loadProject = useCallback(async (forceRefresh = false) => {
@@ -652,7 +652,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         void loadProjectQueueCodes().catch((codeLoadError: unknown) => {
           if (active) console.error("Could not refresh project queue codes:", codeLoadError);
         });
-      }, 100);
+      }, 50);
     };
     const refreshLocalQueueCodes = (event: Event) => {
       const { projectId: changedProjectId } =
@@ -685,6 +685,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   useEffect(() => {
     if (!authReady) return;
     let active = true;
+    let refreshTimer: number | null = null;
     const loadActiveQueue = async () => {
       setCheckingProjectQueue(Boolean(appUserId));
       setProjectQueueCheckError(null);
@@ -722,8 +723,28 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     };
 
     void loadActiveQueue();
+    const channel = supabase
+      .channel(`active-project-queue:${projectId}:${appUserId ?? "guest"}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "service_queues",
+          filter: `project_id=eq.${projectId}`,
+        },
+        () => {
+          if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+          refreshTimer = window.setTimeout(() => {
+            if (active) setProjectQueueCheckAttempt((attempt) => attempt + 1);
+          }, 50);
+        },
+      )
+      .subscribe();
     return () => {
       active = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      void supabase.removeChannel(channel);
     };
   }, [appUserId, authReady, projectId, projectQueueCheckAttempt, supabase]);
 
@@ -1345,7 +1366,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 />
               </label>
               {categories.length > 2 && (
-                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                <div className="scrollbar-hide mt-3 flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
                   {categories.map((item) => (
                     <button
                       key={item}

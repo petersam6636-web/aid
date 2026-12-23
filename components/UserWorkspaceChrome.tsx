@@ -35,7 +35,7 @@ export default function UserWorkspaceChrome({
           inboxHref="/user/inbox"
           profileHref="/user/settings"
         />
-        <div className="mx-auto w-full max-w-[1600px] px-2.5 pb-28 sm:px-4 lg:px-6 lg:pb-10">
+        <div className="mx-auto w-full max-w-6xl px-2.5 pb-28 sm:px-4 lg:px-6 lg:pb-10">
           {children}
         </div>
       </div>
