@@ -1,3 +1,3 @@
 export default function page(){
-    return <p>You are admin</p>
+    return <p>You are bb admin</p>
 }
