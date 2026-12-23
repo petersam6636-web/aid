@@ -833,6 +833,9 @@ export default function ChatPage() {
         );
       })
       .sort((left, right) => {
+        if (left.is_announcement !== right.is_announcement) {
+          return left.is_announcement ? -1 : 1;
+        }
         const leftSummary = left.conversation_id
           ? messageSummaries[left.conversation_id]
           : undefined;
@@ -1008,6 +1011,54 @@ export default function ChatPage() {
         setCurrentUserId(loginUserId);
       }
 
+      if (member.is_announcement) {
+        const { data, error: announcementError } = await supabase
+          .from("user_messages")
+          .select("*")
+          .eq("user_id", loginUserId)
+          .order("created_at", { ascending: true });
+        if (announcementError) throw announcementError;
+        if (currentRequest !== requestId.current) return;
+
+        const announcementMessages = (data ?? []).flatMap((row, index) => {
+          if (!row || typeof row !== "object") return [];
+          const record = row as Record<string, unknown>;
+          const content =
+            typeof record.content === "string"
+              ? record.content
+              : null;
+          if (!content) return [];
+          const id =
+            typeof record.id === "string"
+              ? record.id
+              : `announcement-${typeof record.created_at === "string" ? record.created_at : index}`;
+          const createdAt =
+            typeof record.created_at === "string"
+              ? record.created_at
+              : new Date().toISOString();
+          const attachments = Array.isArray(record.attachments)
+            ? record.attachments
+            : null;
+          return [{
+            id,
+            conversation_id:
+              typeof record.conversation_id === "string"
+                ? record.conversation_id
+                : "announcement",
+            sender_id: "announcement",
+            content,
+            is_read: typeof record.is_read === "boolean" ? record.is_read : false,
+            attachments,
+            user_deleted: false,
+            link_deleted: false,
+            created_at: createdAt,
+          } satisfies ChatMessage];
+        });
+        setConversationId("announcement");
+        setMessages(announcementMessages);
+        setChatLoading(false);
+        return;
+      }
 
       // =====================================
       // CALL SUPABASE FUNCTION
@@ -2211,6 +2262,7 @@ export default function ChatPage() {
 
 
               <div className="shrink-0 bg-transparent p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-5 sm:pb-6">
+                {!selectedMember.is_announcement && (
                 <form
                   onSubmit={handleSendMessage}
                   className="mx-auto max-w-3xl"
@@ -2314,6 +2366,7 @@ export default function ChatPage() {
                     </button>
                   </div>
                 </form>
+                )}
               </div>
 
             </>

@@ -15,6 +15,7 @@ export type LinkedMember = {
   country: string | null;
   conversation_id: string | null;
   linked_at: string;
+  is_announcement?: boolean;
 };
 
 type Client = SupabaseClient<Database>;
@@ -270,13 +271,30 @@ export async function getProjectMembers(
     const linkByCustomer = new Map(
       linkedCustomers.map((link) => [link.link_user_id, link]),
     );
-    return customerIds.flatMap((customerId) => {
+    const members: LinkedMember[] = [{
+      user_id: "announcement",
+      project_id: projectId,
+      business_name: "Announcement",
+      business_logo: "/logo.png",
+      category: "Buzaid",
+      service_name: null,
+      description: "Official announcements from Buzaid",
+      city: null,
+      town: null,
+      suburb: null,
+      country: null,
+      conversation_id: null,
+      linked_at: new Date(0).toISOString(),
+      is_announcement: true,
+    }];
+
+    for (const customerId of customerIds) {
       const link = linkByCustomer.get(customerId);
-      if (!link) return [];
+      if (!link) continue;
       const role = roleByUser.get(customerId);
       const latestQueue = latestQueueByUser.get(customerId);
       const profileName = role?.user_name?.trim();
-      return [{
+      members.push({
         user_id: customerId,
         project_id: projectId,
         business_name: latestQueue?.queueName?.trim() || profileName || "Customer",
@@ -292,8 +310,9 @@ export async function getProjectMembers(
         country: null,
         conversation_id: conversationByUser.get(customerId) ?? null,
         linked_at: link.created_at,
-      }];
-    });
+      });
+    }
+    return members;
   })().then((members) => {
     membersCache.set(cacheKey, { members, cachedAt: Date.now() });
     return members;

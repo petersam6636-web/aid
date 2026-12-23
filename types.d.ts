@@ -304,6 +304,26 @@ export type MessagesRow = {
   created_at: string;
 };
 
+export type UserMessagesRow = {
+  id: string;
+  admin_message_id: string | null;
+  user_id: string;
+  content: string;
+  attachments: Json | null;
+  conversation_id: string | null;
+  is_read: boolean;
+  created_at: string;
+};
+
+export type AdminMessageRow = {
+  id: string;
+  sender_id: string;
+  content: string;
+  attachments: Json | null;
+  conversation_id: string | null;
+  created_at: string;
+};
+
 /* =========================
    REPORTS
    Supabase table: reports
@@ -570,6 +590,18 @@ export type Database = {
             ["id"]
           >
         ]
+      >;
+
+      /* PLATFORM USER MESSAGES */
+      user_messages: Table<
+        UserMessagesRow,
+        "user_id" | "content"
+      >;
+
+      /* PLATFORM ADMIN MESSAGES */
+      admin_message: Table<
+        AdminMessageRow,
+        "sender_id" | "content"
       >;
 
       /* REPORTS */
