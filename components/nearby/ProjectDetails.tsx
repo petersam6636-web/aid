@@ -2,7 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import {
@@ -123,29 +131,30 @@ function SafeImage({
 }
 
 function Modal({
-  labelledBy, onBackdrop, layer, children,
+  labelledBy, onBackdrop, layer, children, closing = false, origin,
 }: {
   labelledBy: string;
   onBackdrop?: () => void;
   layer: string;
   children: ReactNode;
+  closing?: boolean;
+  origin?: { x: number; y: number };
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
 
-  useGSAP(
-    () => {
-      if (prefersReducedMotion()) return;
-      gsap.from(ref.current, { autoAlpha: 0, duration: 0.2 });
-      gsap.from("[data-sheet]", { y: 60, duration: 0.45, ease: "power3.out" });
-    },
-    { scope: ref },
-  );
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setShown(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   return (
     <div
       ref={ref}
       onClick={onBackdrop}
-      className={`fixed inset-0 ${layer} flex items-end justify-center bg-slate-950/65 backdrop-blur-sm sm:items-center sm:p-4`}
+      className={`fixed inset-0 ${layer} flex items-end justify-center bg-slate-950/65 backdrop-blur-sm transition-opacity duration-[150ms] sm:items-center sm:p-4 ${
+        shown && !closing ? "opacity-100" : "opacity-0"
+      }`}
     >
       <section
         data-sheet
@@ -153,7 +162,11 @@ function Modal({
         aria-modal="true"
         aria-labelledby={labelledBy}
         onClick={(event) => event.stopPropagation()}
-        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl dark:bg-[#111C2E] sm:rounded-3xl"
+        className={`max-h-[92dvh] w-full max-w-md origin-center overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl transition-all duration-[150ms] ease-out motion-reduce:transition-none dark:bg-[#111C2E] sm:rounded-3xl ${
+          shown && !closing
+            ? "translate-y-0 scale-100 opacity-100"
+            : "translate-y-5 scale-[0.96] opacity-0"
+        }`}
       >
         {children}
       </section>
@@ -171,7 +184,7 @@ function ServiceCard({
   served: number;
   open: boolean;
   onToggle: () => void;
-  onJoin: () => void;
+  onJoin: (event: MouseEvent<HTMLButtonElement>) => void;
   joinLabel: string;
   joinDisabled: boolean;
   showActiveQueueLink: boolean;
@@ -365,8 +378,11 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [error, setError] = useState("");
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
   const [customerName, setCustomerName] = useState("");
+  const [authenticatedCustomerName, setAuthenticatedCustomerName] = useState("");
   const [customerPin, setCustomerPin] = useState("");
   const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
+  const [joinDialogClosing, setJoinDialogClosing] = useState(false);
+  const [joinDialogOrigin, setJoinDialogOrigin] = useState<{ x: number; y: number }>();
   const [submittingJoin, setSubmittingJoin] = useState(false);
   const [checkingProjectQueue, setCheckingProjectQueue] = useState(false);
   const [hasActiveProjectQueue, setHasActiveProjectQueue] = useState(false);
@@ -400,6 +416,30 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     [],
   );
 
+  useEffect(() => {
+    if (!authReady || !appUserId) {
+      setAuthenticatedCustomerName("");
+      return;
+    }
+    let active = true;
+    void supabase
+      .from("roles")
+      .select("user_name")
+      .eq("user_id", appUserId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          console.error("Could not load the authenticated customer name:", error.message);
+          return;
+        }
+        setAuthenticatedCustomerName(data?.user_name?.trim() || "");
+      });
+    return () => {
+      active = false;
+    };
+  }, [appUserId, authReady, supabase]);
+
   const copyQueueCode = async () => {
     if (!queueTicket) return;
     setQueueCodeCopyError("");
@@ -428,7 +468,12 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       router.replace("/home");
       return;
     }
-    setSelectedService(null);
+    if (joinDialogClosing) return;
+    setJoinDialogClosing(true);
+    window.setTimeout(() => {
+      setJoinDialogClosing(false);
+      setSelectedService(null);
+    }, 150);
   };
 
   const loadProject = useCallback(async (forceRefresh = false) => {
@@ -733,8 +778,19 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   );
 
   const openQueueDialog = useCallback(
-    async (service: ServicesRow): Promise<boolean> => {
+    async (
+      service: ServicesRow,
+      event?: MouseEvent<HTMLButtonElement>,
+    ): Promise<boolean> => {
       setJoinError("");
+      setJoinDialogClosing(false);
+      if (event) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setJoinDialogOrigin({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
+      }
 
       if (checkingProjectQueue || projectQueueCheckError) {
         setJoinError(
@@ -760,20 +816,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       setCheckingJoinAuth(true);
       try {
-        if (appUserId) {
-          const { data: roleData, error: roleError } = await supabase
-            .from("roles")
-            .select("user_name")
-            .eq("user_id", appUserId)
-            .maybeSingle();
-          if (roleError) {
-            console.error("Could not load the customer profile name:", roleError.message);
-          }
-          setCustomerName(roleData?.user_name?.trim() || "");
-        } else {
-          setCustomerName("");
-        }
-
+        setCustomerName(authenticatedCustomerName);
         setCustomerPin("");
         setSelectedService(service);
         return true;
@@ -788,8 +831,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId, checkingProjectQueue, hasActiveProjectQueue, pathname,
-      projectHref, projectId, projectQueueCheckError, router, supabase,
+      appUserId, authenticatedCustomerName, checkingProjectQueue,
+      hasActiveProjectQueue, pathname, projectHref, projectId,
+      projectQueueCheckError, router,
     ],
   );
 
@@ -939,18 +983,22 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
         setCopiedQueueCode(false);
         setQueueCodeCopyError("");
-        setQueueTicket({
-          queueCode: queueEntry.queue_code,
-          serviceName: selectedService.service_name,
-          title: "You joined the queue",
-          notice: linkWarning
-            ? `Your queue entry was created, but the business link could not be saved: ${linkWarning}`
-            : null,
-        });
+        setJoinDialogClosing(true);
+        window.setTimeout(() => {
+          setQueueTicket({
+            queueCode: queueEntry.queue_code,
+            serviceName: selectedService.service_name,
+            title: "You joined the queue",
+            notice: linkWarning
+              ? `Your queue entry was created, but the business link could not be saved: ${linkWarning}`
+              : null,
+          });
+          setSelectedService(null);
+          setJoinDialogClosing(false);
+        }, 150);
         returnToHomeAfterJoin();
         setCustomerName("");
         setCustomerPin("");
-        setSelectedService(null);
       } catch (submitError) {
         console.error("Could not join the service queue:", submitError);
         setJoinError(getErrorMessage(
@@ -1306,7 +1354,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                     onToggle={() =>
                       setOpenServiceId((id) => (id === service.id ? null : service.id))
                     }
-                    onJoin={() => void openQueueDialog(service)}
+                    onJoin={(event) => void openQueueDialog(service, event)}
                     joinLabel={joinLabel}
                     joinDisabled={joinDisabled}
                     showActiveQueueLink={hasActiveProjectQueue}
@@ -1371,7 +1419,13 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       )}
 
       {selectedService && (
-        <Modal labelledBy="join-queue-title" onBackdrop={cancelJoinFlow} layer="z-[120]">
+        <Modal
+          labelledBy="join-queue-title"
+          onBackdrop={cancelJoinFlow}
+          layer="z-[120]"
+          closing={joinDialogClosing}
+          origin={joinDialogOrigin}
+        >
           <h2 id="join-queue-title" className="text-xl font-bold text-slate-950 dark:text-white">
             Join {selectedService.service_name}
           </h2>

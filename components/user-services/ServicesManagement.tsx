@@ -237,7 +237,7 @@ function ImageField({
 /* ---------- Side panel (bottom sheet on phones) ---------- */
 
 function SidePanel({
-  title, description, onClose, children, origin,
+  title, description, onClose, children,
 }: {
   title: string;
   description: string;
@@ -297,11 +297,6 @@ function SidePanel({
             ? "translate-y-0 scale-100 opacity-100 sm:translate-x-0"
             : "translate-y-6 scale-[0.96] opacity-0 sm:translate-x-8 sm:translate-y-0"
         }`}
-        style={
-          origin
-            ? { transformOrigin: `${origin.x}px ${origin.y}px` }
-            : undefined
-        }
       >
         <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="min-w-0">
