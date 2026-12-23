@@ -3,7 +3,7 @@
 import Image from "next/image";
 import {
   useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type FormEvent, type ReactNode,
+  type FormEvent, type MouseEvent, type ReactNode,
 } from "react";
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, LoaderCircle, Plus, Search,
@@ -237,21 +237,30 @@ function ImageField({
 /* ---------- Side panel (bottom sheet on phones) ---------- */
 
 function SidePanel({
-  title, description, onClose, children,
+  title, description, onClose, children, origin,
 }: {
   title: string;
   description: string;
   onClose: () => void;
   children: ReactNode;
+  origin?: { x: number; y: number };
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   const [shown, setShown] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    setShown(false);
+    window.setTimeout(() => onCloseRef.current(), 180);
+  }, [closing]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -261,7 +270,7 @@ function SidePanel({
       closeRef.current?.focus();
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      if (e.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -273,17 +282,26 @@ function SidePanel({
 
   return (
     <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-end justify-end bg-slate-950/50 backdrop-blur-sm sm:items-stretch"
+      onClick={requestClose}
+      className={`fixed inset-0 z-[100] flex items-end justify-end bg-slate-950/50 backdrop-blur-sm transition-opacity duration-150 sm:items-stretch ${
+        shown && !closing ? "opacity-100" : "opacity-0"
+      }`}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
-        className={`flex h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-2xl transition-transform duration-300 ease-out motion-reduce:transition-none dark:bg-[#101827] sm:h-full sm:max-w-lg sm:rounded-l-3xl sm:rounded-tr-none ${
-          shown ? "translate-y-0 sm:translate-x-0" : "translate-y-full sm:translate-x-full sm:translate-y-0"
+        className={`flex h-[92dvh] w-full origin-top-right flex-col rounded-t-3xl bg-white shadow-2xl transition-all duration-[180ms] ease-out motion-reduce:transition-none dark:bg-[#101827] sm:h-full sm:max-w-lg sm:rounded-l-3xl sm:rounded-tr-none ${
+          shown && !closing
+            ? "translate-y-0 scale-100 opacity-100 sm:translate-x-0"
+            : "translate-y-6 scale-[0.96] opacity-0 sm:translate-x-8 sm:translate-y-0"
         }`}
+        style={
+          origin
+            ? { transformOrigin: `${origin.x}px ${origin.y}px` }
+            : undefined
+        }
       >
         <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="min-w-0">
@@ -293,7 +311,7 @@ function SidePanel({
           <button
             ref={closeRef}
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close"
             className="rounded-full p-2 text-slate-500 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-slate-800"
           >
@@ -340,18 +358,34 @@ export default function ServicesManagement() {
   const [draft, setDraft] = useState<ServiceDraft>(emptyDraft);
   const [formError, setFormError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const [optionService, setOptionService] = useState<ManagedService | null>(null);
   const [optionDraft, setOptionDraft] = useState<OptionFields>(emptyOption);
   const [optionError, setOptionError] = useState("");
   const [optionNotice, setOptionNotice] = useState("");
   const [isSavingOption, setIsSavingOption] = useState(false);
+  const [optionSaveSuccess, setOptionSaveSuccess] = useState(false);
+  const [addPanelOrigin, setAddPanelOrigin] = useState<{ x: number; y: number }>();
+  const [optionPanelOrigin, setOptionPanelOrigin] = useState<{ x: number; y: number }>();
+  const [errorToast, setErrorToast] = useState("");
 
   const projectId = project.data?.id;
 
   useEffect(() => {
     void loadProject();
   }, [loadProject]);
+
+  useEffect(() => {
+    const message = formError || optionError;
+    if (!message) {
+      setErrorToast("");
+      return;
+    }
+    setErrorToast(message);
+    const timer = window.setTimeout(() => setErrorToast(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [formError, optionError]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -425,10 +459,16 @@ export default function ServicesManagement() {
   const removeOption = (key: string) =>
     setDraft((current) => ({ ...current, options: current.options.filter((o) => o.key !== key) }));
 
-  const beginAdding = () => {
+  const beginAdding = (event: MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setAddPanelOrigin({
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    });
     setDraft(emptyDraft);
     setStep(0);
     setFormError("");
+    setSaveSuccess(false);
     setNotice("");
     setIsAdding(true);
   };
@@ -439,10 +479,19 @@ export default function ServicesManagement() {
     setFormError("");
   }, [isSaving]);
 
-  const openOptionPanel = (service: ManagedService) => {
+  const openOptionPanel = (
+    service: ManagedService,
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setOptionPanelOrigin({
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    });
     setOptionDraft(emptyOption);
     setOptionError("");
     setOptionNotice("");
+    setOptionSaveSuccess(false);
     setOptionService(service);
   };
 
@@ -529,12 +578,14 @@ export default function ServicesManagement() {
       );
       setOptionDraft(emptyOption);
       setOptionNotice(`${name} was added. You can add another.`);
+      setOptionSaveSuccess(true);
+      window.setTimeout(() => setOptionSaveSuccess(false), 1500);
       reload();
     } catch (error) {
       const cleanup = await removeUploads(uploaded);
       setOptionError(getErrorMessage(error) + cleanup);
     } finally {
-      setIsSavingOption(false);
+      window.setTimeout(() => setIsSavingOption(false), 180);
     }
   };
 
@@ -587,7 +638,8 @@ export default function ServicesManagement() {
       setNotice(`${draft.name.trim()} was added.`);
       setOpenId(service.id);
       setQuery("");
-      setIsAdding(false);
+      setSaveSuccess(true);
+      window.setTimeout(() => setIsAdding(false), 180);
       reload();
     } catch (error) {
       let message = getErrorMessage(error);
@@ -605,7 +657,7 @@ export default function ServicesManagement() {
 
       setFormError(message + (await removeUploads(uploaded)));
     } finally {
-      setIsSaving(false);
+      window.setTimeout(() => setIsSaving(false), 180);
     }
   };
 
@@ -737,7 +789,7 @@ export default function ServicesManagement() {
                         </ul>
                         <button
                           type="button"
-                          onClick={() => openOptionPanel(service)}
+                          onClick={(event) => openOptionPanel(service, event)}
                           className={`${secondaryButtonClass} mt-3 w-full border-dashed`}
                         >
                           <Plus size={15} /> Add sub-service
@@ -757,6 +809,7 @@ export default function ServicesManagement() {
           title="New service"
           description={step === 0 ? "Step 1 of 2: Service details" : "Step 2 of 2: Sub-services (optional)"}
           onClose={closeAddPanel}
+          origin={addPanelOrigin}
         >
           <div className="mb-5 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
             <div className={`h-full rounded-full bg-blue-600 transition-all duration-300 ${step === 0 ? "w-1/2" : "w-full"}`} />
@@ -818,8 +871,14 @@ export default function ServicesManagement() {
               </button>
             ) : (
               <button type="button" disabled={isSaving} className={primaryButtonClass} onClick={() => void addService()}>
-                {isSaving ? <LoaderCircle size={16} className="animate-spin" /> : <Check size={16} />}
-                {isSaving ? "Saving…" : "Save service"}
+                {saveSuccess ? (
+                  <Check size={16} className="scale-110 transition-transform duration-150" />
+                ) : isSaving ? (
+                  <LoaderCircle size={16} className="animate-spin" />
+                ) : (
+                  <Check size={16} />
+                )}
+                {saveSuccess ? "Saved" : isSaving ? "Saving…" : "Save service"}
               </button>
             )}
           </div>
@@ -827,7 +886,12 @@ export default function ServicesManagement() {
       )}
 
       {optionService && (
-        <SidePanel title="Add sub-service" description={`Under ${optionService.service_name}`} onClose={closeOptionPanel}>
+        <SidePanel
+          title="Add sub-service"
+          description={`Under ${optionService.service_name}`}
+          onClose={closeOptionPanel}
+          origin={optionPanelOrigin}
+        >
           <form onSubmit={addServiceOption} className="space-y-5">
             <FormField label="Name" value={optionDraft.name} onChange={(name) => setOptionDraft((c) => ({ ...c, name }))} placeholder="e.g. Battery replacement" required />
             <FormField label="Price (GHS)" value={optionDraft.price} onChange={(price) => setOptionDraft((c) => ({ ...c, price }))} placeholder="Optional" type="number" />
@@ -840,12 +904,30 @@ export default function ServicesManagement() {
                 Done
               </button>
               <button type="submit" disabled={isSavingOption} className={primaryButtonClass}>
-                {isSavingOption ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={16} />}
-                {isSavingOption ? "Adding…" : "Add sub-service"}
+                {optionSaveSuccess ? (
+                  <Check size={16} className="scale-110 transition-transform duration-150" />
+                ) : isSavingOption ? (
+                  <LoaderCircle size={16} className="animate-spin" />
+                ) : (
+                  <Plus size={16} />
+                )}
+                {optionSaveSuccess ? "Added" : isSavingOption ? "Adding…" : "Add sub-service"}
               </button>
             </div>
           </form>
         </SidePanel>
+      )}
+
+      {errorToast && (
+        <div
+          role="alert"
+          className="fixed bottom-5 left-1/2 z-[200] w-[calc(100%-32px)] max-w-md -translate-x-1/2 rounded-2xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 shadow-2xl transition-all duration-150 dark:border-rose-500/30 dark:bg-[#111827] dark:text-rose-300"
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+            <p className="leading-5">{errorToast}</p>
+          </div>
+        </div>
       )}
     </>
   );
