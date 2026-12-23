@@ -1,0 +1,33 @@
+"use client";
+
+import { getApps, initializeApp, type FirebaseApp } from "firebase/app";
+import { getAnalytics, isSupported, type Analytics } from "firebase/analytics";
+import { getMessaging, isSupported as isMessagingSupported, type Messaging } from "firebase/messaging";
+
+const firebaseConfig = {
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+};
+
+const app: FirebaseApp =
+  getApps()[0] ?? initializeApp(firebaseConfig);
+
+export function getFirebaseApp(): FirebaseApp {
+  return app;
+}
+
+export async function getFirebaseAnalytics(): Promise<Analytics | null> {
+  if (typeof window === "undefined" || !(await isSupported())) return null;
+  return getAnalytics(app);
+}
+
+export async function getFirebaseMessaging(): Promise<Messaging | null> {
+  if (typeof window === "undefined" || !(await isMessagingSupported())) {
+    return null;
+  }
+  return getMessaging(app);
+}

@@ -324,6 +324,15 @@ export type AdminMessageRow = {
   created_at: string;
 };
 
+export type PushSubscriptionRow = {
+  id: string;
+  user_id: string;
+  fcm_token: string;
+  device_name: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 /* =========================
    REPORTS
    Supabase table: reports
@@ -602,6 +611,12 @@ export type Database = {
       admin_message: Table<
         AdminMessageRow,
         "sender_id" | "content"
+      >;
+
+      /* PUSH NOTIFICATION SUBSCRIPTIONS */
+      push_subscriptions: Table<
+        PushSubscriptionRow,
+        "user_id" | "fcm_token"
       >;
 
       /* REPORTS */

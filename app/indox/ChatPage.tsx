@@ -47,6 +47,7 @@ import {
   subscribeToChatPreferences,
   type ChatPreferences,
 } from "@/lib/chat/preferences";
+import { listenForForegroundMessages } from "@/lib/notifications";
 import type {
   ChatMessage,
   Json,
@@ -789,6 +790,16 @@ export default function ChatPage() {
   useEffect(() => {
     void fetchMembers();
   }, [fetchMembers]);
+
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    void listenForForegroundMessages(() => {
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+    }).then((listener) => {
+      unsubscribe = listener;
+    });
+    return () => unsubscribe?.();
+  }, []);
 
   useEffect(() => {
     if (!currentUserId) return;

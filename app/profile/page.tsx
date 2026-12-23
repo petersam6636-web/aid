@@ -17,6 +17,7 @@ import {
 import { useApp } from "@/lib/useApp";
 import type { ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
+import EnableNotifications from "@/components/EnableNotifications";
 
 const themeOptions: {
   value: ThemePreference;
@@ -195,6 +196,22 @@ export default function ProfilePage() {
             Become a business owner
             <ArrowRight size={16} aria-hidden="true" />
           </button>
+        </div>
+      </section>
+
+      {/* Notifications */}
+      <section aria-labelledby="notifications-heading" className="mt-10">
+        <h2
+          id="notifications-heading"
+          className="text-lg font-bold text-slate-900 dark:text-white"
+        >
+          Push notifications
+        </h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Receive a device notification for new chat and announcement messages.
+        </p>
+        <div className={`mt-3 rounded-2xl p-5 ${card}`}>
+          <EnableNotifications />
         </div>
       </section>
 

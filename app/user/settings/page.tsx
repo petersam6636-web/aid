@@ -21,6 +21,7 @@ import type { ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
+import EnableNotifications from "@/components/EnableNotifications";
 
 const themeOptions: {
   value: ThemePreference;
@@ -341,6 +342,16 @@ export default function UserSettingsPage() {
           >
             <div className={`${cardClass} p-4 sm:p-5`}>
               <ChatPreferencesSettings />
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            id="notifications-heading"
+            title="Notifications"
+            description="Receive device alerts for new messages and announcements."
+          >
+            <div className={`${cardClass} p-4 sm:p-5`}>
+              <EnableNotifications />
             </div>
           </SettingsSection>
 
