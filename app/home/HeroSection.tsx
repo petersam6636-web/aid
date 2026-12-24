@@ -426,7 +426,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
         {currentSlide.imageUrl ? (
           <div
             key={currentSlide.id}
-            className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-[1.03]"
+            className="absolute inset-0 bg-cover bg-center brightness-[0.78] transition-transform duration-700 group-hover:scale-[1.03]"
             style={{
               backgroundImage: `url("${currentSlide.imageUrl}")`,
             }}
@@ -442,6 +442,14 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
           </div>
         )}
 
+        {/* Soft balanced overlay so the photo stays clear while text remains readable */}
+        {currentSlide.imageUrl && (
+          <div
+            className="pointer-events-none absolute inset-0 bg-[#0B1220]/35 bg-gradient-to-r from-[#0B1220]/35 via-transparent to-transparent"
+            aria-hidden="true"
+          />
+        )}
+
         {/* Foreground content */}
         <div className="relative z-10 flex flex-1 flex-col justify-between p-6 sm:p-8 lg:p-10">
           {/* Main row */}
@@ -449,7 +457,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
             {/* Left copy column */}
             <div key={currentSlide.id + "-content"} className="hero-enter min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200 backdrop-blur-md">
+                <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/25 bg-[#0B1220]/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-100 backdrop-blur-md">
                   <Sparkles size={12} className="shrink-0" aria-hidden="true" />
                   <span className="truncate">{currentSlide.category}</span>
                 </span>
@@ -478,7 +486,11 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 {currentSlide.description}
               </p>
 
-              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-slate-200 sm:text-sm">
+              <div
+                className={`mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-white/95 sm:text-sm ${
+                  currentSlide.imageUrl ? "drop-shadow-[0_1px_6px_rgba(0,0,0,0.6)]" : "text-slate-200"
+                }`}
+              >
                 <span className="inline-flex min-w-0 items-center gap-1.5">
                   <MapPin
                     size={15}
@@ -584,7 +596,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 <button
                   type="button"
                   onClick={handleExplore}
-                  className="w-full rounded-2xl border border-white/15 bg-white/10 p-5 text-left text-white backdrop-blur-xl transition hover:border-blue-300/40 hover:bg-white/15"
+                  className="w-full rounded-2xl border border-white/20 bg-[#0B1220]/45 p-5 text-left text-white backdrop-blur-xl transition hover:border-blue-300/45 hover:bg-[#0B1220]/55"
                 >
                   <div className="flex items-center gap-3.5">
                     {currentSlide.businessLogo ? (
