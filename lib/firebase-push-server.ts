@@ -161,6 +161,7 @@ export async function sendFcmPushToSubscriptions({
   title,
   body,
   conversationId,
+  messageId,
   tag,
   roleByUser,
   origin,
@@ -170,6 +171,7 @@ export async function sendFcmPushToSubscriptions({
   title: string;
   body: string;
   conversationId: string;
+  messageId?: string;
   tag: string;
   roleByUser: Map<string, string>;
   origin?: string;
@@ -229,6 +231,7 @@ export async function sendFcmPushToSubscriptions({
               title,
               body,
               conversation_id: conversationId,
+              message_id: messageId ?? "",
               destination,
               tag,
             },

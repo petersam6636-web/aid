@@ -18,6 +18,8 @@ export type PushTriggerPayload =
   | {
       action: "message";
       conversationId: string;
+      messageId?: string | null;
+      recipientId?: string | null;
       content: string | null;
       hasAttachments: boolean;
     }
@@ -31,6 +33,74 @@ export type PushTriggerPayload =
       content: string;
       adminMessageId?: string | null;
     };
+
+const shownNotificationKeys = new Set<string>();
+
+export function markNotificationKeyShown(key: string): boolean {
+  if (!key) return true;
+  if (shownNotificationKeys.has(key)) return false;
+  shownNotificationKeys.add(key);
+  if (shownNotificationKeys.size > 300) {
+    const oldest = shownNotificationKeys.values().next().value;
+    if (oldest) shownNotificationKeys.delete(oldest);
+  }
+  return true;
+}
+
+export async function showBrowserNotification({
+  title,
+  body,
+  destination = "/indox",
+  conversationId = "",
+  tag,
+  dedupeKey,
+}: {
+  title: string;
+  body: string;
+  destination?: string;
+  conversationId?: string;
+  tag?: string;
+  dedupeKey?: string;
+}): Promise<boolean> {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return false;
+  }
+
+  if (dedupeKey && !markNotificationKeyShown(dedupeKey)) {
+    return false;
+  }
+
+  const resolvedTag =
+    tag ||
+    (conversationId ? `buzaid-chat-${conversationId}` : "buzaid-message");
+  const options: NotificationOptions = {
+    body,
+    icon: "/logo.png",
+    badge: "/logo.png",
+    tag: resolvedTag,
+    data: { destination, conversationId },
+  };
+
+  try {
+    const browserNotification = new Notification(title, options);
+    browserNotification.onclick = () => {
+      browserNotification.close();
+      window.focus();
+      window.location.assign(destination);
+    };
+    return true;
+  } catch {
+    // Mobile browsers (e.g., Android Chrome) require serviceWorker.showNotification
+    const registration = await getFirebaseServiceWorkerRegistration();
+    if (!registration) return false;
+    await registration.showNotification(title, options);
+    return true;
+  }
+}
 
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -305,9 +375,28 @@ export function triggerPushNotification(payload: PushTriggerPayload): void {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     keepalive: true,
-  }).catch((error: unknown) => {
-    console.warn("Background push trigger failed:", error);
-  });
+  })
+    .then(async (response) => {
+      const data = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        sent?: number;
+        failed?: number;
+        reason?: string;
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        console.warn(
+          "Push notification API error:",
+          response.status,
+          data?.error || data?.reason || response.statusText,
+        );
+      } else if (data && data.sent === 0 && data.reason) {
+        console.info("Push notification skipped:", data.reason);
+      }
+    })
+    .catch((error: unknown) => {
+      console.warn("Background push trigger failed:", error);
+    });
 }
 
 export async function listenForForegroundMessages(
@@ -317,13 +406,6 @@ export async function listenForForegroundMessages(
   if (!messaging) return () => {};
   return onMessage(messaging, (payload) => {
     callback(payload);
-    if (
-      typeof window === "undefined" ||
-      !("Notification" in window) ||
-      Notification.permission !== "granted"
-    ) {
-      return;
-    }
 
     const data =
       payload && typeof payload === "object" && "data" in payload
@@ -333,6 +415,7 @@ export async function listenForForegroundMessages(
     const title = data?.title || notification?.title || "Buzaid notification";
     const body = data?.body || notification?.body || "You have a new update.";
     const conversationId = data?.conversation_id || "";
+    const messageId = data?.message_id || "";
     const destination =
       data?.destination ||
       (conversationId && conversationId !== "announcement"
@@ -340,28 +423,24 @@ export async function listenForForegroundMessages(
         : "/indox");
     const tag =
       data?.tag ||
-      (conversationId ? `buzaid-chat-${conversationId}` : "buzaid-message");
+      (messageId
+        ? `buzaid-msg-${messageId}`
+        : conversationId
+          ? `buzaid-chat-${conversationId}`
+          : "buzaid-message");
+    const dedupeKey = messageId
+      ? `msg:${messageId}`
+      : conversationId === "announcement"
+        ? `announcement:${body}`
+        : undefined;
 
-    const options: NotificationOptions = {
+    void showBrowserNotification({
+      title,
       body,
-      icon: "/logo.png",
-      badge: "/logo.png",
+      destination,
+      conversationId,
       tag,
-      data: { destination, conversationId },
-    };
-
-    try {
-      const browserNotification = new Notification(title, options);
-      browserNotification.onclick = () => {
-        browserNotification.close();
-        window.focus();
-        window.location.assign(destination);
-      };
-    } catch {
-      // Mobile browsers (e.g., Android Chrome) require serviceWorker.showNotification
-      void getFirebaseServiceWorkerRegistration().then((registration) => {
-        void registration?.showNotification(title, options);
-      });
-    }
+      dedupeKey,
+    });
   });
 }

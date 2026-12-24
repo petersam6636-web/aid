@@ -1,15 +1,42 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useApp } from "@/lib/useApp";
+import { createClient } from "@/lib/supabase/client";
 import {
   listenForForegroundMessages,
+  showBrowserNotification,
   syncPushSubscriptionIfGranted,
 } from "@/lib/notifications";
 
+function previewContent(content: unknown, attachments: unknown): string {
+  if (typeof content === "string" && content.trim()) {
+    const trimmed = content.trim();
+    return trimmed.length > 120 ? `${trimmed.slice(0, 117)}...` : trimmed;
+  }
+  return Array.isArray(attachments) && attachments.length > 0
+    ? "Sent you an attachment"
+    : "You have a new unread message.";
+}
+
+function isViewingConversation(conversationId: string): boolean {
+  if (typeof window === "undefined") return false;
+  if (document.visibilityState !== "visible") return false;
+  const { pathname, search } = window.location;
+  const onInbox =
+    pathname.startsWith("/indox") ||
+    pathname.startsWith("/inbox") ||
+    pathname.startsWith("/user/inbox");
+  if (!onInbox) return false;
+  const params = new URLSearchParams(search);
+  return params.get("conversationId") === conversationId;
+}
+
 export default function PushNotificationListener() {
   const { userId, authReady } = useApp();
+  const supabase = useMemo(() => createClient(), []);
 
+  // 1) Foreground Firebase Cloud Messaging listener (all routes)
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
@@ -30,10 +57,245 @@ export default function PushNotificationListener() {
     };
   }, []);
 
+  // 2) Auto-sync granted FCM device token to Supabase push_subscriptions
   useEffect(() => {
     if (!authReady || !userId) return;
     void syncPushSubscriptionIfGranted();
   }, [authReady, userId]);
+
+  // 3) Global Supabase Realtime listener for new unread messages & announcements
+  //    Ensures users always receive a notification when they get a new unread
+  //    message, deduplicated against FCM by message ID.
+  useEffect(() => {
+    if (!authReady || !userId) return;
+
+    let active = true;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+    let announcementChannel: ReturnType<typeof supabase.channel> | null = null;
+    let subscribedKey = "";
+    let userRole: string = "customer";
+    const senderTitleCache = new Map<string, string>();
+
+    const getSenderTitle = async (
+      senderId: string,
+      conversationId: string,
+    ): Promise<string> => {
+      const cacheKey = `${conversationId}:${senderId}`;
+      const cached = senderTitleCache.get(cacheKey);
+      if (cached) return cached;
+
+      let title = "New message on Buzaid";
+      try {
+        const [{ data: senderRole }, { data: memberRow }] = await Promise.all([
+          supabase
+            .from("roles")
+            .select("role,user_name")
+            .eq("user_id", senderId)
+            .maybeSingle(),
+          supabase
+            .from("conversation_members")
+            .select("project_id")
+            .eq("conversation_id", conversationId)
+            .eq("user_id", senderId)
+            .maybeSingle(),
+        ]);
+
+        if (senderRole?.role === "user" && memberRow?.project_id) {
+          const { data: project } = await supabase
+            .from("project")
+            .select("business_name")
+            .eq("id", memberRow.project_id)
+            .maybeSingle();
+          if (project?.business_name?.trim()) {
+            title = `New message from ${project.business_name.trim()}`;
+          }
+        } else if (senderRole?.user_name?.trim()) {
+          title = `New message from ${senderRole.user_name.trim()}`;
+        }
+      } catch {
+        // Use default title if lookup fails
+      }
+
+      senderTitleCache.set(cacheKey, title);
+      return title;
+    };
+
+    const removeMessageChannel = () => {
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+        activeChannel = null;
+        subscribedKey = "";
+      }
+    };
+
+    const setupSubscriptions = async () => {
+      try {
+        const [{ data: roleRow }, { data: memberRows }] = await Promise.all([
+          supabase
+            .from("roles")
+            .select("role")
+            .eq("user_id", userId)
+            .maybeSingle(),
+          supabase
+            .from("conversation_members")
+            .select("conversation_id")
+            .eq("user_id", userId),
+        ]);
+        if (!active) return;
+
+        if (roleRow?.role) {
+          userRole = roleRow.role;
+        }
+
+        const conversationIds = [
+          ...new Set(
+            (memberRows ?? [])
+              .map((row) => row.conversation_id)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        ].sort();
+
+        const nextKey = conversationIds.join(",");
+        if (nextKey !== subscribedKey) {
+          removeMessageChannel();
+          if (conversationIds.length > 0) {
+            const channel = supabase.channel(
+              `unread-notifications:${userId}`,
+            );
+            for (const conversationId of conversationIds) {
+              channel.on(
+                "postgres_changes",
+                {
+                  event: "INSERT",
+                  schema: "public",
+                  table: "messages",
+                  filter: `conversation_id=eq.${conversationId}`,
+                },
+                (payload) => {
+                  if (!active) return;
+                  const record = payload.new as Record<string, unknown>;
+                  const messageId =
+                    typeof record.id === "string" ? record.id : "";
+                  const senderId =
+                    typeof record.sender_id === "string"
+                      ? record.sender_id
+                      : "";
+                  const msgConversationId =
+                    typeof record.conversation_id === "string"
+                      ? record.conversation_id
+                      : conversationId;
+                  const isRead = record.is_read === true;
+
+                  if (!senderId || senderId === userId || isRead) return;
+
+                  window.dispatchEvent(
+                    new Event("buzaid:unread-messages-changed"),
+                  );
+
+                  if (isViewingConversation(msgConversationId)) return;
+
+                  const inboxRoute =
+                    userRole === "user" ? "/user/inbox" : "/indox";
+                  const destination = `${inboxRoute}?conversationId=${encodeURIComponent(msgConversationId)}`;
+                  const body = previewContent(
+                    record.content,
+                    record.attachments,
+                  );
+
+                  void getSenderTitle(senderId, msgConversationId).then(
+                    (title) => {
+                      if (!active) return;
+                      void showBrowserNotification({
+                        title,
+                        body,
+                        destination,
+                        conversationId: msgConversationId,
+                        tag: messageId
+                          ? `buzaid-msg-${messageId}`
+                          : `buzaid-chat-${msgConversationId}`,
+                        dedupeKey: messageId
+                          ? `msg:${messageId}`
+                          : `chat:${msgConversationId}:${body}`,
+                      });
+                    },
+                  );
+                },
+              );
+            }
+            activeChannel = channel.subscribe();
+            subscribedKey = nextKey;
+          }
+        }
+      } catch (error) {
+        console.warn("Could not subscribe to unread message notifications:", error);
+      }
+    };
+
+    // Also subscribe to direct announcements (user_messages)
+    announcementChannel = supabase
+      .channel(`unread-announcements:${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "user_messages",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const record = payload.new as Record<string, unknown>;
+          if (record.is_read === true) return;
+          const msgId = typeof record.id === "string" ? record.id : "";
+          const adminMsgId =
+            typeof record.admin_message_id === "string"
+              ? record.admin_message_id
+              : "";
+          const body = previewContent(record.content, record.attachments);
+          const inboxRoute = userRole === "user" ? "/user/inbox" : "/indox";
+
+          window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+
+          void showBrowserNotification({
+            title: "Buzaid Announcement",
+            body,
+            destination: inboxRoute,
+            conversationId: "announcement",
+            tag: adminMsgId
+              ? `buzaid-announcement-${adminMsgId}`
+              : msgId
+                ? `buzaid-user-msg-${msgId}`
+                : "buzaid-announcement",
+            dedupeKey: adminMsgId
+              ? `announcement:${adminMsgId}`
+              : msgId
+                ? `user_msg:${msgId}`
+                : `announcement:${body}`,
+          });
+        },
+      )
+      .subscribe();
+
+    void setupSubscriptions();
+
+    const onMembersUpdated = () => {
+      void setupSubscriptions();
+    };
+    window.addEventListener("buzaid:linked-members-updated", onMembersUpdated);
+
+    return () => {
+      active = false;
+      window.removeEventListener(
+        "buzaid:linked-members-updated",
+        onMembersUpdated,
+      );
+      removeMessageChannel();
+      if (announcementChannel) {
+        void supabase.removeChannel(announcementChannel);
+        announcementChannel = null;
+      }
+    };
+  }, [authReady, supabase, userId]);
 
   return null;
 }

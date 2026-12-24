@@ -1459,6 +1459,8 @@ export default function ChatPage() {
         triggerPushNotification({
           action: "message",
           conversationId: targetConversationId,
+          messageId: data.id,
+          recipientId: selectedMember?.user_id ?? null,
           content: content || null,
           hasAttachments: uploadedAttachments.length > 0,
         });

@@ -97,7 +97,7 @@ export default function ProfilePage() {
   };
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-5 pb-28 pt-6 sm:px-6 sm:pt-10 lg:px-8">
+    <main className="mx-auto min-h-screen w-full max-w-5xl px-5 pb-28 pt-6 sm:px-6 sm:pt-10 lg:px-8">
       <header className="flex items-center gap-4">
         <Link
           href="/settings"

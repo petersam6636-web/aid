@@ -79,6 +79,7 @@ export async function POST(request: Request) {
   const action = readText(body.action);
   const adminClient = getSafeAdminClient();
   const db = adminClient ?? supabase;
+  const usingServiceRole = Boolean(adminClient);
 
   try {
     // 1) Self-test push notification for verifying setup from Settings
@@ -130,15 +131,9 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: result.failed === 0,
+        usingServiceRole,
         ...result,
       });
-    }
-
-    if (!adminClient) {
-      return jsonError(
-        "SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY) is required on the server to look up recipient push tokens.",
-        503,
-      );
     }
 
     // 2) Single direct chat message push
@@ -147,45 +142,55 @@ export async function POST(request: Request) {
       if (!conversationId) {
         return jsonError("conversationId is required.", 400);
       }
+      const messageId = readText(body.messageId) ?? undefined;
+      const hintedRecipientId = readText(body.recipientId);
       const content = readText(body.content);
       const hasAttachments = body.hasAttachments === true;
 
-      const { data: members, error: membersError } = await adminClient
+      const { data: members, error: membersError } = await db
         .from("conversation_members")
         .select("user_id,project_id")
         .eq("conversation_id", conversationId);
       if (membersError) throw membersError;
 
-      const senderIsMember = (members ?? []).some(
+      const memberList = members ?? [];
+      const senderIsMember = memberList.some(
         (member) => member.user_id === user.id,
       );
-      if (!senderIsMember) {
+      if (!senderIsMember && usingServiceRole) {
         return jsonError("You are not a member of this conversation.", 403);
       }
 
       const recipientIds = [
         ...new Set(
-          (members ?? [])
-            .map((member) => member.user_id)
-            .filter((memberId): memberId is string =>
-              typeof memberId === "string" && memberId !== user.id
-            ),
+          [
+            ...memberList.map((member) => member.user_id),
+            ...(hintedRecipientId ? [hintedRecipientId] : []),
+          ].filter(
+            (memberId): memberId is string =>
+              typeof memberId === "string" && memberId !== user.id,
+          ),
         ),
       ];
       if (recipientIds.length === 0) {
-        return NextResponse.json({ success: true, sent: 0, failed: 0 });
+        return NextResponse.json({
+          success: true,
+          sent: 0,
+          failed: 0,
+          reason: "No recipients found for this conversation.",
+        });
       }
 
-      const { data: senderRole } = await adminClient
+      const { data: senderRole } = await db
         .from("roles")
         .select("role,user_name")
         .eq("user_id", user.id)
         .maybeSingle();
       const senderProjectId =
-        (members ?? []).find((member) => member.user_id === user.id)?.project_id ??
+        memberList.find((member) => member.user_id === user.id)?.project_id ??
         null;
       const { data: senderProject } = senderProjectId
-        ? await adminClient
+        ? await db
             .from("project")
             .select("business_name")
             .eq("id", senderProjectId)
@@ -199,16 +204,32 @@ export async function POST(request: Request) {
         title = `New message from ${senderRole.user_name}`;
       }
 
-      const { data: subscriptions, error: subError } = await adminClient
+      const { data: subscriptions, error: subError } = await db
         .from("push_subscriptions")
         .select("id,user_id,fcm_token")
         .in("user_id", recipientIds);
-      if (subError) throw subError;
+      if (subError) {
+        if (!usingServiceRole) {
+          return jsonError(
+            "Could not read recipient push tokens without SUPABASE_SERVICE_ROLE_KEY.",
+            503,
+          );
+        }
+        throw subError;
+      }
       if (!subscriptions || subscriptions.length === 0) {
-        return NextResponse.json({ success: true, sent: 0, failed: 0 });
+        return NextResponse.json({
+          success: true,
+          sent: 0,
+          failed: 0,
+          usingServiceRole,
+          reason: usingServiceRole
+            ? "Recipient has no registered push token yet."
+            : "No recipient push tokens visible. Set SUPABASE_SERVICE_ROLE_KEY on the server so FCM can reach other users.",
+        });
       }
 
-      const { data: roleRows } = await adminClient
+      const { data: roleRows } = await db
         .from("roles")
         .select("user_id,role")
         .in("user_id", recipientIds);
@@ -217,18 +238,22 @@ export async function POST(request: Request) {
       );
 
       const result = await sendFcmPushToSubscriptions({
-        supabase: adminClient,
+        supabase: db,
         subscriptions,
         title,
         body: previewText(content, hasAttachments),
         conversationId,
-        tag: `buzaid-chat-${conversationId}`,
+        messageId,
+        tag: messageId
+          ? `buzaid-msg-${messageId}`
+          : `buzaid-chat-${conversationId}`,
         roleByUser,
         origin,
       });
 
       return NextResponse.json({
         success: result.failed === 0,
+        usingServiceRole,
         ...result,
       });
     }
@@ -242,7 +267,10 @@ export async function POST(request: Request) {
       const requestedIds = [
         ...new Set(
           recipientIdsRaw
-            .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+            .filter(
+              (value): value is string =>
+                typeof value === "string" && value.trim().length > 0,
+            )
             .filter((id) => id !== user.id),
         ),
       ];
@@ -250,8 +278,7 @@ export async function POST(request: Request) {
         return jsonError("content and recipientIds are required.", 400);
       }
 
-      // Verify caller is linked to these recipients (business owner authorization)
-      const { data: links, error: linksError } = await adminClient
+      const { data: links, error: linksError } = await db
         .from("links")
         .select("link_user_id")
         .eq("user_id", user.id)
@@ -269,7 +296,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: true, sent: 0, failed: 0 });
       }
 
-      const { data: project } = await adminClient
+      const { data: project } = await db
         .from("project")
         .select("business_name")
         .eq("user_id", user.id)
@@ -278,20 +305,36 @@ export async function POST(request: Request) {
         ? `Announcement from ${project.business_name}`
         : "New message on Buzaid";
 
-      const { data: subscriptions, error: subError } = await adminClient
+      const { data: subscriptions, error: subError } = await db
         .from("push_subscriptions")
         .select("id,user_id,fcm_token")
         .in("user_id", allowedIds);
-      if (subError) throw subError;
+      if (subError) {
+        if (!usingServiceRole) {
+          return jsonError(
+            "Could not read recipient push tokens without SUPABASE_SERVICE_ROLE_KEY.",
+            503,
+          );
+        }
+        throw subError;
+      }
       if (!subscriptions || subscriptions.length === 0) {
-        return NextResponse.json({ success: true, sent: 0, failed: 0 });
+        return NextResponse.json({
+          success: true,
+          sent: 0,
+          failed: 0,
+          usingServiceRole,
+          reason: usingServiceRole
+            ? "No recipients have registered push tokens yet."
+            : "Set SUPABASE_SERVICE_ROLE_KEY on the server to read recipient push tokens.",
+        });
       }
 
       const roleByUser = new Map<string, string>(
         allowedIds.map((id) => [id, "customer"]),
       );
       const result = await sendFcmPushToSubscriptions({
-        supabase: adminClient,
+        supabase: db,
         subscriptions,
         title,
         body: previewText(content, false),
@@ -303,6 +346,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: result.failed === 0,
+        usingServiceRole,
         ...result,
       });
     }
@@ -315,7 +359,7 @@ export async function POST(request: Request) {
         return jsonError("content is required.", 400);
       }
 
-      const { data: callerRole } = await adminClient
+      const { data: callerRole } = await db
         .from("roles")
         .select("role")
         .eq("user_id", user.id)
@@ -324,7 +368,7 @@ export async function POST(request: Request) {
         return jsonError("Only platform administrators can send announcements.", 403);
       }
 
-      const { data: businessRoles, error: rolesError } = await adminClient
+      const { data: businessRoles, error: rolesError } = await db
         .from("roles")
         .select("user_id")
         .eq("role", "user");
@@ -341,8 +385,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: true, sent: 0, failed: 0 });
       }
 
-      // Ensure user_messages rows exist even if no database webhook is enabled
-      if (adminMessageId) {
+      if (adminMessageId && adminClient) {
         const { data: existingCopies } = await adminClient
           .from("user_messages")
           .select("user_id")
@@ -365,24 +408,41 @@ export async function POST(request: Request) {
         }
       }
 
-      const { data: subscriptions, error: subError } = await adminClient
+      const { data: subscriptions, error: subError } = await db
         .from("push_subscriptions")
         .select("id,user_id,fcm_token")
         .in("user_id", recipientIds);
-      if (subError) throw subError;
+      if (subError) {
+        if (!usingServiceRole) {
+          return jsonError(
+            "Could not read recipient push tokens without SUPABASE_SERVICE_ROLE_KEY.",
+            503,
+          );
+        }
+        throw subError;
+      }
       if (!subscriptions || subscriptions.length === 0) {
-        return NextResponse.json({ success: true, sent: 0, failed: 0 });
+        return NextResponse.json({
+          success: true,
+          sent: 0,
+          failed: 0,
+          usingServiceRole,
+          reason: usingServiceRole
+            ? "No business users have registered push tokens yet."
+            : "Set SUPABASE_SERVICE_ROLE_KEY on the server to read recipient push tokens.",
+        });
       }
 
       const roleByUser = new Map<string, string>(
         recipientIds.map((id) => [id, "user"]),
       );
       const result = await sendFcmPushToSubscriptions({
-        supabase: adminClient,
+        supabase: db,
         subscriptions,
         title: "Buzaid Announcement",
         body: previewText(content, false),
         conversationId: "announcement",
+        messageId: adminMessageId ?? undefined,
         tag: `buzaid-announcement-${adminMessageId ?? "general"}`,
         roleByUser,
         origin,
@@ -390,6 +450,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: result.failed === 0,
+        usingServiceRole,
         ...result,
       });
     }
