@@ -20,25 +20,29 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
+  // When FCM sends a `notification` payload, the browser already displays it
+  // automatically in the background. Only call showNotification manually for
+  // data-only messages so users never receive duplicate notifications.
+  if (payload.notification) return;
+
   const data = payload.data || {};
-  const title =
-    data.title ||
-    payload.notification?.title ||
-    "New message on Buzaid";
-  const body =
-    data.body ||
-    payload.notification?.body ||
-    "You received a new message.";
+  const title = data.title || "New message on Buzaid";
+  const body = data.body || "You received a new message.";
   const conversationId = data.conversation_id || "";
   const destination =
     data.destination ||
-    (conversationId ? `/indox?conversationId=${encodeURIComponent(conversationId)}` : "/indox");
+    (conversationId && conversationId !== "announcement"
+      ? `/indox?conversationId=${encodeURIComponent(conversationId)}`
+      : "/indox");
+  const tag =
+    data.tag ||
+    (conversationId ? `buzaid-chat-${conversationId}` : "buzaid-message");
 
-  self.registration.showNotification(title, {
+  return self.registration.showNotification(title, {
     body,
     icon: "/logo.png",
     badge: "/logo.png",
-    tag: conversationId ? `buzaid-chat-${conversationId}` : "buzaid-message",
+    tag,
     renotify: true,
     data: {
       conversationId,
@@ -49,23 +53,30 @@ messaging.onBackgroundMessage((payload) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const notificationData = event.notification.data || {};
-  const conversationId = notificationData.conversationId;
-  const destination =
+  const notificationData =
+    event.notification.data?.FCM_MSG?.data ||
+    event.notification.data ||
+    {};
+  const conversationId = notificationData.conversationId || notificationData.conversation_id;
+  const rawDestination =
     notificationData.destination ||
-    (conversationId
+    (conversationId && conversationId !== "announcement"
       ? `/indox?conversationId=${encodeURIComponent(conversationId)}`
       : "/indox");
-  const targetUrl = new URL(destination, self.location.origin).href;
+  const targetUrl = new URL(rawDestination, self.location.origin).href;
 
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
+      .then(async (clientList) => {
         for (const client of clientList) {
           if (client.url.startsWith(self.location.origin)) {
-            client.navigate(targetUrl);
-            return client.focus();
+            try {
+              const navigated = await client.navigate(targetUrl);
+              return (navigated || client).focus();
+            } catch {
+              return client.focus();
+            }
           }
         }
         return self.clients.openWindow(targetUrl);

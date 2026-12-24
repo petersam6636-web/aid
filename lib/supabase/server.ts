@@ -2,8 +2,16 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Database } from "@/types";
+import {
+  createFallbackSupabaseClient,
+  hasSupabaseConfig,
+} from "./fallback";
 
 export async function createClient() {
+  if (!hasSupabaseConfig()) {
+    return createFallbackSupabaseClient();
+  }
+
   const cookieStore = await cookies();
 
   return createServerClient<Database>(

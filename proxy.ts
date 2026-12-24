@@ -1,9 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types";
+import { hasSupabaseConfig } from "@/lib/supabase/fallback";
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
+
+  if (!hasSupabaseConfig()) {
+    return response;
+  }
 
   const supabase = createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

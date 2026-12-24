@@ -13,15 +13,19 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-const app: FirebaseApp =
-  getApps()[0] ?? initializeApp(firebaseConfig);
+function hasFirebaseConfig(): boolean {
+  return Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+}
 
-export function getFirebaseApp(): FirebaseApp {
-  return app;
+export function getFirebaseApp(): FirebaseApp | null {
+  if (!hasFirebaseConfig()) return null;
+  return getApps()[0] ?? initializeApp(firebaseConfig);
 }
 
 export async function getFirebaseAnalytics(): Promise<Analytics | null> {
   if (typeof window === "undefined" || !(await isSupported())) return null;
+  const app = getFirebaseApp();
+  if (!app) return null;
   return getAnalytics(app);
 }
 
@@ -29,5 +33,7 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === "undefined" || !(await isMessagingSupported())) {
     return null;
   }
+  const app = getFirebaseApp();
+  if (!app) return null;
   return getMessaging(app);
 }

@@ -2,6 +2,23 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 type JsonObject = Record<string, unknown>;
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function jsonResponse(body: JsonObject, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json",
+    },
+  });
+}
+
 function base64UrlEncode(value: ArrayBuffer | Uint8Array): string {
   const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
   let binary = "";
@@ -15,12 +32,54 @@ function base64UrlEncode(value: ArrayBuffer | Uint8Array): string {
 }
 
 function pemToBytes(pem: string): Uint8Array {
-  const cleaned = pem
+  const normalized = pem.replace(/\\n/g, "\n");
+  const cleaned = normalized
     .replace("-----BEGIN PRIVATE KEY-----", "")
     .replace("-----END PRIVATE KEY-----", "")
-    .replace(/\s/g, "");
+    .replace(/\s+/g, "");
   const binary = atob(cleaned);
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function parseServiceAccount(raw: string | undefined): JsonObject | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as JsonObject)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveHttpsLink(destination: string): string | null {
+  const base =
+    Deno.env.get("APP_URL") ??
+    Deno.env.get("PUBLIC_APP_URL") ??
+    Deno.env.get("NEXT_PUBLIC_SITE_URL") ??
+    "";
+  if (!base.trim()) return null;
+  try {
+    const resolved = new URL(destination, base.trim());
+    return resolved.protocol === "https:" ? resolved.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function shouldDeleteInvalidToken(status: number, responseText: string): boolean {
+  const upper = responseText.toUpperCase();
+  if (upper.includes("UNREGISTERED")) return true;
+  if (status === 404 && upper.includes("NOT_FOUND")) return true;
+  if (
+    status === 400 &&
+    upper.includes("INVALID_ARGUMENT") &&
+    upper.includes("REGISTRATION TOKEN")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function getFirebaseAccessToken(
@@ -33,7 +92,7 @@ async function getFirebaseAccessToken(
     ? serviceAccount.client_email
     : "";
   if (!privateKey || !clientEmail) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT is incomplete.");
+    throw new Error("FIREBASE_SERVICE_ACCOUNT is missing private_key or client_email.");
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -101,73 +160,117 @@ function previewFromMessage(record: JsonObject): string {
 }
 
 async function handler(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
   if (request.method !== "POST") {
-    return new Response("Method not allowed", { status: 405 });
+    return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
   const webhookSecret = Deno.env.get("PUSH_NOTIFICATION_WEBHOOK_SECRET");
   if (webhookSecret) {
     const authorization = request.headers.get("Authorization");
     if (authorization !== `Bearer ${webhookSecret}`) {
-      return new Response("Unauthorized", { status: 401 });
+      return jsonResponse({ error: "Unauthorized" }, 401);
     }
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceAccount = parseServiceAccount(
+    Deno.env.get("FIREBASE_SERVICE_ACCOUNT"),
+  );
   const firebaseProjectId =
-    Deno.env.get("FIREBASE_PROJECT_ID") ??
-    JSON.parse(Deno.env.get("FIREBASE_SERVICE_ACCOUNT") ?? "{}").project_id;
-  const serviceAccountJson = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
+    Deno.env.get("FIREBASE_PROJECT_ID")?.trim() ||
+    (typeof serviceAccount?.project_id === "string"
+      ? serviceAccount.project_id.trim()
+      : "");
 
   if (!supabaseUrl || !serviceRoleKey) {
-    return new Response("Supabase server configuration is missing", { status: 500 });
+    return jsonResponse(
+      { error: "Supabase server configuration is missing." },
+      500,
+    );
   }
-  if (!firebaseProjectId || !serviceAccountJson) {
-    return new Response("Firebase server configuration is missing", { status: 500 });
+  if (!firebaseProjectId || !serviceAccount) {
+    return jsonResponse(
+      {
+        error:
+          "Firebase server configuration is missing or invalid JSON (FIREBASE_SERVICE_ACCOUNT / FIREBASE_PROJECT_ID).",
+      },
+      500,
+    );
   }
 
   let payload: JsonObject;
   try {
     payload = await request.json();
   } catch {
-    return new Response("Invalid JSON payload", { status: 400 });
+    return jsonResponse({ error: "Invalid JSON payload" }, 400);
+  }
+
+  const eventType = readString(payload.type)?.toUpperCase();
+  if (eventType && eventType !== "INSERT") {
+    return jsonResponse({ success: true, skipped: true, reason: `Ignored ${eventType} event` });
   }
 
   const record =
-    payload.record && typeof payload.record === "object"
-      ? payload.record as JsonObject
+    payload.record && typeof payload.record === "object" && !Array.isArray(payload.record)
+      ? (payload.record as JsonObject)
       : payload;
-  const table =
-    typeof payload.table === "string"
-      ? payload.table
-      : typeof payload.type === "string"
-        ? ""
-        : "";
+  const table = readString(payload.table) ?? "";
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
-  const serviceAccount = JSON.parse(serviceAccountJson) as JsonObject;
-  const accessToken = await getFirebaseAccessToken(serviceAccount);
+  let accessToken: string;
+  try {
+    accessToken = await getFirebaseAccessToken(serviceAccount);
+  } catch (authError) {
+    console.error("Could not obtain Firebase access token:", authError);
+    return jsonResponse(
+      {
+        error:
+          authError instanceof Error
+            ? authError.message
+            : "Firebase authentication failed.",
+      },
+      500,
+    );
+  }
 
   let recipientIds: string[] = [];
   let conversationId: string | null = null;
   let senderId: string | null = null;
   let body = "You have a new update";
   let title = "New message on Buzaid";
+  let notificationTag = "buzaid-message";
 
-  if (table === "messages" || (record.conversation_id && record.sender_id)) {
+  const isMessagesTable =
+    table === "messages" ||
+    (!table && Boolean(record.conversation_id && record.sender_id));
+  const isUserMessagesTable =
+    table === "user_messages" ||
+    (!table && !isMessagesTable && Boolean(record.user_id));
+  const isAdminMessageTable =
+    table === "admin_message" ||
+    (!table && !isMessagesTable && !isUserMessagesTable && Boolean(record.sender_id));
+
+  if (isMessagesTable) {
     conversationId = readString(record.conversation_id);
     senderId = readString(record.sender_id);
     body = previewFromMessage(record);
     if (!conversationId || !senderId) {
-      return new Response("Missing conversation or sender", { status: 400 });
+      return jsonResponse({ error: "Missing conversation or sender" }, 400);
     }
+    notificationTag = `buzaid-chat-${conversationId}`;
 
     const { data: members, error: membersError } = await supabase
       .from("conversation_members")
       .select("user_id,project_id")
       .eq("conversation_id", conversationId);
-    if (membersError) throw membersError;
+    if (membersError) {
+      console.error("Could not load conversation members:", membersError);
+      return jsonResponse({ error: membersError.message }, 500);
+    }
 
     recipientIds = [
       ...new Set(
@@ -200,10 +303,10 @@ async function handler(request: Request): Promise<Response> {
     } else if (senderRole?.user_name) {
       title = `New message from ${senderRole.user_name}`;
     }
-  } else if (table === "user_messages" || record.user_id) {
+  } else if (isUserMessagesTable) {
     const recipientId = readString(record.user_id);
     if (!recipientId) {
-      return new Response("Missing notification recipient", { status: 400 });
+      return jsonResponse({ error: "Missing notification recipient" }, 400);
     }
     recipientIds = [recipientId];
     conversationId = readString(record.conversation_id) ?? "announcement";
@@ -212,58 +315,96 @@ async function handler(request: Request): Promise<Response> {
 
     const adminMessageId = readString(record.admin_message_id);
     if (adminMessageId) {
+      notificationTag = `buzaid-announcement-${adminMessageId}`;
       const { data: adminMessage } = await supabase
         .from("admin_message")
         .select("content")
         .eq("id", adminMessageId)
         .maybeSingle();
-      if (adminMessage?.content) body = previewFromMessage({
-        content: adminMessage.content,
-      });
+      if (adminMessage?.content) {
+        body = previewFromMessage({ content: adminMessage.content });
+      }
+    } else {
+      notificationTag = `buzaid-announcement-${readString(record.id) ?? "general"}`;
     }
-  } else if (table === "admin_message" || record.sender_id) {
+  } else if (isAdminMessageTable) {
+    const adminMessageId = readString(record.id);
     senderId = readString(record.sender_id);
     body = previewFromMessage(record);
     title = "Buzaid Announcement";
     conversationId = "announcement";
+    notificationTag = `buzaid-announcement-${adminMessageId ?? "general"}`;
 
     const { data: businessRoles, error: rolesError } = await supabase
       .from("roles")
       .select("user_id")
       .eq("role", "user");
-    if (rolesError) throw rolesError;
-    recipientIds = (businessRoles ?? []).map((role) => role.user_id);
+    if (rolesError) {
+      console.error("Could not load business recipients:", rolesError);
+      return jsonResponse({ error: rolesError.message }, 500);
+    }
+    recipientIds = [
+      ...new Set(
+        (businessRoles ?? [])
+          .map((role) => role.user_id)
+          .filter((userId): userId is string => Boolean(userId)),
+      ),
+    ];
 
-    if (recipientIds.length > 0) {
-      const recipientRows = recipientIds.map((userId) => ({
-        user_id: userId,
-        admin_message_id: readString(record.id),
-        content: body,
-        attachments: [],
-        conversation_id: null,
-        is_read: false,
-      }));
-      const { error: copyError } = await supabase
+    if (recipientIds.length > 0 && adminMessageId) {
+      const { data: existingCopies } = await supabase
         .from("user_messages")
-        .insert(recipientRows);
-      if (copyError) throw copyError;
+        .select("user_id")
+        .eq("admin_message_id", adminMessageId);
+      const existingUserIds = new Set(
+        (existingCopies ?? []).map((row) => row.user_id),
+      );
+      const missingUserIds = recipientIds.filter(
+        (userId) => !existingUserIds.has(userId),
+      );
+
+      if (missingUserIds.length > 0) {
+        const recipientRows = missingUserIds.map((userId) => ({
+          user_id: userId,
+          admin_message_id: adminMessageId,
+          content: body,
+          attachments: [],
+          conversation_id: null,
+          is_read: false,
+        }));
+        const { error: copyError } = await supabase
+          .from("user_messages")
+          .insert(recipientRows);
+        if (copyError) {
+          console.error("Could not copy admin announcement to user_messages:", copyError);
+        }
+      }
     }
   } else {
-    return new Response("Unsupported webhook table", { status: 400 });
+    return jsonResponse({ error: "Unsupported webhook table" }, 400);
   }
 
   if (recipientIds.length === 0) {
-    return new Response(
-      JSON.stringify({ success: true, sent: 0, failed: 0 }),
-      { headers: { "Content-Type": "application/json" } },
-    );
+    return jsonResponse({ success: true, sent: 0, failed: 0 });
   }
 
   const { data: subscriptions, error: subscriptionsError } = await supabase
     .from("push_subscriptions")
     .select("id,fcm_token,user_id")
     .in("user_id", recipientIds);
-  if (subscriptionsError) throw subscriptionsError;
+  if (subscriptionsError) {
+    console.error("Could not load push subscriptions:", subscriptionsError);
+    return jsonResponse({ error: subscriptionsError.message }, 500);
+  }
+
+  if (!subscriptions || subscriptions.length === 0) {
+    return jsonResponse({
+      success: true,
+      sent: 0,
+      failed: 0,
+      message: "No registered push tokens for recipients.",
+    });
+  }
 
   const roleRows = await supabase
     .from("roles")
@@ -275,13 +416,35 @@ async function handler(request: Request): Promise<Response> {
 
   let sent = 0;
   let failed = 0;
-  for (const subscription of subscriptions ?? []) {
+  let removed = 0;
+  const errors: string[] = [];
+
+  for (const subscription of subscriptions) {
     const recipientRoute = roleByUser.get(subscription.user_id) === "user"
       ? "/user/inbox"
       : "/indox";
-    const destination = conversationId
+    const destination = conversationId && conversationId !== "announcement"
       ? `${recipientRoute}?conversationId=${encodeURIComponent(conversationId)}`
       : recipientRoute;
+    const absoluteLink = resolveHttpsLink(destination);
+
+    const webpush: JsonObject = {
+      headers: {
+        Urgency: "high",
+      },
+      notification: {
+        title,
+        body,
+        icon: "/logo.png",
+        badge: "/logo.png",
+        tag: notificationTag,
+        renotify: true,
+      },
+    };
+    if (absoluteLink) {
+      webpush.fcm_options = { link: absoluteLink };
+    }
+
     const fcmResponse = await fetch(
       `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/messages:send`,
       {
@@ -302,15 +465,9 @@ async function handler(request: Request): Promise<Response> {
               body,
               conversation_id: conversationId ?? "",
               destination,
+              tag: notificationTag,
             },
-            webpush: {
-              headers: {
-                Urgency: "high",
-              },
-              fcm_options: {
-                link: destination,
-              },
-            },
+            webpush,
           },
         }),
       },
@@ -323,29 +480,33 @@ async function handler(request: Request): Promise<Response> {
 
     failed++;
     const responseText = await fcmResponse.text();
+    errors.push(`HTTP ${fcmResponse.status}: ${responseText.slice(0, 300)}`);
     console.error("FCM delivery failed", {
       subscriptionId: subscription.id,
       status: fcmResponse.status,
       response: responseText,
     });
 
-    if (
-      responseText.includes("NOT_FOUND") ||
-      responseText.includes("UNREGISTERED") ||
-      responseText.includes("INVALID_ARGUMENT")
-    ) {
+    if (shouldDeleteInvalidToken(fcmResponse.status, responseText)) {
       const { error: deleteError } = await supabase
         .from("push_subscriptions")
         .delete()
         .eq("id", subscription.id);
-      if (deleteError) console.error("Could not remove invalid token", deleteError);
+      if (deleteError) {
+        console.error("Could not remove invalid token", deleteError);
+      } else {
+        removed++;
+      }
     }
   }
 
-  return new Response(
-    JSON.stringify({ success: failed === 0, sent, failed }),
-    { headers: { "Content-Type": "application/json" } },
-  );
+  return jsonResponse({
+    success: failed === 0,
+    sent,
+    failed,
+    removed,
+    ...(errors.length > 0 ? { errors: errors.slice(0, 5) } : {}),
+  });
 }
 
 Deno.serve(handler);

@@ -3,12 +3,19 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { connection, NextResponse } from "next/server";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
+import { hasSupabaseConfig } from "@/lib/supabase/fallback";
 
 export async function GET(request: Request) {
   await connection();
 
   try {
     const url = new URL(request.url);
+    if (!hasSupabaseConfig()) {
+      return NextResponse.redirect(
+        new URL("/register?error=not_configured", url.origin)
+      );
+    }
+
     const code = url.searchParams.get("code");
 
     if (!code) {

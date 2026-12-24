@@ -5,6 +5,7 @@ import AppProvider from "@/lib/ContextFile";
 import BottomNavigation from "@/components/BottomNavigation";
 import CustomerHeader from "@/components/CustomerHeader";
 import InboxMemberPrefetcher from "@/components/InboxMemberPrefetcher";
+import PushNotificationListener from "@/components/PushNotificationListener";
 import QueueServiceApprovalListener from "@/components/customer/QueueServiceApprovalListener";
 import NavigationHistoryTracker from "@/components/NavigationHistoryTracker";
 import "./globals.css";
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <AppProvider>
           <InboxMemberPrefetcher />
+          <PushNotificationListener />
           <QueueServiceApprovalListener />
           <Suspense fallback={null}>
             <NavigationHistoryTracker />

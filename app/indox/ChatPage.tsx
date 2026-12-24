@@ -47,7 +47,7 @@ import {
   subscribeToChatPreferences,
   type ChatPreferences,
 } from "@/lib/chat/preferences";
-import { listenForForegroundMessages } from "@/lib/notifications";
+import { triggerPushNotification } from "@/lib/notifications";
 import type {
   ChatMessage,
   Json,
@@ -792,16 +792,6 @@ export default function ChatPage() {
   }, [fetchMembers]);
 
   useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    void listenForForegroundMessages(() => {
-      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-    }).then((listener) => {
-      unsubscribe = listener;
-    });
-    return () => unsubscribe?.();
-  }, []);
-
-  useEffect(() => {
     if (!currentUserId) return;
     let active = true;
     let refreshTimer: number | null = null;
@@ -1466,6 +1456,12 @@ export default function ChatPage() {
           },
         }));
         window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        triggerPushNotification({
+          action: "message",
+          conversationId: targetConversationId,
+          content: content || null,
+          hasAttachments: uploadedAttachments.length > 0,
+        });
         if (selectedConversationIdRef.current === targetConversationId) {
           messageInputRef.current?.focus();
         }
@@ -1571,6 +1567,16 @@ export default function ChatPage() {
         }
 
         window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+        const deliveredRecipientIds = result.results
+          .filter((recipient) => recipient.status === "sent")
+          .map((recipient) => recipient.user_id);
+        if (deliveredRecipientIds.length > 0) {
+          triggerPushNotification({
+            action: "broadcast",
+            content,
+            recipientIds: deliveredRecipientIds,
+          });
+        }
         setAnnouncementStatus({
           type: failed > 0 || !result.success ? "error" : "success",
           message:

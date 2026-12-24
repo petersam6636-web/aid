@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { triggerPushNotification } from "@/lib/notifications";
 
 type AccountRow = {
   id: string;
@@ -234,6 +235,11 @@ export default function AdminPage() {
       if (sentMessage) {
         setAnnouncements((current) => [sentMessage, ...current]);
       }
+      triggerPushNotification({
+        action: "admin_announcement",
+        content,
+        adminMessageId: sentMessage?.id ?? null,
+      });
       setStatus({
         type: "success",
         message: "Announcement sent to all business users.",
