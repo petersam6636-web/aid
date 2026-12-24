@@ -442,16 +442,6 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
           </div>
         )}
 
-        {/* Readability gradient overlay */}
-        <div
-          className={`pointer-events-none absolute inset-0 ${
-            currentSlide.imageUrl
-              ? "bg-gradient-to-r from-[#0B1220]/95 via-[#0B1220]/80 to-[#0B1220]/45"
-              : "bg-gradient-to-t from-[#081020]/70 via-transparent to-[#081020]/25"
-          }`}
-          aria-hidden="true"
-        />
-
         {/* Foreground content */}
         <div className="relative z-10 flex flex-1 flex-col justify-between p-6 sm:p-8 lg:p-10">
           {/* Main row */}
@@ -472,11 +462,19 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 )}
               </div>
 
-              <h1 className="mt-4 line-clamp-2 text-3xl font-bold leading-[1.12] tracking-tight text-white sm:text-4xl lg:text-[42px]">
+              <h1
+                className={`mt-4 line-clamp-2 text-3xl font-bold leading-[1.12] tracking-tight text-white sm:text-4xl lg:text-[42px] ${
+                  currentSlide.imageUrl ? "drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]" : ""
+                }`}
+              >
                 {currentSlide.title}
               </h1>
 
-              <p className="mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-slate-200 sm:text-[15px]">
+              <p
+                className={`mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-white/95 sm:text-[15px] ${
+                  currentSlide.imageUrl ? "drop-shadow-[0_1px_8px_rgba(0,0,0,0.65)]" : "text-slate-200"
+                }`}
+              >
                 {currentSlide.description}
               </p>
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -349,21 +350,21 @@ export default function ForgetPage() {
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => router.replace("/register")}
+              <Link
+                href="/register"
+                prefetch
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#172A46] dark:hover:text-white"
               >
                 <ArrowLeft size={14} aria-hidden="true" />
                 Sign in
-              </button>
+              </Link>
             </div>
 
             {/* Desktop back link */}
             <div className="mb-6 hidden lg:block">
-              <button
-                type="button"
-                onClick={() => router.replace("/register")}
+              <Link
+                href="/register"
+                prefetch
                 className="group inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
               >
                 <ArrowLeft
@@ -372,7 +373,7 @@ export default function ForgetPage() {
                   aria-hidden="true"
                 />
                 Back to sign in
-              </button>
+              </Link>
             </div>
 
             <div ref={panelRef}>
@@ -689,13 +690,13 @@ export default function ForgetPage() {
               <div className="mt-6 border-t border-slate-100 pt-5 text-center dark:border-[#253247]/80">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Remember your password?{" "}
-                  <button
-                    type="button"
-                    onClick={() => router.replace("/register")}
+                  <Link
+                    href="/register"
+                    prefetch
                     className="font-semibold text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
                   >
                     Sign in
-                  </button>
+                  </Link>
                 </p>
               </div>
             </div>

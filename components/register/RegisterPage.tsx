@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
@@ -17,6 +18,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  RefreshCw,
   Store,
 } from "lucide-react";
 import { useApp } from "@/lib/useApp";
@@ -38,10 +40,36 @@ function getAuthErrorMessage(error: unknown) {
 }
 
 function getAuthErrorHint(message: string) {
+  if (/rate limit|over_email_send_rate_limit|too many/i.test(message)) {
+    return "Too many confirmation emails were requested recently. Please wait a minute and try again, or configure custom SMTP in Supabase.";
+  }
   if (/confirmation email|sending email|smtp/i.test(message)) {
-    return "Check Supabase Dashboard > Authentication > SMTP Settings. Verify your SMTP credentials, sender address/domain, and provider delivery logs or rate limits.";
+    return "Check Supabase Dashboard > Authentication > SMTP Settings. Verify your SMTP credentials, sender address/domain, and provider delivery logs.";
   }
   return "";
+}
+
+function getCallbackErrorMessage(code: string | null, detail: string | null) {
+  if (!code) return "";
+  if (detail) return detail;
+  switch (code) {
+    case "link_expired":
+      return "Your confirmation link has expired or was already used. Sign in or request a new confirmation email.";
+    case "invalid_link":
+      return "That confirmation link is invalid. Please request a new one.";
+    case "missing_code":
+      return "The confirmation link was missing verification details. Please request a new email and open the full link.";
+    case "authentication":
+      return "We could not verify your account link. It may have expired — try signing in or resending the confirmation email.";
+    case "not_configured":
+      return "Authentication is not configured right now. Please try again later.";
+    case "user_not_found":
+      return "We could not find your account after confirming. Please sign in again.";
+    case "role_fetch":
+      return "Your account is confirmed, but we could not load your profile yet. Please sign in.";
+    default:
+      return "Something went wrong while confirming your account. Please try again.";
+  }
 }
 
 export default function RegisterPage() {
@@ -50,6 +78,8 @@ export default function RegisterPage() {
 
   const [isLogin, setIsLogin] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -57,6 +87,22 @@ export default function RegisterPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const callbackError = getCallbackErrorMessage(
+      params.get("error"),
+      params.get("message"),
+    );
+    if (!callbackError) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setError(callbackError);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -166,7 +212,38 @@ export default function RegisterPage() {
     setIsLogin(loginMode);
     setError("");
     setMessage("");
+    setPendingConfirmationEmail("");
     setShowPassword(false);
+  }
+
+  async function handleResendConfirmation() {
+    const targetEmail = (pendingConfirmationEmail || email).trim();
+    if (!targetEmail) {
+      setError("Enter your email address first so we can resend the link.");
+      return;
+    }
+
+    setResending(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const supabase = createClient();
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: targetEmail,
+        options: {
+          emailRedirectTo: getAuthCallbackUrl(),
+        },
+      });
+      if (resendError) throw resendError;
+      setPendingConfirmationEmail(targetEmail);
+      setMessage(`A new confirmation email has been sent to ${targetEmail}.`);
+    } catch (resendErr) {
+      setError(getAuthErrorMessage(resendErr));
+    } finally {
+      setResending(false);
+    }
   }
 
   async function handleGoogle() {
@@ -223,8 +300,9 @@ export default function RegisterPage() {
 
         redirectUser(roleData.role as Role, data.user.id);
       } else {
+        const normalizedEmail = email.trim();
         const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
+          email: normalizedEmail,
           password,
           options: {
             emailRedirectTo: getAuthCallbackUrl(),
@@ -233,11 +311,24 @@ export default function RegisterPage() {
 
         if (error) throw error;
 
+        if (
+          data.user &&
+          Array.isArray(data.user.identities) &&
+          data.user.identities.length === 0
+        ) {
+          setPendingConfirmationEmail(normalizedEmail);
+          setError(
+            "An account with this email already exists. Try signing in or reset your password.",
+          );
+          return;
+        }
+
         if (data.user) setUserId(data.user.id);
 
         if (!data.session) {
+          setPendingConfirmationEmail(normalizedEmail);
           setMessage(
-            "Account created! Please check your email to confirm your account.",
+            `Account created! Check ${normalizedEmail} to confirm your account. Check your spam folder if you don't see it.`,
           );
         } else if (data.user) {
           redirectUser("customer", data.user.id);
@@ -457,13 +548,13 @@ export default function RegisterPage() {
                       Password
                     </label>
                     {isLogin && (
-                      <button
-                        type="button"
-                        onClick={() => router.push("/forget")}
+                      <Link
+                        href="/forget"
+                        prefetch
                         className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
                       >
                         Forgot password?
-                      </button>
+                      </Link>
                     )}
                   </div>
                   <div className="relative mt-1.5">
@@ -520,11 +611,28 @@ export default function RegisterPage() {
 
                 {message && (
                   <div
-                    className="flex items-start gap-2.5 rounded-xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-sm text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300"
+                    className="flex flex-col gap-2 rounded-xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-sm text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300"
                     role="status"
                   >
-                    <CheckCircle2 size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
-                    <p>{message}</p>
+                    <div className="flex items-start gap-2.5">
+                      <CheckCircle2 size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      <p>{message}</p>
+                    </div>
+                    {pendingConfirmationEmail && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResendConfirmation()}
+                        disabled={resending}
+                        className="ml-6 inline-flex w-fit items-center gap-1.5 text-xs font-semibold text-green-800 underline underline-offset-2 hover:text-green-900 disabled:opacity-60 dark:text-green-200 dark:hover:text-white"
+                      >
+                        {resending ? (
+                          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <RefreshCw size={12} aria-hidden="true" />
+                        )}
+                        {resending ? "Resending..." : "Resend confirmation email"}
+                      </button>
+                    )}
                   </div>
                 )}
 
