@@ -3,96 +3,96 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BellRing,
   Check,
   Copy,
   Download,
   LogOut,
-  Monitor,
-  Moon,
+  MessageSquare,
+  Palette,
   QrCode,
   Share2,
-  Sun,
+  ShieldCheck,
+  Store,
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
-import { useApp } from "@/lib/useApp";
-import type { ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 
-const themeOptions: {
-  value: ThemePreference;
-  label: string;
-  icon: typeof Sun;
-}[] = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "system", label: "Auto", icon: Monitor },
-  { value: "dark", label: "Dark", icon: Moon },
-];
-
 const cardClass =
-  "rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-[#111C2E]";
+  "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
 
-function MiniScreen({ dark }: { dark: boolean }) {
-  const line = dark ? "bg-slate-600" : "bg-slate-300";
-  return (
-    <span
-      className={`absolute inset-0 flex flex-col gap-1.5 p-2 ${
-        dark ? "bg-[#0B1220]" : "bg-slate-100"
-      }`}
-    >
-      <span className={`h-1.5 w-1/2 rounded-full ${line}`} />
-      <span
-        className={`flex flex-1 flex-col gap-1.5 rounded-lg p-2 ${
-          dark ? "bg-[#1B2A44]" : "bg-white"
-        }`}
-      >
-        <span className="h-1.5 w-3/4 rounded-full bg-blue-500" />
-        <span className={`h-1.5 w-1/2 rounded-full ${line}`} />
-      </span>
-    </span>
-  );
-}
+const navSections = [
+  { id: "business", label: "Business", icon: Store },
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "messaging", label: "Messaging", icon: MessageSquare },
+  { id: "notifications", label: "Notifications", icon: BellRing },
+  { id: "account", label: "Account", icon: ShieldCheck },
+] as const;
 
-function SettingsSection({
+function SettingsCard({
   id,
+  headingId,
+  icon: Icon,
+  iconTone = "blue",
   title,
   description,
   children,
 }: {
   id: string;
+  headingId: string;
+  icon: typeof Store;
+  iconTone?: "blue" | "danger";
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
     <section
-      aria-labelledby={id}
-      className="grid gap-3 py-5 sm:py-6 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6"
+      id={id}
+      aria-labelledby={headingId}
+      className={`${cardClass} scroll-mt-24 overflow-hidden`}
     >
-      <div>
-        <h2 id={id} className="text-sm font-semibold text-slate-900 dark:text-white">
-          {title}
-        </h2>
-        <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">
-          {description}
-        </p>
+      <div className="flex items-start gap-3.5 border-b border-slate-100 px-5 py-4 dark:border-[#253247] sm:px-6">
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+            iconTone === "danger"
+              ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"
+              : "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
+          }`}
+        >
+          <Icon size={18} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2
+            id={headingId}
+            className="text-base font-semibold text-slate-900 dark:text-white"
+          >
+            {title}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        </div>
       </div>
-      <div className="min-w-0">{children}</div>
+      <div className="p-5 sm:p-6">{children}</div>
     </section>
   );
 }
 
 export default function UserSettingsPage() {
-  const { theme, setTheme } = useApp();
   const { project, loadProject } = useUserWorkspace();
   const router = useRouter();
+  const [activeSection, setActiveSection] = useState<string>("business");
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const [shareUrl, setShareUrl] = useState("");
+  const [copiedInline, setCopiedInline] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState("");
   const [shareError, setShareError] = useState("");
@@ -102,6 +102,14 @@ export default function UserSettingsPage() {
     void loadProject();
   }, [loadProject]);
 
+  const buildShareUrl = () => {
+    if (!project.data?.id || typeof window === "undefined") return "";
+    return new URL(
+      `/registercustomer/${encodeURIComponent(project.data.id)}`,
+      window.location.origin,
+    ).toString();
+  };
+
   const openBusinessShare = () => {
     if (!project.data?.id) {
       setShareError(
@@ -110,14 +118,22 @@ export default function UserSettingsPage() {
       return;
     }
 
-    const url = new URL(
-      `/registercustomer/${encodeURIComponent(project.data.id)}`,
-      window.location.origin,
-    ).toString();
-    setShareUrl(url);
+    setShareUrl(buildShareUrl());
     setShareFeedback("");
     setShareError("");
     setIsShareOpen(true);
+  };
+
+  const copyInlineLink = async () => {
+    const url = buildShareUrl();
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInline(true);
+      window.setTimeout(() => setCopiedInline(false), 2_000);
+    } catch {
+      openBusinessShare();
+    }
   };
 
   useEffect(() => {
@@ -213,28 +229,100 @@ export default function UserSettingsPage() {
     }
   };
 
+  const jumpToSection = (sectionId: string) => {
+    setActiveSection(sectionId);
+    const element = document.getElementById(sectionId);
+    element?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <main className="px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
-      <div className="mx-auto max-w-6xl">
-        <header className="pb-6">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            Settings
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Manage your business, preferences and account.
-          </p>
+    <main className="px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="mx-auto max-w-5xl">
+        {/* Page Header */}
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-6 dark:border-[#253247]">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+              Settings
+            </h1>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Manage your business link, theme, messaging, alerts and account.
+            </p>
+          </div>
+          {project.data?.business_name && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-200">
+              <span className="h-2 w-2 rounded-full bg-green-500" aria-hidden="true" />
+              <span className="max-w-[200px] truncate">{project.data.business_name}</span>
+            </div>
+          )}
         </header>
 
-        <div className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-800">
-          <SettingsSection
-            id="share-business-heading"
-            title="Business page"
-            description="Let customers find you with a link or QR code."
-          >
-            <div className={`${cardClass} p-4 sm:p-5`}>
+        {/* Mobile Quick Section Tabs */}
+        <nav
+          aria-label="Settings sections"
+          className="scrollbar-hide mt-5 flex gap-2 overflow-x-auto pb-1 lg:hidden"
+        >
+          {navSections.map(({ id, label, icon: Icon }) => {
+            const isActive = activeSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => jumpToSection(id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  isActive
+                    ? "bg-blue-600 text-white shadow-sm shadow-blue-600/20"
+                    : "border border-slate-200 bg-white text-slate-600 hover:text-slate-900 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
+                }`}
+              >
+                <Icon size={14} aria-hidden="true" />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Two-column SaaS Layout */}
+        <div className="mt-6 grid gap-6 lg:mt-8 lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8">
+          {/* Desktop Sticky Sidebar Nav */}
+          <aside className="hidden lg:block">
+            <nav
+              aria-label="Settings navigation"
+              className="sticky top-24 space-y-1"
+            >
+              {navSections.map(({ id, label, icon: Icon }) => {
+                const isActive = activeSection === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => jumpToSection(id)}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors ${
+                      isActive
+                        ? "bg-blue-50 font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#111C2E] dark:hover:text-slate-100"
+                    }`}
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+
+          {/* Main Settings Stack */}
+          <div className="min-w-0 space-y-6">
+            {/* Business Page & QR */}
+            <SettingsCard
+              id="business"
+              headingId="share-business-heading"
+              icon={QrCode}
+              title="Business page & QR code"
+              description="Share a direct link or printable QR sheet so customers can join your queue."
+            >
               {project.status === "loading" || project.status === "idle" ? (
                 <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
-                  Loading your business…
+                  Loading your business details…
                 </p>
               ) : project.status === "error" || !project.data ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -244,32 +332,45 @@ export default function UserSettingsPage() {
                   <button
                     type="button"
                     onClick={() => void loadProject(true)}
-                    className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="min-h-10 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:text-slate-200 dark:hover:bg-[#172A46]"
                   >
                     Try again
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center gap-4">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-                    <QrCode size={20} aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {project.data.business_name}
-                    </p>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
-                      Customers can scan to join your queue.
-                    </p>
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#253247] dark:bg-[#0B1220] sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        Public queue link
+                      </p>
+                      <p className="mt-1 truncate font-mono text-xs text-slate-700 dark:text-slate-300">
+                        /registercustomer/{project.data.id}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyInlineLink()}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-[#172A46]"
+                      >
+                        {copiedInline ? (
+                          <Check size={14} className="text-green-600 dark:text-green-400" aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        {copiedInline ? "Copied" : "Copy link"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openBusinessShare}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                      >
+                        <Share2 size={14} aria-hidden="true" />
+                        QR code
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={openBusinessShare}
-                    className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 sm:w-auto"
-                  >
-                    <Share2 size={16} aria-hidden="true" />
-                    Share business
-                  </button>
                 </div>
               )}
 
@@ -278,97 +379,59 @@ export default function UserSettingsPage() {
                   {shareError}
                 </p>
               )}
-            </div>
-          </SettingsSection>
+            </SettingsCard>
 
-          <SettingsSection
-            id="appearance-heading"
-            title="Appearance"
-            description="Choose a theme, or follow your device setting."
-          >
-            <div className={`${cardClass} flex flex-col gap-3 p-4 sm:p-5`}>
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Theme</p>
-              <div
-                role="group"
-                aria-label="Theme preference"
-                className="grid grid-cols-3 gap-3"
-              >
-                {themeOptions.map(({ value, label, icon: Icon }) => {
-                  const isSelected = theme === value;
+            {/* Appearance */}
+            <SettingsCard
+              id="appearance"
+              headingId="appearance-heading"
+              icon={Palette}
+              title="Appearance"
+              description="Choose light mode, dark mode, or sync automatically with your device."
+            >
+              <ThemeSwitcher />
+            </SettingsCard>
 
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setTheme(value)}
-                      className={`relative rounded-xl border-2 p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                        isSelected
-                          ? "border-blue-600 bg-blue-50 dark:border-blue-400 dark:bg-blue-500/10"
-                          : "border-slate-200 bg-white hover:border-slate-400 dark:border-slate-700 dark:bg-[#111C2E]"
-                      }`}
-                    >
-                      <span aria-hidden="true" className="relative block aspect-[4/3] overflow-hidden rounded-lg">
-                        <MiniScreen dark={value === "dark"} />
-                        {value === "system" && (
-                          <span
-                            className="absolute inset-0"
-                            style={{ clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }}
-                          >
-                            <MiniScreen dark />
-                          </span>
-                        )}
-                      </span>
-                      <span className="flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
-                        <Icon size={14} aria-hidden="true" />
-                        {label}
-                      </span>
-                      {isSelected && (
-                        <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white">
-                          <Check size={12} strokeWidth={3} aria-hidden="true" />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </SettingsSection>
+            {/* Messaging & Chat Preferences */}
+            <SettingsCard
+              id="messaging"
+              headingId="chat-settings-heading"
+              icon={MessageSquare}
+              title="Messaging preferences"
+              description="Manage your online visibility and message sound alerts."
+            >
+              <ChatPreferencesSettings embedded />
+            </SettingsCard>
 
-          <SettingsSection
-            id="chat-settings-heading"
-            title="Chat"
-            description="Control how chat works for your account."
-          >
-            <div className={`${cardClass} p-4 sm:p-5`}>
-              <ChatPreferencesSettings />
-              <div className="mt-3 border-t border-slate-200 pt-4 dark:border-slate-700">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Push notifications
-                </p>
-                <p className="mt-1 mb-3 text-sm text-slate-500 dark:text-slate-400">
-                  Receive device alerts for new chat and announcement messages.
-                </p>
-                <EnableNotifications />
-              </div>
-            </div>
-          </SettingsSection>
+            {/* Push Notifications */}
+            <SettingsCard
+              id="notifications"
+              headingId="notifications-heading"
+              icon={BellRing}
+              title="Push notifications"
+              description="Receive instant device alerts for new messages and announcements."
+            >
+              <EnableNotifications />
+            </SettingsCard>
 
-          <SettingsSection
-            id="account-heading"
-            title="Account"
-            description="Manage your sign-in session."
-          >
-            <div className={`${cardClass} p-4 sm:p-5`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Account */}
+            <SettingsCard
+              id="account"
+              headingId="account-heading"
+              icon={ShieldCheck}
+              iconTone="danger"
+              title="Account session"
+              description="Manage your active sign-in session on this device."
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                  Sign out of your business account.
+                  Sign out of your business workspace on this browser.
                 </p>
                 <button
                   type="button"
                   onClick={handleSignOut}
                   disabled={isSigningOut}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-red-600 transition hover:border-red-200 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:text-red-300 dark:hover:bg-red-500/10"
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/30 dark:bg-transparent dark:text-red-300 dark:hover:bg-red-500/10"
                 >
                   <LogOut size={16} aria-hidden="true" />
                   {isSigningOut ? "Signing out..." : "Sign out"}
@@ -379,11 +442,12 @@ export default function UserSettingsPage() {
                   Could not sign out: {signOutError}
                 </p>
               )}
-            </div>
-          </SettingsSection>
+            </SettingsCard>
+          </div>
         </div>
       </div>
 
+      {/* Share & QR Modal */}
       {isShareOpen && shareUrl && project.data && (
         <div
           className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
@@ -393,7 +457,7 @@ export default function UserSettingsPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="business-share-title"
-            className={`${cardClass} max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto p-5 shadow-2xl`}
+            className={`${cardClass} max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto p-6 shadow-2xl`}
             onClick={(event) => event.stopPropagation()}
           >
             <header className="flex items-start justify-between gap-4">
@@ -409,7 +473,7 @@ export default function UserSettingsPage() {
                 type="button"
                 onClick={() => setIsShareOpen(false)}
                 aria-label="Close share business dialog"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-slate-800"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-[#172A46]"
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -417,7 +481,7 @@ export default function UserSettingsPage() {
 
             <div
               ref={qrContainerRef}
-              className="mx-auto mt-5 w-fit rounded-xl border border-slate-200 bg-white p-3"
+              className="mx-auto mt-5 w-fit rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"
             >
               <QRCodeSVG
                 value={shareUrl}
@@ -429,19 +493,19 @@ export default function UserSettingsPage() {
               />
             </div>
 
-            <div className="mt-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1 pl-3 dark:border-slate-700 dark:bg-slate-900">
-              <p title={shareUrl} className="min-w-0 flex-1 truncate text-xs text-slate-500 dark:text-slate-400">
+            <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1 pl-3 dark:border-[#253247] dark:bg-[#0B1220]">
+              <p title={shareUrl} className="min-w-0 flex-1 truncate font-mono text-xs text-slate-500 dark:text-slate-400">
                 {shareUrl}
               </p>
               <button
                 type="button"
                 onClick={() => void copyBusinessLink()}
-                className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-[#172A46]"
               >
                 {shareFeedback === "Business link copied." ? (
-                  <Check size={15} aria-hidden="true" />
+                  <Check size={14} className="text-green-600 dark:text-green-400" aria-hidden="true" />
                 ) : (
-                  <Copy size={15} aria-hidden="true" />
+                  <Copy size={14} aria-hidden="true" />
                 )}
                 Copy
               </button>
@@ -450,7 +514,7 @@ export default function UserSettingsPage() {
             <button
               type="button"
               onClick={downloadA4QrSheet}
-              className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
             >
               <Download size={16} aria-hidden="true" />
               Download A4 QR sheet

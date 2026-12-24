@@ -1827,7 +1827,7 @@ export default function ChatPage() {
       behavior: "smooth",
       block: "end",
     });
-  }, [messages]);
+  }, [messages, isSelectedMemberTyping]);
 
 
   // =========================================
@@ -2559,6 +2559,30 @@ export default function ChatPage() {
                     );
 
                   })}
+
+                  {isSelectedMemberTyping && selectedMember && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      aria-label={`${selectedMember.business_name} is typing`}
+                      className="flex justify-start"
+                    >
+                      <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-tl-sm bg-white px-4 py-3.5 shadow-sm ring-1 ring-slate-200/70 dark:bg-[#111C2E] dark:ring-[#253247]">
+                        <span
+                          className="h-2 w-2 animate-bounce rounded-full bg-blue-500 dark:bg-blue-400 [animation-delay:0ms]"
+                          aria-hidden="true"
+                        />
+                        <span
+                          className="h-2 w-2 animate-bounce rounded-full bg-blue-500 dark:bg-blue-400 [animation-delay:150ms]"
+                          aria-hidden="true"
+                        />
+                        <span
+                          className="h-2 w-2 animate-bounce rounded-full bg-blue-500 dark:bg-blue-400 [animation-delay:300ms]"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div ref={messagesEndRef} />
 
