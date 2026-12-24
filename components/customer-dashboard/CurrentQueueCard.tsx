@@ -409,6 +409,23 @@ export default function CurrentQueueCard({
             setRequestStatuses(nextStatuses);
             setApprovalDialogOpen(false);
             showVerificationFeedback(row.status);
+            if (row.status === "approved") {
+              void postQueueServiceApproval({
+                action: "owner_served_notify",
+                queueId: row.queue_id,
+              })
+                .then(() => {
+                  window.dispatchEvent(
+                    new Event("buzaid:unread-messages-changed"),
+                  );
+                })
+                .catch((notifyError: unknown) => {
+                  console.error(
+                    "Could not send served confirmation message:",
+                    notifyError,
+                  );
+                });
+            }
           }
           refresh();
         },

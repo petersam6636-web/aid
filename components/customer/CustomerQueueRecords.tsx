@@ -321,11 +321,16 @@ export default function CustomerQueueRecords({
 
       const cancelledAt = result.cancelledAt;
       const cancelledQueue = queueToCancel;
+      const messageSent =
+        "messageSent" in result && result.messageSent === true;
       setCancelDialogVisible(false);
       setCancellingQueueId(cancelledQueue.id);
       setCancelSuccess(
-        `Your queue at ${cancelledQueue.project?.business_name ?? "the business"} was cancelled.`,
+        messageSent
+          ? `Your queue at ${cancelledQueue.project?.business_name ?? "the business"} was cancelled and a message was sent to the business.`
+          : `Your queue at ${cancelledQueue.project?.business_name ?? "the business"} was cancelled.`,
       );
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
       window.setTimeout(() => {
         setRecords((current) =>
           current.map((record) =>

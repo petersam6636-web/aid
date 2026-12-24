@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { postQueueServiceApproval } from "@/lib/queue/approval";
 
 export default function QRCodeServeForm({
   projectId,
@@ -38,6 +39,18 @@ export default function QRCodeServeForm({
       if (serveError) throw serveError;
       if (!queueId) throw new Error("The queue entry could not be served.");
 
+      await postQueueServiceApproval({
+        action: "qr_serve_notify",
+        queueId,
+        projectId,
+        customerName,
+        pin,
+        queueCode,
+      }).catch((notifyError: unknown) => {
+        console.error("Could not send QR served chat message:", notifyError);
+      });
+
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
       setConfirmationOpen(false);
       setServed(true);
       window.setTimeout(() => router.replace("/home"), 1_600);

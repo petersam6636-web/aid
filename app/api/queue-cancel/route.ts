@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { verifyQueuePin } from "@/lib/queue/verify-pin";
+import {
+  getQueueMessageContext,
+  getSafeAdminClient,
+  sendQueueChatMessage,
+} from "@/lib/queue/send-queue-message";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,10 +59,18 @@ export async function POST(request: Request) {
     return jsonError("Sign in to continue.", 401);
   }
 
+  const origin = (() => {
+    try {
+      return new URL(request.url).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+
   try {
     const { data: queue, error: queueError } = await supabase
       .from("service_queues")
-      .select("id,user_id,project_id,name,queue_code,pin_hash,served,cancelled")
+      .select("id,user_id,project_id,service_id,name,queue_code,pin_hash,served,cancelled")
       .eq("id", queueId)
       .eq("user_id", user.id)
       .eq("project_id", projectId)
@@ -91,10 +104,40 @@ export async function POST(request: Request) {
       return jsonError("This queue entry is no longer active.", 409);
     }
 
+    let messageSent = false;
+    let conversationId: string | null = null;
+    try {
+      const db = getSafeAdminClient() ?? supabase;
+      const context = await getQueueMessageContext(
+        db,
+        queue.project_id,
+        queue.service_id,
+      );
+      if (context.ownerId) {
+        const messageText = `Hello, I have cancelled my queue request for ${context.serviceName} (code: ${queue.queue_code}) and will not be able to come. Sorry for the inconvenience.`;
+        const result = await sendQueueChatMessage({
+          db,
+          senderId: user.id,
+          recipientId: context.ownerId,
+          projectId: queue.project_id,
+          content: messageText,
+          dedupeToken: `code: ${queue.queue_code}`,
+          pushTitle: `Queue cancelled · ${queue.name}`,
+          origin,
+        });
+        messageSent = result.sent;
+        conversationId = result.conversationId;
+      }
+    } catch (messageError) {
+      console.error("Could not send queue cancellation message:", messageError);
+    }
+
     return NextResponse.json({
       status: "cancelled",
       queueId: updatedQueue.id,
       cancelledAt,
+      messageSent,
+      ...(conversationId ? { conversationId } : {}),
     });
   } catch (error) {
     console.error("Queue cancellation API failed:", error);

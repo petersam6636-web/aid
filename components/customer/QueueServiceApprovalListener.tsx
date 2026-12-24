@@ -211,6 +211,9 @@ export default function QueueServiceApprovalListener() {
         previous.filter((item) => item.request.id !== prompt.request.id),
       );
       window.dispatchEvent(new Event("buzaid:queue-records-updated"));
+      if (approve) {
+        window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+      }
       setCompletionMessage(
         approve
           ? "Verification successful. Service approved and marked as served."

@@ -15,6 +15,18 @@ type QueueApprovalPayload =
       pin: string;
       queueCode: string;
       projectId?: string;
+    }
+  | {
+      action: "qr_serve_notify";
+      queueId: string;
+      projectId: string;
+      customerName: string;
+      pin: string;
+      queueCode: string;
+    }
+  | {
+      action: "owner_served_notify";
+      queueId: string;
     };
 
 export type QueueApprovalResponse = {
@@ -23,6 +35,8 @@ export type QueueApprovalResponse = {
   projectId?: string;
   userId?: string;
   queueCode?: string;
+  messageSent?: boolean;
+  conversationId?: string;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,6 +77,12 @@ export async function postQueueServiceApproval(
       : {}),
     ...(typeof responseBody.queueCode === "string"
       ? { queueCode: responseBody.queueCode }
+      : {}),
+    ...(typeof responseBody.messageSent === "boolean"
+      ? { messageSent: responseBody.messageSent }
+      : {}),
+    ...(typeof responseBody.conversationId === "string"
+      ? { conversationId: responseBody.conversationId }
       : {}),
   };
 }

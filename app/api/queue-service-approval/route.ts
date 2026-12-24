@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { verifyQueuePin } from "@/lib/queue/verify-pin";
+import {
+  getQueueMessageContext,
+  getSafeAdminClient,
+  sendQueueChatMessage,
+} from "@/lib/queue/send-queue-message";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -18,6 +23,14 @@ function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
+function buildServedMessage(
+  serviceName: string,
+  businessName: string,
+  queueCode: string,
+): string {
+  return `You have been successfully served for ${serviceName} (code: ${queueCode}). Thank you for visiting ${businessName}!`;
+}
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -29,7 +42,91 @@ export async function POST(request: Request) {
     return jsonError("A valid queue action is required.", 400);
   }
 
+  const action = body.action;
+  const origin = (() => {
+    try {
+      return new URL(request.url).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+
   const supabase = await createClient();
+
+  // QR verification does not require a business account sign-in.
+  // Strictly verify name, PIN, queue code, served=true, and userMode="phone" before notifying.
+  if (action === "qr_serve_notify") {
+    const queueId = readText(body.queueId);
+    const projectId = readText(body.projectId);
+    const customerName = readText(body.customerName);
+    const pin = readText(body.pin);
+    const queueCode = readText(body.queueCode);
+    if (!queueId || !projectId || !customerName || !pin || !queueCode) {
+      return jsonError("Queue verification details are incomplete.", 400);
+    }
+    if (!/^\d{6}$/.test(pin) || !/^\d{6}$/.test(queueCode)) {
+      return jsonError("PIN and queue code must be 6 digits.", 400);
+    }
+
+    const adminClient = getSafeAdminClient();
+    const db = adminClient ?? supabase;
+    try {
+      const { data: queue, error: queueError } = await db
+        .from("service_queues")
+        .select("id,user_id,name,project_id,service_id,queue_code,pin_hash,userMode,served,cancelled")
+        .eq("id", queueId)
+        .eq("project_id", projectId)
+        .maybeSingle();
+      if (queueError) throw queueError;
+      if (!queue || !queue.served || queue.cancelled) {
+        return jsonError("This served queue entry could not be verified.", 404);
+      }
+      if (queue.userMode !== "phone" || !queue.user_id) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
+      }
+      if (
+        queue.queue_code !== queueCode ||
+        normalizeName(queue.name) !== normalizeName(customerName) ||
+        !(await verifyQueuePin(pin, queue.pin_hash))
+      ) {
+        return jsonError("The name, PIN or queue code does not match.", 403);
+      }
+
+      const context = await getQueueMessageContext(
+        db,
+        queue.project_id,
+        queue.service_id,
+      );
+      if (!context.ownerId) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
+      }
+
+      const result = await sendQueueChatMessage({
+        db,
+        senderId: context.ownerId,
+        recipientId: queue.user_id,
+        projectId: queue.project_id,
+        content: buildServedMessage(
+          context.serviceName,
+          context.businessName,
+          queue.queue_code,
+        ),
+        dedupeToken: `code: ${queue.queue_code}`,
+        pushTitle: `${context.businessName} · Service completed`,
+        origin,
+      });
+
+      return NextResponse.json({
+        status: "notified",
+        messageSent: result.sent,
+        ...(result.conversationId ? { conversationId: result.conversationId } : {}),
+      });
+    } catch (qrNotifyError) {
+      console.error("Could not send QR served notification message:", qrNotifyError);
+      return NextResponse.json({ status: "skipped", messageSent: false });
+    }
+  }
+
   const {
     data: { user },
     error: authError,
@@ -39,8 +136,6 @@ export async function POST(request: Request) {
   }
 
   try {
-    const action = body.action;
-
     if (action === "request") {
       const queueId = readText(body.queueId);
       if (!queueId) return jsonError("Queue entry is required.", 400);
@@ -138,7 +233,7 @@ export async function POST(request: Request) {
 
       const { data: serviceRequest, error: requestError } = await supabase
         .from("queue_service_requests")
-        .select("id,queue_id,project_id,customer_id,status")
+        .select("id,queue_id,project_id,customer_id,owner_id,status")
         .eq("id", requestId)
         .maybeSingle();
       if (requestError) throw requestError;
@@ -148,6 +243,15 @@ export async function POST(request: Request) {
       if (serviceRequest.status !== "pending") {
         return jsonError("This service request has already been answered.", 409);
       }
+
+      let approvedQueue: {
+        id: string;
+        project_id: string;
+        service_id: string;
+        queue_code: string;
+        userMode: string;
+        user_id: string | null;
+      } | null = null;
 
       if (body.approve) {
         const customerName = readText(body.customerName);
@@ -162,7 +266,7 @@ export async function POST(request: Request) {
 
         const { data: queue, error: queueError } = await supabase
           .from("service_queues")
-          .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
+          .select("id,user_id,name,project_id,service_id,queue_code,pin_hash,userMode,served,cancelled")
           .eq("id", serviceRequest.queue_id)
           .maybeSingle();
         if (queueError) throw queueError;
@@ -179,6 +283,7 @@ export async function POST(request: Request) {
         ) {
           return jsonError("The name, PIN or queue code does not match.", 403);
         }
+        approvedQueue = queue;
       }
 
       const { error: completeError } = await supabase.rpc(
@@ -191,8 +296,103 @@ export async function POST(request: Request) {
       );
       if (completeError) throw completeError;
 
+      let messageSent = false;
+      let conversationId: string | null = null;
+      if (
+        body.approve &&
+        approvedQueue &&
+        approvedQueue.userMode === "phone" &&
+        approvedQueue.user_id
+      ) {
+        const adminClient = getSafeAdminClient();
+        if (adminClient) {
+          try {
+            const context = await getQueueMessageContext(
+              adminClient,
+              approvedQueue.project_id,
+              approvedQueue.service_id,
+            );
+            const senderId = context.ownerId ?? serviceRequest.owner_id;
+            const result = await sendQueueChatMessage({
+              db: adminClient,
+              senderId,
+              recipientId: approvedQueue.user_id,
+              projectId: approvedQueue.project_id,
+              content: buildServedMessage(
+                context.serviceName,
+                context.businessName,
+                approvedQueue.queue_code,
+              ),
+              dedupeToken: `code: ${approvedQueue.queue_code}`,
+              pushTitle: `${context.businessName} · Service completed`,
+              origin,
+            });
+            messageSent = result.sent;
+            conversationId = result.conversationId;
+          } catch (messageError) {
+            console.error(
+              "Could not send approval served confirmation message:",
+              messageError,
+            );
+          }
+        }
+      }
+
       return NextResponse.json({
         status: body.approve ? "approved" : "declined",
+        messageSent,
+        ...(conversationId ? { conversationId } : {}),
+      });
+    }
+
+    // Authenticated business owner fallback for approved phone queues
+    // (guarantees served message delivery even without SUPABASE_SERVICE_ROLE_KEY).
+    if (action === "owner_served_notify") {
+      const queueId = readText(body.queueId);
+      if (!queueId) return jsonError("Queue entry is required.", 400);
+
+      const db = getSafeAdminClient() ?? supabase;
+      const { data: queue, error: queueError } = await db
+        .from("service_queues")
+        .select("id,user_id,project_id,service_id,queue_code,userMode,served,cancelled")
+        .eq("id", queueId)
+        .maybeSingle();
+      if (queueError) throw queueError;
+      if (!queue || !queue.served || queue.cancelled) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
+      }
+      if (queue.userMode !== "phone" || !queue.user_id) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
+      }
+
+      const context = await getQueueMessageContext(
+        db,
+        queue.project_id,
+        queue.service_id,
+      );
+      if (context.ownerId !== user.id) {
+        return jsonError("You cannot manage this queue.", 403);
+      }
+
+      const result = await sendQueueChatMessage({
+        db,
+        senderId: user.id,
+        recipientId: queue.user_id,
+        projectId: queue.project_id,
+        content: buildServedMessage(
+          context.serviceName,
+          context.businessName,
+          queue.queue_code,
+        ),
+        dedupeToken: `code: ${queue.queue_code}`,
+        pushTitle: `${context.businessName} · Service completed`,
+        origin,
+      });
+
+      return NextResponse.json({
+        status: "notified",
+        messageSent: result.sent,
+        ...(result.conversationId ? { conversationId: result.conversationId } : {}),
       });
     }
 
