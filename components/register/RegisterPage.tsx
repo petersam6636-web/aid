@@ -7,7 +7,6 @@ import { createClient } from "@/lib/supabase/client";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import { Loader2 } from "lucide-react";
 import { useApp } from "@/lib/useApp";
-import AuthCaptcha from "./AuthCaptcha";
 
 type Role = "customer" | "user" | "admin";
 
@@ -29,9 +28,6 @@ function getAuthErrorHint(message: string) {
   if (/confirmation email|sending email|smtp/i.test(message)) {
     return "Check Supabase Dashboard > Authentication > SMTP Settings. Verify your SMTP credentials, sender address/domain, and provider delivery logs or rate limits.";
   }
-  if (/captcha/i.test(message)) {
-    return "Check that CAPTCHA protection is enabled in Supabase Auth and configured with the matching Turnstile secret.";
-  }
   return "";
 }
 
@@ -43,15 +39,10 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [captchaError, setCaptchaError] = useState("");
-  const [useEmailCaptcha, setUseEmailCaptcha] = useState(false);
   const authPanelRef = useRef<HTMLElement>(null);
-  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -184,15 +175,6 @@ export default function RegisterPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (!siteKey) {
-      setError("Account protection is not configured. Please contact support.");
-      return;
-    }
-    if (!useEmailCaptcha || !captchaToken) {
-      setError("Complete the security check before continuing.");
-      return;
-    }
-
     setLoading(true);
     setError("");
     setMessage("");
@@ -205,7 +187,6 @@ export default function RegisterPage() {
           await supabase.auth.signInWithPassword({
             email: email.trim(),
             password,
-            options: { captchaToken },
           });
 
         if (error) throw error;
@@ -228,7 +209,6 @@ export default function RegisterPage() {
             email: email.trim(),
             password,
             options: {
-              captchaToken,
               emailRedirectTo: getAuthCallbackUrl(),
             },
           });
@@ -251,8 +231,6 @@ export default function RegisterPage() {
       setError(getAuthErrorMessage(err));
     } finally {
       setLoading(false);
-      setCaptchaToken(null);
-      setCaptchaWidgetKey((key) => key + 1);
     }
   }
 
@@ -326,73 +304,6 @@ export default function RegisterPage() {
               </div>
             )}
 
-            <div className="space-y-2">
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-700 dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={useEmailCaptcha}
-                  onChange={(event) => {
-                    const enabled = event.target.checked;
-                    setUseEmailCaptcha(enabled);
-                    setCaptchaToken(null);
-                    setCaptchaError("");
-                    setError("");
-                    if (enabled) {
-                      setCaptchaWidgetKey((key) => key + 1);
-                    }
-                  }}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
-                />
-                <span>Show the security check for email and password</span>
-              </label>
-
-              {useEmailCaptcha && (
-                <>
-                  {siteKey ? (
-                    <AuthCaptcha
-                      siteKey={siteKey}
-                      widgetKey={captchaWidgetKey}
-                      onSuccess={(token) => {
-                        setCaptchaToken(token);
-                        setCaptchaError("");
-                        setError("");
-                      }}
-                      onExpire={() => {
-                        setCaptchaToken(null);
-                        setCaptchaError("Verification expired. Please complete it again.");
-                      }}
-                      onError={() => {
-                        setCaptchaToken(null);
-                        setCaptchaError("Security verification could not load. Check your connection and try again.");
-                      }}
-                    />
-                  ) : (
-                    <p className="text-sm text-red-600 dark:text-red-400">
-                      Account protection is not configured. Please contact support.
-                    </p>
-                  )}
-                  {captchaError && (
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <p className="text-sm text-red-600 dark:text-red-400" role="status">
-                        {captchaError}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCaptchaToken(null);
-                          setCaptchaError("");
-                          setCaptchaWidgetKey((key) => key + 1);
-                        }}
-                        className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
-                      >
-                        Retry verification
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
             {error && (
               <div
                 className="space-y-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
@@ -415,12 +326,7 @@ export default function RegisterPage() {
 
             <button
               type="submit"
-              disabled={
-                loading ||
-                !siteKey ||
-                !useEmailCaptcha ||
-                !captchaToken
-              }
+              disabled={loading}
               className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#101827]"
             >
               {loading ? (
@@ -466,10 +372,6 @@ export default function RegisterPage() {
               setIsLogin((current) => !current);
               setError("");
               setMessage("");
-              setCaptchaToken(null);
-              setCaptchaError("");
-              setUseEmailCaptcha(false);
-              setCaptchaWidgetKey((key) => key + 1);
             }}
             className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
           >

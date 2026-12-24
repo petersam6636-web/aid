@@ -229,6 +229,59 @@ export default function UserSettingsPage() {
     }
   };
 
+  useEffect(() => {
+    const sectionIds = navSections.map((section) => section.id);
+    const elements = sectionIds
+      .map((id) => document.getElementById(id))
+      .filter((element): element is HTMLElement => Boolean(element));
+    if (elements.length === 0) return;
+
+    let frameId: number | null = null;
+    const updateActiveFromScroll = () => {
+      const scrollPosition = window.scrollY;
+      const maxScroll =
+        document.documentElement.scrollHeight - window.innerHeight;
+
+      if (maxScroll > 0 && scrollPosition >= maxScroll - 24) {
+        setActiveSection(sectionIds[sectionIds.length - 1]);
+        return;
+      }
+
+      const activationLine = 140;
+      let nextActive: string = sectionIds[0];
+      for (const element of elements) {
+        const top = element.getBoundingClientRect().top;
+        if (top <= activationLine) {
+          nextActive = element.id;
+        }
+      }
+      setActiveSection(nextActive);
+    };
+
+    const scheduleUpdate = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        updateActiveFromScroll();
+      });
+    };
+
+    const observer = new IntersectionObserver(scheduleUpdate, {
+      rootMargin: "-15% 0px -60% 0px",
+      threshold: [0, 0.25, 0.5, 0.75, 1],
+    });
+    elements.forEach((element) => observer.observe(element));
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+    };
+  }, []);
+
   const jumpToSection = (sectionId: string) => {
     setActiveSection(sectionId);
     const element = document.getElementById(sectionId);
