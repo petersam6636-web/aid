@@ -7,12 +7,13 @@ import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Layers3,
   MapPin,
   Sparkles,
   Store,
   Tag,
-  Clock3,
-  Layers3,
 } from "lucide-react";
 import type { Database } from "@/types";
 import { useApp } from "@/lib/useApp";
@@ -400,236 +401,232 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
   };
 
   const subServices = useMemo(
-    () => currentSlide.subServices.slice(0, 3),
+    () => currentSlide.subServices.slice(0, 2),
     [currentSlide]
   );
 
+  const goPrev = () => {
+    setActiveIndex((current) => (current - 1 + slides.length) % slides.length);
+  };
+
+  const goNext = () => {
+    setActiveIndex((current) => (current + 1) % slides.length);
+  };
+
   return (
-    <section className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8 lg:py-6">
+    <section className="mx-auto w-full max-w-6xl px-4 pb-2 pt-4 sm:px-6 sm:pt-6 lg:px-8">
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate min-h-[470px] overflow-hidden rounded-[28px] border border-blue-300/70 bg-gradient-to-br from-blue-100 via-blue-50 to-white shadow-[0_25px_80px_-30px_rgba(37,99,235,0.24)] transition-colors dark:border-blue-500/30 dark:bg-[#0B1220] dark:shadow-[0_25px_80px_-30px_rgba(0,0,0,0.65)] sm:rounded-[36px] lg:min-h-[420px]"
+        className="group relative isolate h-[380px] overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-sm transition-colors dark:border-[#253247] dark:bg-[#0B1220] dark:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.6)] sm:h-[400px] lg:h-[410px]"
       >
         {/* Background image */}
-        <div
-          key={currentSlide.id}
-          className="absolute inset-0 bg-cover bg-center transition-all duration-1000"
-          style={{
-            backgroundImage: currentSlide.imageUrl
-              ? `url("${currentSlide.imageUrl}")`
-              : undefined,
-          }}
-        />
-
-        {/* Background fallback decoration */}
-        {!currentSlide.imageUrl && (
-          <div className="absolute inset-0 overflow-hidden bg-gradient-to-br from-blue-100 via-blue-50 to-sky-100 dark:from-[#123D70] dark:via-[#0D2850] dark:to-[#07152B]">
-            <div className="absolute -right-20 -top-28 h-[400px] w-[400px] rounded-full bg-blue-500/30 blur-[100px] dark:bg-blue-500/30" />
-            <div className="absolute -bottom-40 right-1/4 h-[400px] w-[400px] rounded-full bg-sky-400/30 blur-[100px] dark:bg-cyan-500/15" />
+        {currentSlide.imageUrl ? (
+          <div
+            key={currentSlide.id}
+            className="absolute inset-0 bg-cover bg-center transition-all duration-700"
+            style={{
+              backgroundImage: `url("${currentSlide.imageUrl}")`,
+            }}
+          />
+        ) : (
+          <div className="absolute inset-0 overflow-hidden bg-gradient-to-br from-white via-[#F8FAFC] to-blue-50/80 dark:from-[#0B1220] dark:via-[#0F1B30] dark:to-[#111C2E]">
+            <div className="absolute -right-24 -top-24 h-80 w-80 rounded-full bg-blue-500/12 blur-3xl dark:bg-blue-600/20" />
+            <div className="absolute -bottom-24 left-1/3 h-72 w-72 rounded-full bg-sky-400/10 blur-3xl dark:bg-blue-500/12" />
           </div>
         )}
 
-        {/* Image overlays */}
-        <div className="absolute inset-0 bg-gradient-to-r from-blue-50/90 via-blue-50/80 to-blue-100/55 dark:from-[#06152A]/95 dark:via-[#0B2450]/85 dark:to-[#06152A]/55" />
-        <div className="absolute inset-0 bg-gradient-to-t from-blue-100/60 via-transparent to-blue-50/10 dark:from-[#06152A]/80 dark:via-transparent dark:to-[#06152A]/10" />
+        {/* High-contrast directional scrim for both image and fallback states */}
+        <div
+          className={
+            currentSlide.imageUrl
+              ? "absolute inset-0 bg-gradient-to-r from-white/95 via-white/85 to-white/40 dark:from-[#0B1220]/95 dark:via-[#0B1220]/82 dark:to-[#0B1220]/45"
+              : "absolute inset-0 bg-gradient-to-r from-white/60 via-transparent to-transparent dark:from-[#0B1220]/50 dark:via-transparent dark:to-transparent"
+          }
+        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-white/90 to-transparent dark:from-[#0B1220]/90 dark:to-transparent" />
 
-        {/* Decorative elements */}
-        <div className="pointer-events-none absolute -right-20 -top-24 h-96 w-96 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
-        <div className="pointer-events-none absolute -right-5 -top-9 h-80 w-80 rounded-full border border-blue-700/15 dark:border-blue-200/15" />
+        {/* Subtle geometric accent */}
+        <div className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full border border-blue-600/10 dark:border-blue-400/10" />
 
-        <div className="relative z-10 flex min-h-[470px] flex-col justify-between p-5 sm:p-8 lg:min-h-[420px] lg:p-8">
-
-          {/* Top information */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-300 bg-blue-100/90 px-3.5 py-2 text-blue-950 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/50 dark:text-blue-50">
-              <Sparkles size={14} className="text-blue-600 dark:text-blue-300" />
-              <span className="text-[10px] font-bold uppercase tracking-[0.17em] sm:text-xs">
+        {/* Content wrapper strictly bounded inside hero height */}
+        <div className="relative z-10 flex h-full flex-col justify-between p-5 sm:p-7 lg:p-8">
+          {/* Top bar */}
+          <div className="flex shrink-0 items-center justify-between gap-3">
+            <div className="inline-flex max-w-[70%] items-center gap-1.5 rounded-full border border-blue-200/80 bg-blue-50/90 px-3 py-1 text-blue-700 backdrop-blur-sm dark:border-blue-500/25 dark:bg-blue-500/10 dark:text-blue-300">
+              <Sparkles size={13} className="shrink-0" aria-hidden="true" />
+              <span className="truncate text-[11px] font-semibold uppercase tracking-wider">
                 {currentSlide.category}
               </span>
             </div>
 
-            <div className="hidden items-center gap-2 rounded-full border border-blue-200 bg-blue-50/90 px-4 py-2 text-blue-900 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/40 dark:text-blue-100 sm:flex">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600 dark:bg-blue-400" />
-              <span className="text-xs font-medium">
-                Discover with Buzaid
-              </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {loading && (
+                <span className="hidden items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:inline-flex">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+                  Updating
+                </span>
+              )}
+              {slides.length > 1 && (
+                <div className="flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/85 p-1 backdrop-blur-sm dark:border-[#253247] dark:bg-[#111C2E]/85">
+                  <button
+                    type="button"
+                    onClick={goPrev}
+                    aria-label="Previous slide"
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <span className="min-w-[40px] text-center text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                    {String(activeIndex + 1).padStart(2, "0")}/{String(slides.length).padStart(2, "0")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    aria-label="Next slide"
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Main content */}
+          {/* Main grid content */}
           <div
             key={currentSlide.id + "-content"}
-            className="hero-enter grid items-center gap-8 py-8 sm:py-14 lg:grid-cols-[1fr_0.75fr] lg:gap-10 lg:py-4"
+            className="hero-enter my-auto grid min-h-0 items-center gap-6 py-3 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-8"
           >
-            <div className="max-w-2xl">
-              <div className="mb-5 flex items-center gap-2 text-blue-700 dark:text-blue-300">
-                <span className="h-px w-8 bg-blue-600 dark:bg-blue-400" />
-                <span className="text-xs font-semibold uppercase tracking-[0.2em]">
-                  {currentSlide.isFallback
-                    ? "Your local marketplace"
-                    : "Featured discovery"}
-                </span>
-              </div>
-
-              <h1 className="max-w-2xl text-4xl font-black leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[52px] xl:text-[58px]">
+            {/* Left column */}
+            <div className="min-w-0">
+              <h1 className="line-clamp-2 text-2xl font-bold leading-[1.12] tracking-tight text-slate-900 dark:text-white sm:text-4xl lg:text-[40px]">
                 {currentSlide.title}
               </h1>
 
-              <p className="mt-5 max-w-xl text-sm leading-7 text-slate-600 dark:text-slate-300 sm:text-base lg:text-base">
+              <p className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-300 sm:text-[15px]">
                 {currentSlide.description}
               </p>
 
-              <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-slate-600 dark:text-slate-300 sm:text-sm">
-                <div className="flex items-center gap-2">
-                  <MapPin size={15} className="text-blue-600 dark:text-blue-400" />
-                  <span>{currentSlide.location}</span>
-                </div>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-600 dark:text-slate-300 sm:text-[13px]">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <MapPin size={14} className="shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                  <span className="truncate">{currentSlide.location}</span>
+                </span>
 
                 {!currentSlide.isFallback && (
-                  <div className="flex items-center gap-2">
-                    <Tag size={15} className="text-blue-600 dark:text-blue-400" />
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                    <Tag size={14} className="shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                     <span>{formatPrice(currentSlide.price)}</span>
-                  </div>
+                  </span>
                 )}
               </div>
 
-              <div className="mt-9 flex flex-wrap items-center gap-3 lg:mt-6">
+              <div className="mt-5 flex flex-wrap items-center gap-3">
                 <button
+                  type="button"
                   onClick={handleExplore}
-                  className="inline-flex items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition-all duration-300 hover:-translate-y-1 hover:bg-blue-700 active:scale-95 dark:shadow-blue-900/30 dark:hover:bg-blue-500"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-md shadow-blue-600/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0B1220]"
                 >
-                  {currentSlide.isFallback
-                    ? "Explore services"
-                    : "Explore service"}
-                  <ArrowUpRight size={18} />
+                  {currentSlide.isFallback ? "Explore services" : "Explore service"}
+                  <ArrowUpRight size={16} aria-hidden="true" />
                 </button>
 
-                <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-3 text-sm text-blue-900 backdrop-blur-md dark:border-blue-200/20 dark:bg-blue-950/40 dark:text-blue-100">
-                  <Sparkles size={16} className="text-blue-600 dark:text-blue-300" />
-                  <span>Discover something new</span>
-                </div>
+                <span className="inline-flex items-center gap-1.5 truncate text-xs font-medium text-slate-600 dark:text-slate-300 lg:hidden">
+                  <Store size={14} className="shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                  <span className="truncate">{currentSlide.businessName}</span>
+                </span>
               </div>
             </div>
 
-            {/* Business information card */}
-            <div className="hidden lg:flex justify-end">
-              <div className="w-full max-w-[340px] rounded-[26px] border border-blue-200 bg-blue-50/90 p-5 shadow-xl shadow-blue-950/10 backdrop-blur-xl dark:border-blue-200/20 dark:bg-blue-950/55 dark:shadow-2xl lg:p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-slate-600 dark:text-white/70">
-                    <Store size={16} />
-                    <span className="text-xs font-semibold uppercase tracking-wider">
-                      Business spotlight
-                    </span>
-                  </div>
-
-                  <Sparkles size={17} className="text-blue-600 dark:text-blue-300" />
-                </div>
-
-                <div className="mt-7 flex items-center gap-3 lg:mt-4">
+            {/* Right business spotlight card (desktop only, compact & bounded) */}
+            <div className="hidden lg:block">
+              <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-lg shadow-slate-900/5 backdrop-blur-md dark:border-[#253247] dark:bg-[#111C2E]/92 dark:shadow-2xl dark:shadow-black/40">
+                <div className="flex items-center gap-3">
                   {currentSlide.businessLogo ? (
                     <Image
                       src={currentSlide.businessLogo}
                       alt={currentSlide.businessName}
-                      width={56}
-                      height={56}
+                      width={44}
+                      height={44}
                       unoptimized
-                      className="h-14 w-14 rounded-2xl object-cover border border-white/20 bg-white/10"
+                      className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 object-cover dark:border-[#253247]"
                     />
                   ) : (
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-300">
-                      <Store size={26} />
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                      <Store size={20} aria-hidden="true" />
                     </div>
                   )}
 
-                  <div className="min-w-0">
-                    <p className="truncate font-bold text-slate-950 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
                       {currentSlide.businessName}
                     </p>
-                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                       {currentSlide.location}
                     </p>
                   </div>
                 </div>
 
-                <div className="my-6 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
+                <div className="my-3.5 h-px bg-slate-100 dark:bg-[#253247]" />
 
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Starting price
                   </span>
-                  <span className="text-lg font-extrabold text-slate-950 dark:text-white">
+                  <span className="text-base font-bold tabular-nums text-slate-900 dark:text-white">
                     {formatPrice(currentSlide.price)}
                   </span>
                 </div>
 
                 {subServices.length > 0 && (
-                  <>
-                    <div className="my-5 h-px bg-blue-100 dark:bg-white/15 lg:my-4" />
-
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-                      <Layers3 size={15} className="text-blue-600 dark:text-blue-300" />
-                      Available options
-                    </div>
-
-                    <div className="mt-3 space-y-2 lg:space-y-1.5">
-                      {subServices.map((sub) => (
-                        <div
-                          key={sub.id}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-blue-100/80 px-3 py-2.5 dark:bg-blue-900/50 lg:py-2"
-                        >
-                          <span className="truncate text-xs text-slate-700 dark:text-slate-200">
-                            {sub.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-bold text-blue-800 dark:text-white">
-                            {formatPrice(sub.price)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
+                  <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 dark:border-[#253247]">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <Layers3 size={12} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                      Options
+                    </p>
+                    {subServices.map((sub) => (
+                      <div
+                        key={sub.id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-[#0B1220]"
+                      >
+                        <span className="truncate text-xs text-slate-700 dark:text-slate-200">
+                          {sub.name}
+                        </span>
+                        <span className="shrink-0 text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+                          {formatPrice(sub.price)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
-
-                <div className="mt-6 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-200 lg:mt-4">
-                  <Clock3 size={14} />
-                  <span>Discover local services on Buzaid</span>
-                </div>
               </div>
             </div>
           </div>
 
-          {/* Bottom navigation */}
-          <div className="flex items-center justify-between gap-4 border-t border-blue-100 pt-5 dark:border-white/15">
-            <div className="flex items-center gap-2">
+          {/* Bottom slide indicators */}
+          <div className="flex shrink-0 items-center justify-between gap-4 border-t border-slate-200/70 pt-3 dark:border-[#253247]">
+            <div className="flex items-center gap-1.5">
               {slides.map((slide, index) => (
                 <button
                   key={slide.id}
+                  type="button"
                   aria-label={`Go to slide ${index + 1}`}
                   onClick={() => setActiveIndex(index)}
-                  className={`h-1.5 rounded-full transition-all duration-500 ${
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
                     activeIndex === index
-                      ? "w-10 bg-blue-600 dark:bg-blue-400"
-                      : "w-3 bg-blue-300 hover:bg-blue-500 dark:bg-blue-200/30 dark:hover:bg-blue-200/60"
+                      ? "w-8 bg-blue-600 dark:bg-blue-400"
+                      : "w-2 bg-slate-300 hover:bg-slate-400 dark:bg-slate-700 dark:hover:bg-slate-500"
                   }`}
                 />
               ))}
-
-              <span className="ml-3 hidden text-xs text-slate-500 dark:text-white/60 sm:inline">
-                {String(activeIndex + 1).padStart(2, "0")} /{" "}
-                {String(slides.length).padStart(2, "0")}
-              </span>
             </div>
-
+            <span className="hidden text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:inline">
+              Featured on Buzaid
+            </span>
           </div>
         </div>
       </div>
-
-      {loading && (
-        <div className="mt-3 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-          Discovering services...
-        </div>
-      )}
     </section>
   );
 }
