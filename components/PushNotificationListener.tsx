@@ -234,6 +234,68 @@ export default function PushNotificationListener() {
           userRole = roleRow.role;
         }
 
+        if (userRole === "user" && !announcementChannel) {
+          announcementChannel = supabase
+            .channel(`unread-announcements:${userId}`)
+            .on(
+              "postgres_changes",
+              {
+                event: "INSERT",
+                schema: "public",
+                table: "user_messages",
+                filter: `user_id=eq.${userId}`,
+              },
+              (payload) => {
+                if (!active || userRole !== "user") return;
+                const record = payload.new as Record<string, unknown>;
+                if (record.is_read === true) return;
+                const msgId = typeof record.id === "string" ? record.id : "";
+                const adminMsgId =
+                  typeof record.admin_message_id === "string"
+                    ? record.admin_message_id
+                    : "";
+                const body = previewContent(record.content, record.attachments);
+                const dedupeKey = adminMsgId
+                  ? `announcement:${adminMsgId}`
+                  : msgId
+                    ? `user_msg:${msgId}`
+                    : `announcement:${body}`;
+
+                window.dispatchEvent(
+                  new Event("buzaid:unread-messages-changed"),
+                );
+                if (isViewingConversation("announcement")) return;
+                if (hasShownNotificationKey(dedupeKey)) return;
+
+                void showBrowserNotification({
+                  title: "Buzaid Announcement",
+                  body,
+                  destination: "/user/inbox?conversationId=announcement",
+                  conversationId: "announcement",
+                  tag: adminMsgId
+                    ? `buzaid-announcement-${adminMsgId}`
+                    : msgId
+                      ? `buzaid-user-msg-${msgId}`
+                      : "buzaid-announcement",
+                  dedupeKey,
+                });
+
+                if (msgId && !relayedMessageIds.has(`um:${msgId}`)) {
+                  relayedMessageIds.add(`um:${msgId}`);
+                  triggerPushNotification({
+                    action: "self_message",
+                    source: "user_messages",
+                    messageId: msgId,
+                  });
+                }
+              },
+            )
+            .subscribe();
+        } else if (userRole !== "user" && announcementChannel) {
+          void supabase.removeChannel(announcementChannel);
+          announcementChannel = null;
+        }
+
         const conversationIds = [
           ...new Set(
             (memberRows ?? [])
@@ -300,62 +362,6 @@ export default function PushNotificationListener() {
           void setupSubscriptions(
             newConversationId ? [newConversationId] : undefined,
           );
-        },
-      )
-      .subscribe();
-
-    // Also subscribe to direct announcements (user_messages)
-    announcementChannel = supabase
-      .channel(`unread-announcements:${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "user_messages",
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const record = payload.new as Record<string, unknown>;
-          if (record.is_read === true) return;
-          const msgId = typeof record.id === "string" ? record.id : "";
-          const adminMsgId =
-            typeof record.admin_message_id === "string"
-              ? record.admin_message_id
-              : "";
-          const body = previewContent(record.content, record.attachments);
-          const inboxRoute = userRole === "user" ? "/user/inbox" : "/indox";
-          const dedupeKey = adminMsgId
-            ? `announcement:${adminMsgId}`
-            : msgId
-              ? `user_msg:${msgId}`
-              : `announcement:${body}`;
-
-          window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-          if (hasShownNotificationKey(dedupeKey)) return;
-
-          void showBrowserNotification({
-            title: "Buzaid Announcement",
-            body,
-            destination: inboxRoute,
-            conversationId: "announcement",
-            tag: adminMsgId
-              ? `buzaid-announcement-${adminMsgId}`
-              : msgId
-                ? `buzaid-user-msg-${msgId}`
-                : "buzaid-announcement",
-            dedupeKey,
-          });
-
-          if (msgId && !relayedMessageIds.has(`um:${msgId}`)) {
-            relayedMessageIds.add(`um:${msgId}`);
-            triggerPushNotification({
-              action: "self_message",
-              source: "user_messages",
-              messageId: msgId,
-            });
-          }
         },
       )
       .subscribe();

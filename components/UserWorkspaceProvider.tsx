@@ -355,47 +355,87 @@ export function UserWorkspaceProvider({
         const conversationIds = [
           ...new Set((membershipRows ?? []).map((row) => row.conversation_id)),
         ];
-        if (conversationIds.length === 0) {
-          inboxLoadedRef.current = true;
-          setInbox({
-            data: { messages: [], unreadCount: 0 },
-            status: "ready",
-            error: null,
-          });
-          return;
+
+        const [messagesResult, announcementsResult] = await Promise.all([
+          conversationIds.length > 0
+            ? client
+                .from("messages")
+                .select(
+                  "id, conversation_id, content, created_at",
+                  { count: "exact" },
+                )
+                .in("conversation_id", conversationIds)
+                .neq("sender_id", userId)
+                .or("is_read.eq.false,is_read.is.null")
+                .eq("user_deleted", false)
+                .order("created_at", { ascending: false })
+                .limit(5)
+            : Promise.resolve({ data: [], count: 0, error: null }),
+          client
+            .from("user_messages")
+            .select(
+              "id, content, attachments, created_at",
+              { count: "exact" },
+            )
+            .eq("user_id", userId)
+            .or("is_read.eq.false,is_read.is.null")
+            .order("created_at", { ascending: false })
+            .limit(5),
+        ]);
+        if (messagesResult.error) throw messagesResult.error;
+        if (announcementsResult.error) {
+          console.error(
+            "Could not load unread announcements:",
+            announcementsResult.error,
+          );
         }
 
-        const { data: unreadRows, count, error: messagesError } = await client
-          .from("messages")
-          .select(
-            "id, conversation_id, content, created_at",
-            { count: "exact" },
+        const directMessages: UnreadInboxMessage[] = (
+          messagesResult.data ?? []
+        ).flatMap((message) => {
+          const preview = message.content?.trim() ?? "";
+          if (!preview) return [];
+
+          return [{
+            id: message.id,
+            conversationId: message.conversation_id,
+            preview,
+            createdAt: message.created_at,
+          }];
+        });
+        const announcementMessages: UnreadInboxMessage[] = (
+          announcementsResult.data ?? []
+        ).flatMap((announcement) => {
+          const preview =
+            (typeof announcement.content === "string" &&
+              announcement.content.trim()) ||
+            (Array.isArray(announcement.attachments) &&
+            announcement.attachments.length > 0
+              ? "Announcement attachment"
+              : "");
+          if (!preview) return [];
+
+          return [{
+            id: `announcement-${announcement.id}`,
+            conversationId: "announcement",
+            preview,
+            createdAt: announcement.created_at,
+          }];
+        });
+
+        const messages = [...directMessages, ...announcementMessages]
+          .sort(
+            (left, right) =>
+              new Date(right.createdAt).getTime() -
+              new Date(left.createdAt).getTime(),
           )
-          .in("conversation_id", conversationIds)
-          .neq("sender_id", userId)
-          .eq("is_read", false)
-          .eq("user_deleted", false)
-          .order("created_at", { ascending: false })
-          .limit(5);
-        if (messagesError) throw messagesError;
-
-        const messages: UnreadInboxMessage[] = (unreadRows ?? []).flatMap(
-          (message) => {
-            const preview = message.content?.trim() ?? "";
-            if (!preview) return [];
-
-            return [{
-              id: message.id,
-              conversationId: message.conversation_id,
-              preview,
-              createdAt: message.created_at,
-            }];
-          },
-        );
+          .slice(0, 5);
+        const totalUnreadCount =
+          (messagesResult.count ?? 0) + (announcementsResult.count ?? 0);
 
         inboxLoadedRef.current = true;
         setInbox({
-          data: { messages, unreadCount: count ?? messages.length },
+          data: { messages, unreadCount: totalUnreadCount },
           status: "ready",
           error: null,
         });
@@ -440,6 +480,16 @@ export function UserWorkspaceProvider({
         {
           event: "*",
           schema: "public",
+          table: "user_messages",
+          filter: `user_id=eq.${userId}`,
+        },
+        refreshInbox,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
           table: "conversation_members",
           filter: `user_id=eq.${userId}`,
         },
@@ -458,12 +508,17 @@ export function UserWorkspaceProvider({
         }
       });
 
+    window.addEventListener("buzaid:unread-messages-changed", refreshInbox);
     void loadProject();
     void loadInbox();
 
     return () => {
       active = false;
       if (refreshTimeout) clearTimeout(refreshTimeout);
+      window.removeEventListener(
+        "buzaid:unread-messages-changed",
+        refreshInbox,
+      );
       void client.removeChannel(channel);
     };
   }, [getClient, loadInbox, loadProject, userId]);

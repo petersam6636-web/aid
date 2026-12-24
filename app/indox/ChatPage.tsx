@@ -798,40 +798,53 @@ export default function ChatPage() {
       )
         .then((summaries) => {
           if (summaryRequestId.current === request) {
-            if (!isCustomerInbox) {
+            if (isCustomerInbox) {
               setMessageSummaries(summaries);
               window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
               return;
             }
 
-            void supabase
-              .from("user_messages")
-              .select("id,content,attachments,is_read,created_at")
-              .eq("user_id", authData.user.id)
-              .order("created_at", { ascending: false })
-              .limit(100)
-              .then(({ data, error: announcementError }) => {
-                if (summaryRequestId.current !== request) return;
-                if (announcementError) {
-                  console.error("Could not load announcement previews:", announcementError);
-                  setMessageSummaries(summaries);
-                  window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-                  return;
-                }
-                const rows = data ?? [];
-                const latest = rows[0];
-                setMessageSummaries({
-                  ...summaries,
-                  announcement: {
-                    unreadCount: rows.filter((row) => row.is_read !== true).length,
-                    lastMessage: latest?.content?.trim()
-                      || (Array.isArray(latest?.attachments) ? "Announcement attachment" : "")
-                      || "No announcements yet",
-                    lastMessageAt: latest?.created_at ?? null,
-                  },
-                });
+            void Promise.all([
+              supabase
+                .from("user_messages")
+                .select("id,content,attachments,is_read,created_at")
+                .eq("user_id", authData.user.id)
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle(),
+              supabase
+                .from("user_messages")
+                .select("id", { count: "exact", head: true })
+                .eq("user_id", authData.user.id)
+                .or("is_read.eq.false,is_read.is.null"),
+            ]).then(([latestResult, unreadResult]) => {
+              if (summaryRequestId.current !== request) return;
+              if (latestResult.error || unreadResult.error) {
+                console.error(
+                  "Could not load announcement previews:",
+                  latestResult.error ?? unreadResult.error,
+                );
+                setMessageSummaries(summaries);
                 window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+                return;
+              }
+              const latest = latestResult.data;
+              const hasAttachment =
+                Array.isArray(latest?.attachments) &&
+                latest.attachments.length > 0;
+              setMessageSummaries({
+                ...summaries,
+                announcement: {
+                  unreadCount: unreadResult.count ?? 0,
+                  lastMessage:
+                    latest?.content?.trim() ||
+                    (hasAttachment ? "Announcement attachment" : "") ||
+                    "No announcements yet",
+                  lastMessageAt: latest?.created_at ?? null,
+                },
               });
+              window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+            });
           }
         })
         .catch((summaryError: unknown) => {
@@ -901,49 +914,107 @@ export default function ChatPage() {
   }, [currentUserId, fetchMembers, isCustomerInbox, supabase]);
 
   useEffect(() => {
-    if (!currentUserId || !isCustomerInbox) return;
+    if (!currentUserId || isCustomerInbox) return;
 
     const announcementChannel = supabase
       .channel(`chat-announcements:${currentUserId}`)
       .on(
         "postgres_changes",
         {
-          event: "INSERT",
+          event: "*",
           schema: "public",
           table: "user_messages",
           filter: `user_id=eq.${currentUserId}`,
         },
         (payload) => {
-          const row = payload.new as {
-            id?: string;
-            content?: string | null;
-            attachments?: unknown;
-            is_read?: boolean | null;
-            created_at?: string;
-          };
-          if (row?.id && !realtimeMessageIds.current.has(`ann:${row.id}`)) {
-            realtimeMessageIds.current.add(`ann:${row.id}`);
+          if (payload.eventType === "INSERT") {
+            const row = payload.new as {
+              id?: string;
+              conversation_id?: string | null;
+              content?: string | null;
+              attachments?: unknown;
+              is_read?: boolean | null;
+              created_at?: string;
+            };
+            const rowId = typeof row?.id === "string" ? row.id : "";
             const isSelected =
               selectedConversationIdRef.current === "announcement";
             const isUnread = row.is_read !== true;
-            setMessageSummaries((previous) => ({
-              ...previous,
-              announcement: {
-                unreadCount: isSelected
-                  ? 0
-                  : (previous.announcement?.unreadCount ?? 0) +
-                    (isUnread ? 1 : 0),
-                lastMessage:
-                  (typeof row.content === "string" && row.content.trim()) ||
-                  (Array.isArray(row.attachments)
-                    ? "Announcement attachment"
-                    : "") ||
-                  "New announcement",
-                lastMessageAt: row.created_at ?? new Date().toISOString(),
-              },
-            }));
+            const createdAt =
+              typeof row.created_at === "string"
+                ? row.created_at
+                : new Date().toISOString();
+            const hasAttachment =
+              Array.isArray(row.attachments) && row.attachments.length > 0;
+            const preview =
+              (typeof row.content === "string" && row.content.trim()) ||
+              (hasAttachment ? "Announcement attachment" : "") ||
+              "New announcement";
+
+            if (rowId && !realtimeMessageIds.current.has(`ann:${rowId}`)) {
+              realtimeMessageIds.current.add(`ann:${rowId}`);
+
+              if (isSelected) {
+                const liveMessage: ChatMessage = {
+                  id: rowId,
+                  conversation_id:
+                    typeof row.conversation_id === "string"
+                      ? row.conversation_id
+                      : "announcement",
+                  sender_id: "announcement",
+                  content: typeof row.content === "string" ? row.content : "",
+                  is_read: true,
+                  attachments: Array.isArray(row.attachments)
+                    ? row.attachments
+                    : null,
+                  user_deleted: false,
+                  link_deleted: false,
+                  created_at: createdAt,
+                };
+                setMessages((previous) =>
+                  previous.some((item) => item.id === rowId)
+                    ? previous
+                    : [...previous, liveMessage].sort(
+                        (left, right) =>
+                          new Date(left.created_at).getTime() -
+                          new Date(right.created_at).getTime(),
+                      ),
+                );
+                if (isUnread) {
+                  void supabase
+                    .from("user_messages")
+                    .update({ is_read: true })
+                    .eq("id", rowId)
+                    .eq("user_id", currentUserId)
+                    .then(({ error: markReadError }) => {
+                      if (markReadError) {
+                        console.error(
+                          "Could not mark announcement as read:",
+                          markReadError,
+                        );
+                      }
+                    });
+                }
+              }
+
+              setMessageSummaries((previous) => ({
+                ...previous,
+                announcement: {
+                  unreadCount: isSelected
+                    ? 0
+                    : (previous.announcement?.unreadCount ?? 0) +
+                      (isUnread ? 1 : 0),
+                  lastMessage: preview,
+                  lastMessageAt: createdAt,
+                },
+              }));
+
+              if (isUnread) {
+                void unlockChatSounds().then(playReceiveSound);
+              }
+            }
           }
-          void unlockChatSounds().then(playReceiveSound);
+
           void fetchMembers(true, true);
           window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
         },
@@ -967,9 +1038,10 @@ export default function ChatPage() {
     const query = search.trim().toLowerCase();
     return members
       .filter((member) => {
-        const summary = member.conversation_id
-          ? messageSummaries[member.conversation_id]
-          : undefined;
+        const summaryKey = member.is_announcement
+          ? "announcement"
+          : member.conversation_id;
+        const summary = summaryKey ? messageSummaries[summaryKey] : undefined;
         if (unreadOnly && (!summary || summary.unreadCount === 0)) {
           return false;
         }
@@ -993,12 +1065,14 @@ export default function ChatPage() {
         );
       })
       .sort((left, right) => {
-        const leftSummary = left.conversation_id
-          ? messageSummaries[left.conversation_id]
-          : undefined;
-        const rightSummary = right.conversation_id
-          ? messageSummaries[right.conversation_id]
-          : undefined;
+        const leftKey = left.is_announcement
+          ? "announcement"
+          : left.conversation_id;
+        const rightKey = right.is_announcement
+          ? "announcement"
+          : right.conversation_id;
+        const leftSummary = leftKey ? messageSummaries[leftKey] : undefined;
+        const rightSummary = rightKey ? messageSummaries[rightKey] : undefined;
         const leftHasUnread = (leftSummary?.unreadCount ?? 0) > 0;
         const rightHasUnread = (rightSummary?.unreadCount ?? 0) > 0;
         if (rightHasUnread !== leftHasUnread) {
@@ -1260,6 +1334,10 @@ export default function ChatPage() {
       }
 
       if (member.is_announcement) {
+        if (isCustomerInbox) {
+          setChatLoading(false);
+          return;
+        }
         const { data, error: announcementError } = await supabase
           .from("user_messages")
           .select("*")
@@ -1271,11 +1349,14 @@ export default function ChatPage() {
         const announcementMessages = (data ?? []).flatMap((row, index) => {
           if (!row || typeof row !== "object") return [];
           const record = row as Record<string, unknown>;
+          const attachments = Array.isArray(record.attachments)
+            ? record.attachments
+            : null;
           const content =
             typeof record.content === "string"
               ? record.content
               : null;
-          if (!content) return [];
+          if (!content && (!attachments || attachments.length === 0)) return [];
           const id =
             typeof record.id === "string"
               ? record.id
@@ -1284,9 +1365,6 @@ export default function ChatPage() {
             typeof record.created_at === "string"
               ? record.created_at
               : new Date().toISOString();
-          const attachments = Array.isArray(record.attachments)
-            ? record.attachments
-            : null;
           return [{
             id,
             conversation_id:
@@ -1294,7 +1372,7 @@ export default function ChatPage() {
                 ? record.conversation_id
                 : "announcement",
             sender_id: "announcement",
-            content,
+            content: content ?? "",
             is_read: typeof record.is_read === "boolean" ? record.is_read : false,
             attachments,
             user_deleted: false,
@@ -1303,6 +1381,7 @@ export default function ChatPage() {
           } satisfies ChatMessage];
         });
         setConversationId("announcement");
+        selectedConversationIdRef.current = "announcement";
         setMessages(announcementMessages);
         const unreadAnnouncementIds = (data ?? [])
           .map((row) => row as Record<string, unknown>)
@@ -1313,6 +1392,7 @@ export default function ChatPage() {
           const { error: markReadError } = await supabase
             .from("user_messages")
             .update({ is_read: true })
+            .eq("user_id", loginUserId)
             .in("id", unreadAnnouncementIds);
           if (markReadError) {
             console.error("Could not mark announcements as read:", markReadError);
@@ -1321,16 +1401,15 @@ export default function ChatPage() {
         setMessages((current) =>
           current.map((message) => ({ ...message, is_read: true })),
         );
+        const latestAnnouncement = announcementMessages.at(-1);
         setMessageSummaries((previous) => ({
           ...previous,
           announcement: {
             unreadCount: 0,
-            lastMessage:
-              announcementMessages.at(-1)
-                ? getMessagePreview(announcementMessages.at(-1)!)
-                : "No announcements yet",
-            lastMessageAt:
-              announcementMessages.at(-1)?.created_at ?? null,
+            lastMessage: latestAnnouncement
+              ? getMessagePreview(latestAnnouncement) || "Announcement attachment"
+              : "No announcements yet",
+            lastMessageAt: latestAnnouncement?.created_at ?? null,
           },
         }));
         window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
@@ -2175,8 +2254,11 @@ export default function ChatPage() {
 
               const isSelected =
                 selectedMemberUserId === member.user_id;
-              const summary = member.conversation_id
-                ? messageSummaries[member.conversation_id]
+              const summaryKey = member.is_announcement
+                ? "announcement"
+                : member.conversation_id;
+              const summary = summaryKey
+                ? messageSummaries[summaryKey]
                 : undefined;
               const unreadCount = summary?.unreadCount ?? 0;
               const hasUnread = unreadCount > 0;

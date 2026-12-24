@@ -389,10 +389,11 @@ export default function UserHeader({
         });
       }
 
+      const isBusinessHeader = inboxHref.startsWith("/user/");
       const conversationIds = [
         ...new Set((memberRows ?? []).map((member) => member.conversation_id)),
       ].sort();
-      if (conversationIds.length === 0) {
+      if (conversationIds.length === 0 && !isBusinessHeader) {
         if (active) {
           setUnreadCount(0);
           setUnreadCountError(false);
@@ -401,20 +402,40 @@ export default function UserHeader({
         return;
       }
 
-      const { count, error: countError } = await supabase
-        .from("messages")
-        .select("id", { count: "exact", head: true })
-        .in("conversation_id", conversationIds)
-        .neq("sender_id", authData.user.id)
-        .eq("is_read", false)
-        .eq(inboxHref.startsWith("/user/") ? "user_deleted" : "link_deleted", false);
-      if (countError) throw countError;
+      const [messagesCountResult, announcementsCountResult] = await Promise.all([
+        conversationIds.length > 0
+          ? supabase
+              .from("messages")
+              .select("id", { count: "exact", head: true })
+              .in("conversation_id", conversationIds)
+              .neq("sender_id", authData.user.id)
+              .or("is_read.eq.false,is_read.is.null")
+              .eq(isBusinessHeader ? "user_deleted" : "link_deleted", false)
+          : Promise.resolve({ count: 0, error: null }),
+        isBusinessHeader
+          ? supabase
+              .from("user_messages")
+              .select("id", { count: "exact", head: true })
+              .eq("user_id", authData.user.id)
+              .or("is_read.eq.false,is_read.is.null")
+          : Promise.resolve({ count: 0, error: null }),
+      ]);
+      if (messagesCountResult.error) throw messagesCountResult.error;
+      if (announcementsCountResult.error) {
+        console.error(
+          "Could not load unread announcement count:",
+          announcementsCountResult.error,
+        );
+      }
       if (active) {
-        setUnreadCount(count ?? 0);
+        setUnreadCount(
+          (messagesCountResult.count ?? 0) +
+            (announcementsCountResult.count ?? 0),
+        );
         setUnreadCountError(false);
       }
 
-      const subscriptionKey = conversationIds.join(",");
+      const subscriptionKey = `${conversationIds.join(",")}|ann:${isBusinessHeader ? "1" : "0"}`;
       if (channel && subscribedConversationIds !== subscriptionKey) {
         removeChannel();
       }
@@ -422,6 +443,12 @@ export default function UserHeader({
       if (!channel) {
         channel = supabase.channel(`unread-messages:${authData.user.id}`);
         subscribedConversationIds = subscriptionKey;
+        const onRealtimeChange = () => {
+          void loadUnreadCount().catch((loadError: unknown) => {
+            console.error("Could not refresh the unread message count:", loadError);
+            if (active) setUnreadCountError(true);
+          });
+        };
         for (const conversationId of conversationIds) {
           channel.on(
             "postgres_changes",
@@ -431,12 +458,19 @@ export default function UserHeader({
               table: "messages",
               filter: `conversation_id=eq.${conversationId}`,
             },
-            () => {
-              void loadUnreadCount().catch((loadError: unknown) => {
-                console.error("Could not refresh the unread message count:", loadError);
-                if (active) setUnreadCountError(true);
-              });
+            onRealtimeChange,
+          );
+        }
+        if (isBusinessHeader) {
+          channel.on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "user_messages",
+              filter: `user_id=eq.${authData.user.id}`,
             },
+            onRealtimeChange,
           );
         }
         channel.subscribe((status) => {

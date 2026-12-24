@@ -154,27 +154,8 @@ export async function getLinkedMembers(
   if (inFlight) return inFlight;
 
   const request = loadLinkedMembers(supabase, userId).then((members) => {
-    const withAnnouncements: LinkedMember[] = [
-      {
-        user_id: "announcement",
-        project_id: "announcement",
-        business_name: "Announcement",
-        business_logo: "/logo.png",
-        category: "Buzaid",
-        service_name: null,
-        description: "Official announcements from Buzaid",
-        city: null,
-        town: null,
-        suburb: null,
-        country: null,
-        conversation_id: "announcement",
-        linked_at: new Date(0).toISOString(),
-        is_announcement: true,
-      },
-      ...members,
-    ];
-    membersCache.set(cacheKey, { members: withAnnouncements, cachedAt: Date.now() });
-    return withAnnouncements;
+    membersCache.set(cacheKey, { members, cachedAt: Date.now() });
+    return members;
   });
   inFlightRequests.set(cacheKey, request);
 
@@ -206,6 +187,23 @@ export async function getProjectMembers(
   const inFlight = inFlightRequests.get(cacheKey);
   if (inFlight) return inFlight;
 
+  const announcementMember: LinkedMember = {
+    user_id: "announcement",
+    project_id: projectId,
+    business_name: "Announcement",
+    business_logo: "/logo.png",
+    category: "Buzaid",
+    service_name: null,
+    description: "Official announcements from Buzaid",
+    city: null,
+    town: null,
+    suburb: null,
+    country: null,
+    conversation_id: "announcement",
+    linked_at: new Date(0).toISOString(),
+    is_announcement: true,
+  };
+
   const request = (async () => {
     const { data: links, error: linksError } = await supabase
       .from("links")
@@ -215,7 +213,7 @@ export async function getProjectMembers(
     if (linksError) throw linksError;
 
     const linkedCustomers = links ?? [];
-    if (linkedCustomers.length === 0) return [];
+    if (linkedCustomers.length === 0) return [announcementMember];
 
     const customerIds = [
       ...new Set(linkedCustomers.map((link) => link.link_user_id)),
@@ -290,22 +288,7 @@ export async function getProjectMembers(
     const linkByCustomer = new Map(
       linkedCustomers.map((link) => [link.link_user_id, link]),
     );
-    const members: LinkedMember[] = [{
-      user_id: "announcement",
-      project_id: projectId,
-      business_name: "Announcement",
-      business_logo: "/logo.png",
-      category: "Buzaid",
-      service_name: null,
-      description: "Official announcements from Buzaid",
-      city: null,
-      town: null,
-      suburb: null,
-      country: null,
-      conversation_id: null,
-      linked_at: new Date(0).toISOString(),
-      is_announcement: true,
-    }];
+    const members: LinkedMember[] = [announcementMember];
 
     for (const customerId of customerIds) {
       const link = linkByCustomer.get(customerId);

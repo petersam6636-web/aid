@@ -470,7 +470,17 @@ export async function POST(request: Request) {
       let conversationId = "announcement";
       let tag = `buzaid-msg-${messageId}`;
 
+      const { data: roleRow } = await db
+        .from("roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
       if (source === "user_messages") {
+        if (roleRow?.role !== "user") {
+          return NextResponse.json({ success: true, sent: 0, failed: 0, skipped: true });
+        }
+
         const { data: userMsg, error: userMsgError } = await db
           .from("user_messages")
           .select("id,user_id,admin_message_id,content,attachments,conversation_id,is_read")
@@ -563,11 +573,6 @@ export async function POST(request: Request) {
         });
       }
 
-      const { data: roleRow } = await db
-        .from("roles")
-        .select("role")
-        .eq("user_id", user.id)
-        .maybeSingle();
       const roleByUser = new Map<string, string>([
         [user.id, roleRow?.role ?? "customer"],
       ]);

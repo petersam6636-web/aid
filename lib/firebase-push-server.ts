@@ -197,7 +197,9 @@ export async function sendFcmPushToSubscriptions({
     const destination =
       conversationId && conversationId !== "announcement"
         ? `${recipientRoute}?conversationId=${encodeURIComponent(conversationId)}`
-        : recipientRoute;
+        : conversationId === "announcement" && recipientRoute === "/user/inbox"
+          ? "/user/inbox?conversationId=announcement"
+          : recipientRoute;
     const absoluteLink = resolveHttpsLink(destination, origin);
 
     const webpush: Record<string, unknown> = {
