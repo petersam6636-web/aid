@@ -454,6 +454,12 @@ export default function ChatPage() {
   } | null>(null);
 
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [lastOpenedAt, setLastOpenedAt] = useState<Record<string, number>>({});
+  const [remoteTyping, setRemoteTyping] = useState<{
+    conversationId: string;
+    memberId: string;
+    isTyping: boolean;
+  } | null>(null);
   const [presenceSnapshot, setPresenceSnapshot] = useState<{
     conversationId: string;
     memberId: string;
@@ -466,6 +472,10 @@ export default function ChatPage() {
   const refreshedConversationKey = useRef<string | null>(null);
   const selectedConversationIdRef = useRef<string | null>(null);
   const realtimeMessageIds = useRef(new Set<string>());
+  const presenceChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const typingStopTimerRef = useRef<number | null>(null);
+  const lastTypingSentAtRef = useRef(0);
+  const remoteTypingTimerRef = useRef<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
@@ -473,6 +483,48 @@ export default function ChatPage() {
   const announcementInputRef = useRef<HTMLTextAreaElement>(null);
   const longPressTimer = useRef<number | null>(null);
   const summaryRequestId = useRef(0);
+
+  const emitTyping = useCallback(
+    (isTyping: boolean) => {
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+
+      const channel = presenceChannelRef.current;
+      const activeConversationId = selectedConversationIdRef.current;
+      if (!channel || !activeConversationId || !currentUserId) return;
+
+      const now = Date.now();
+      if (isTyping) {
+        if (now - lastTypingSentAtRef.current >= 1_200) {
+          lastTypingSentAtRef.current = now;
+          void channel.send({
+            type: "broadcast",
+            event: "typing",
+            payload: { user_id: currentUserId, typing: true },
+          });
+        }
+        typingStopTimerRef.current = window.setTimeout(() => {
+          typingStopTimerRef.current = null;
+          lastTypingSentAtRef.current = 0;
+          void channel.send({
+            type: "broadcast",
+            event: "typing",
+            payload: { user_id: currentUserId, typing: false },
+          });
+        }, 2_500);
+      } else if (lastTypingSentAtRef.current > 0) {
+        lastTypingSentAtRef.current = 0;
+        void channel.send({
+          type: "broadcast",
+          event: "typing",
+          payload: { user_id: currentUserId, typing: false },
+        });
+      }
+    },
+    [currentUserId],
+  );
 
   useEffect(() => {
     const textarea = announcementInputRef.current;
@@ -900,20 +952,42 @@ export default function ChatPage() {
         const rightSummary = right.conversation_id
           ? messageSummaries[right.conversation_id]
           : undefined;
-        const unreadDifference =
+        const leftMessageMs = new Date(
+          leftSummary?.lastMessageAt ?? left.linked_at,
+        ).getTime();
+        const rightMessageMs = new Date(
+          rightSummary?.lastMessageAt ?? right.linked_at,
+        ).getTime();
+        const leftActivityMs = Math.max(
+          Number.isFinite(leftMessageMs) ? leftMessageMs : 0,
+          lastOpenedAt[left.user_id] ?? 0,
+        );
+        const rightActivityMs = Math.max(
+          Number.isFinite(rightMessageMs) ? rightMessageMs : 0,
+          lastOpenedAt[right.user_id] ?? 0,
+        );
+        if (rightActivityMs !== leftActivityMs) {
+          return rightActivityMs - leftActivityMs;
+        }
+        return (
           (rightSummary?.unreadCount ?? 0) -
-          (leftSummary?.unreadCount ?? 0);
-        if (unreadDifference !== 0) return unreadDifference;
-        const leftTimestamp = leftSummary?.lastMessageAt ?? left.linked_at;
-        const rightTimestamp = rightSummary?.lastMessageAt ?? right.linked_at;
-        return new Date(rightTimestamp).getTime() - new Date(leftTimestamp).getTime();
+          (leftSummary?.unreadCount ?? 0)
+        );
       });
-  }, [members, messageSummaries, search, unreadOnly]);
+  }, [lastOpenedAt, members, messageSummaries, search, unreadOnly]);
   const unreadConversationCount = useMemo(
     () =>
       Object.values(messageSummaries).filter(
         (summary) => summary.unreadCount > 0,
       ).length,
+    [messageSummaries],
+  );
+  const totalUnreadMessageCount = useMemo(
+    () =>
+      Object.values(messageSummaries).reduce(
+        (sum, summary) => sum + Math.max(summary.unreadCount, 0),
+        0,
+      ),
     [messageSummaries],
   );
 
@@ -947,6 +1021,12 @@ export default function ChatPage() {
       ? presenceSnapshot
       : null;
   const selectedMemberOnline = selectedPresence?.online ?? false;
+  const isSelectedMemberTyping =
+    Boolean(
+      remoteTyping?.isTyping &&
+        remoteTyping.conversationId === conversationId &&
+        remoteTyping.memberId === selectedMember?.user_id,
+    );
   const selectedPresenceLabel = !chatPreferences.showOnlineStatus
     ? "Online status hidden"
     : selectedPresence
@@ -958,53 +1038,96 @@ export default function ChatPage() {
       : "Checking status...";
 
   useEffect(() => {
-    if (!conversationId || !currentUserId || !selectedMember) return;
-    if (!chatPreferences.showOnlineStatus) {
-      setPresenceSnapshot({
-        conversationId,
-        memberId: selectedMember.user_id,
-        online: false,
-        available: false,
-      });
+    if (!conversationId || !currentUserId || !selectedMember) {
+      presenceChannelRef.current = null;
       return;
     }
 
+    const activeMemberId = selectedMember.user_id;
     const channel = supabase.channel(`chat-presence:${conversationId}`, {
-      config: { presence: { key: currentUserId } },
+      config: {
+        presence: { key: currentUserId },
+        broadcast: { self: false },
+      },
     });
+    presenceChannelRef.current = channel;
+
+    const clearRemoteTyping = () => {
+      if (remoteTypingTimerRef.current !== null) {
+        window.clearTimeout(remoteTypingTimerRef.current);
+        remoteTypingTimerRef.current = null;
+      }
+      setRemoteTyping(null);
+    };
 
     const updatePresence = () => {
+      if (!chatPreferences.showOnlineStatus) return;
       const state = channel.presenceState();
       setPresenceSnapshot({
         conversationId,
-        memberId: selectedMember.user_id,
-        online: Boolean(state[selectedMember.user_id]?.length),
+        memberId: activeMemberId,
+        online: Boolean(state[activeMemberId]?.length),
         available: true,
       });
     };
 
-    channel.on("presence", { event: "sync" }, updatePresence);
+    channel.on("broadcast", { event: "typing" }, (event) => {
+      const payload = event.payload as { user_id?: unknown; typing?: unknown } | undefined;
+      if (!payload || payload.user_id !== activeMemberId) return;
+      const typing = payload.typing === true;
+      if (remoteTypingTimerRef.current !== null) {
+        window.clearTimeout(remoteTypingTimerRef.current);
+        remoteTypingTimerRef.current = null;
+      }
+      setRemoteTyping({
+        conversationId,
+        memberId: activeMemberId,
+        isTyping: typing,
+      });
+      if (typing) {
+        remoteTypingTimerRef.current = window.setTimeout(() => {
+          remoteTypingTimerRef.current = null;
+          setRemoteTyping(null);
+        }, 3_500);
+      }
+    });
+
+    if (chatPreferences.showOnlineStatus) {
+      channel.on("presence", { event: "sync" }, updatePresence);
+    }
+
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") {
-        void channel.track({
-          user_id: currentUserId,
-          online_at: new Date().toISOString(),
-        }).then((trackStatus) => {
-          if (trackStatus !== "ok") {
-            console.error("Could not publish chat presence:", trackStatus);
-            setPresenceSnapshot({
-              conversationId,
-              memberId: selectedMember.user_id,
-              online: false,
-              available: false,
+        if (chatPreferences.showOnlineStatus) {
+          void channel
+            .track({
+              user_id: currentUserId,
+              online_at: new Date().toISOString(),
+            })
+            .then((trackStatus) => {
+              if (trackStatus !== "ok") {
+                console.error("Could not publish chat presence:", trackStatus);
+                setPresenceSnapshot({
+                  conversationId,
+                  memberId: activeMemberId,
+                  online: false,
+                  available: false,
+                });
+              }
             });
-          }
-        });
+        } else {
+          setPresenceSnapshot({
+            conversationId,
+            memberId: activeMemberId,
+            online: false,
+            available: false,
+          });
+        }
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         console.error("Chat presence is unavailable:", status);
         setPresenceSnapshot({
           conversationId,
-          memberId: selectedMember.user_id,
+          memberId: activeMemberId,
           online: false,
           available: false,
         });
@@ -1012,6 +1135,22 @@ export default function ChatPage() {
     });
 
     return () => {
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      if (lastTypingSentAtRef.current > 0) {
+        lastTypingSentAtRef.current = 0;
+        void channel.send({
+          type: "broadcast",
+          event: "typing",
+          payload: { user_id: currentUserId, typing: false },
+        });
+      }
+      clearRemoteTyping();
+      if (presenceChannelRef.current === channel) {
+        presenceChannelRef.current = null;
+      }
       void supabase.removeChannel(channel);
     };
   }, [
@@ -1034,7 +1173,12 @@ export default function ChatPage() {
 
     const currentRequest = ++requestId.current;
 
+    emitTyping(false);
     setSelectedMemberUserId(member.user_id);
+    setLastOpenedAt((previous) => ({
+      ...previous,
+      [member.user_id]: Date.now(),
+    }));
 
     setMobileChatOpen(true);
 
@@ -1285,6 +1429,7 @@ export default function ChatPage() {
   }, [
     businessProjectId,
     currentUserId,
+    emitTyping,
     isCustomerInbox,
     messageVisibilityColumn,
     supabase,
@@ -1395,6 +1540,7 @@ export default function ChatPage() {
       link_deleted: false,
       created_at: createdAt,
     };
+    emitTyping(false);
     setMessageDraft("");
     setSelectedFiles([]);
     setSendingMessage(true);
@@ -1762,8 +1908,8 @@ export default function ChatPage() {
                 </h1>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {unreadConversationCount > 0
-                    ? `${unreadConversationCount} unread conversation${unreadConversationCount === 1 ? "" : "s"}`
+                  {totalUnreadMessageCount > 0
+                    ? `${totalUnreadMessageCount} unread message${totalUnreadMessageCount === 1 ? "" : "s"}`
                     : isCustomerInbox
                       ? "Your connected businesses"
                       : "Your customers"}
@@ -1773,9 +1919,12 @@ export default function ChatPage() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              {unreadConversationCount > 0 && (
-                <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-blue-600 px-2 text-xs font-bold text-white">
-                  {unreadConversationCount > 99 ? "99+" : unreadConversationCount}
+              {totalUnreadMessageCount > 0 && (
+                <span
+                  aria-label={`${totalUnreadMessageCount} unread messages`}
+                  className="flex h-7 min-w-7 items-center justify-center rounded-full bg-blue-600 px-2 text-xs font-bold text-white shadow-sm shadow-blue-600/20"
+                >
+                  {totalUnreadMessageCount > 99 ? "99+" : totalUnreadMessageCount}
                 </span>
               )}
               {!isCustomerInbox && (
@@ -1979,6 +2128,15 @@ export default function ChatPage() {
               const summary = member.conversation_id
                 ? messageSummaries[member.conversation_id]
                 : undefined;
+              const unreadCount = summary?.unreadCount ?? 0;
+              const hasUnread = unreadCount > 0;
+              const isRowTyping =
+                Boolean(
+                  remoteTyping?.isTyping &&
+                    member.conversation_id &&
+                    remoteTyping.conversationId === member.conversation_id &&
+                    remoteTyping.memberId === member.user_id,
+                );
               const preview =
                 summary?.lastMessage ||
                 (member.service_name
@@ -1993,14 +2151,16 @@ export default function ChatPage() {
                   onClick={() => handleSelectMember(member)}
                   className={`
                     flex w-full items-center gap-3
-                    border-b border-slate-100
+                    border-b border-slate-100 border-l-[3px]
                     px-4 py-3.5 text-left
                     transition-colors
-                    dark:border-[#253247]
+                    dark:border-b-[#253247]
                     ${
                       isSelected
-                        ? "bg-blue-50 dark:bg-[#172A46]"
-                        : "hover:bg-slate-50 dark:hover:bg-[#172A46]"
+                        ? "border-l-blue-600 bg-blue-50 dark:border-l-blue-400 dark:bg-[#172A46]"
+                        : hasUnread
+                          ? "border-l-blue-500 bg-blue-50/45 hover:bg-blue-50/80 dark:border-l-blue-500 dark:bg-[#132238] dark:hover:bg-[#172A46]"
+                          : "border-l-transparent hover:bg-slate-50 dark:hover:bg-[#172A46]"
                     }
                   `}
                 >
@@ -2009,17 +2169,54 @@ export default function ChatPage() {
 
                   <div className="min-w-0 flex-1">
 
-                    <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {member.business_name}
-                    </h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className={`truncate text-sm ${
+                        hasUnread
+                          ? "font-bold text-slate-950 dark:text-white"
+                          : "font-semibold text-slate-900 dark:text-white"
+                      }`}>
+                        {member.business_name}
+                      </h3>
+                      {summary?.lastMessageAt && (
+                        <span className={`shrink-0 text-[11px] tabular-nums ${
+                          hasUnread
+                            ? "font-semibold text-blue-600 dark:text-blue-400"
+                            : "text-slate-400 dark:text-slate-500"
+                        }`}>
+                          {formatMessageTime(summary.lastMessageAt)}
+                        </span>
+                      )}
+                    </div>
 
-                    <p className={`mt-1 truncate text-xs ${
-                      summary?.unreadCount
-                        ? "font-semibold text-slate-800 dark:text-slate-100"
-                        : "text-slate-500 dark:text-slate-400"
-                    }`}>
-                      {preview}
-                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      {isRowTyping ? (
+                        <p className="flex items-center gap-1 truncate text-xs font-semibold text-blue-600 dark:text-blue-400">
+                          <span>typing</span>
+                          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                            <span className="h-1 w-1 animate-bounce rounded-full bg-current [animation-delay:0ms]" />
+                            <span className="h-1 w-1 animate-bounce rounded-full bg-current [animation-delay:150ms]" />
+                            <span className="h-1 w-1 animate-bounce rounded-full bg-current [animation-delay:300ms]" />
+                          </span>
+                        </p>
+                      ) : (
+                        <p className={`truncate text-xs ${
+                          hasUnread
+                            ? "font-semibold text-slate-800 dark:text-slate-100"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}>
+                          {preview}
+                        </p>
+                      )}
+
+                      {hasUnread && (
+                        <span
+                          className="flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold leading-none text-white tabular-nums shadow-sm shadow-blue-600/20"
+                          aria-label={`${unreadCount} unread message${unreadCount === 1 ? "" : "s"}`}
+                        >
+                          {unreadCount > 99 ? "99+" : unreadCount}
+                        </span>
+                      )}
+                    </div>
 
                     {getLocation(member) && (
 
@@ -2033,22 +2230,6 @@ export default function ChatPage() {
 
                     )}
 
-                  </div>
-
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    {summary?.lastMessageAt && (
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                        {formatMessageTime(summary.lastMessageAt)}
-                      </span>
-                    )}
-                    {summary && summary.unreadCount > 0 && (
-                      <span
-                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[10px] font-bold leading-none text-white"
-                        aria-label={`${summary.unreadCount} unread messages`}
-                      >
-                        {summary.unreadCount > 99 ? "99+" : summary.unreadCount}
-                      </span>
-                    )}
                   </div>
 
                 </button>
@@ -2113,19 +2294,34 @@ export default function ChatPage() {
                         ? `Service: ${selectedMember.service_name}`
                         : selectedMember.category || "Business"}
                     </p>
-                    <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          selectedPresence?.available
-                            ? selectedMemberOnline
-                              ? "bg-blue-500"
-                              : "bg-slate-400"
-                            : "bg-amber-400"
-                        }`}
-                        aria-hidden="true"
-                      />
-                      {selectedPresenceLabel}
-                    </p>
+                    {isSelectedMemberTyping ? (
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400"
+                      >
+                        <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-600 dark:bg-blue-400 [animation-delay:0ms]" />
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-600 dark:bg-blue-400 [animation-delay:150ms]" />
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-600 dark:bg-blue-400 [animation-delay:300ms]" />
+                        </span>
+                        typing...
+                      </p>
+                    ) : (
+                      <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            selectedPresence?.available
+                              ? selectedMemberOnline
+                                ? "bg-blue-500"
+                                : "bg-slate-400"
+                              : "bg-amber-400"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        {selectedPresenceLabel}
+                      </p>
+                    )}
 
                   </div>
 
@@ -2449,7 +2645,12 @@ export default function ChatPage() {
                       ref={messageInputRef}
                       type="text"
                       value={messageDraft}
-                      onChange={(event) => setMessageDraft(event.target.value)}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setMessageDraft(value);
+                        emitTyping(value.trim().length > 0);
+                      }}
+                      onBlur={() => emitTyping(false)}
                       maxLength={4000}
                       autoComplete="off"
                       aria-label="Type a message"
