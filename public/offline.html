@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline | Buzaid</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #0b1220;
+          color: #f8fafc;
+        }
+        .card {
+          background: #111c2e !important;
+          border-color: #253247 !important;
+        }
+        p {
+          color: #94a3b8 !important;
+        }
+      }
+      .card {
+        width: 100%;
+        max-width: 380px;
+        border-radius: 20px;
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+        padding: 28px;
+        text-align: center;
+      }
+      img {
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
+        margin-bottom: 16px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      p {
+        margin: 10px 0 22px;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #64748b;
+      }
+      button {
+        border: 0;
+        border-radius: 12px;
+        background: #2563eb;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        padding: 12px 22px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img src="/pwa-192x192.png" alt="Buzaid" />
+      <h1>You are offline</h1>
+      <p>
+        Check your internet connection and try again to load live queues and
+        updates on Buzaid.
+      </p>
+      <button type="button" onclick="window.location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

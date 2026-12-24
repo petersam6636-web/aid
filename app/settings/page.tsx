@@ -3,6 +3,7 @@ import { ChevronRight, KeyRound, Moon, Sun, UserRound } from "lucide-react";
 import CustomerAuthGate from "@/components/customer/CustomerAuthGate";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
+import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 
 // Cuts two half circles out of the card so it looks like a queue ticket.
 const notches =
@@ -78,6 +79,9 @@ export default function CustomerSettingsPage() {
               Receive device alerts for new chat and announcement messages.
             </p>
             <EnableNotifications />
+          </div>
+          <div className="mt-3">
+            <PWAInstallCard />
           </div>
         </div>
 

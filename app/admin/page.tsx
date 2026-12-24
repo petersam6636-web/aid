@@ -24,6 +24,10 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { triggerPushNotification } from "@/lib/notifications";
 import { useApp } from "@/lib/useApp";
+import PlatformGrowthAnalytics, {
+  type AnalyticsProject,
+  type AnalyticsQueueRow,
+} from "@/components/admin/PlatformGrowthAnalytics";
 
 type AccountRow = {
   id: string;
@@ -156,6 +160,11 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
+  const [projects, setProjects] = useState<AnalyticsProject[]>([]);
+  const [queueActivity, setQueueActivity] = useState<AnalyticsQueueRow[]>([]);
+  const [totalQueuesServed, setTotalQueuesServed] = useState<number | null>(null);
+  const [totalQueuesJoined, setTotalQueuesJoined] = useState<number | null>(null);
+  const [analyticsWarning, setAnalyticsWarning] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [databaseUsage, setDatabaseUsage] = useState<DatabaseUsage | null>(null);
 
@@ -208,44 +217,110 @@ export default function AdminPage() {
           .order("created_at", { ascending: false });
         if (rolesError) throw rolesError;
 
-        const businessUserIds = (roleRows ?? [])
-          .filter((row) => row.role === "user")
-          .map((row) => row.user_id);
+        const thirtyDaysAgoIso = new Date(
+          Date.now() - 30 * 24 * 60 * 60 * 1000,
+        ).toISOString();
 
-        const [projectsResult, announcementsResult, usageResult] =
-          await Promise.all([
-            businessUserIds.length > 0
-              ? supabase
-                  .from("project")
-                  .select("user_id")
-                  .in("user_id", businessUserIds)
-              : Promise.resolve({ data: [], error: null }),
-            supabase
-              .from("admin_message")
-              .select("id,content,created_at")
-              .order("created_at", { ascending: false })
-              .limit(50),
-            (() => {
-              const configuredLimit = Number(
-                process.env.NEXT_PUBLIC_SUPABASE_DB_LIMIT_BYTES,
-              );
-              const limitBytes =
-                Number.isFinite(configuredLimit) && configuredLimit > 0
-                  ? configuredLimit
-                  : 500 * 1024 * 1024;
-              return supabase
-                .rpc("get_admin_database_usage", { p_limit_bytes: limitBytes })
-                .then((res) => ({ ...res, limitBytes }));
-            })(),
-          ]);
+        const [
+          projectsResult,
+          announcementsResult,
+          usageResult,
+          queuesRecentResult,
+          servedCountResult,
+          joinedCountResult,
+        ] = await Promise.all([
+          supabase.from("project").select("id,user_id,category"),
+          supabase
+            .from("admin_message")
+            .select("id,content,created_at")
+            .order("created_at", { ascending: false })
+            .limit(50),
+          (() => {
+            const configuredLimit = Number(
+              process.env.NEXT_PUBLIC_SUPABASE_DB_LIMIT_BYTES,
+            );
+            const limitBytes =
+              Number.isFinite(configuredLimit) && configuredLimit > 0
+                ? configuredLimit
+                : 500 * 1024 * 1024;
+            return supabase
+              .rpc("get_admin_database_usage", { p_limit_bytes: limitBytes })
+              .then((res) => ({ ...res, limitBytes }));
+          })(),
+          supabase
+            .from("service_queues")
+            .select("project_id,served,cancelled,created_at,served_at")
+            .gte("created_at", thirtyDaysAgoIso)
+            .order("created_at", { ascending: false })
+            .limit(5000),
+          supabase
+            .from("service_queues")
+            .select("id", { count: "exact", head: true })
+            .eq("served", true),
+          supabase
+            .from("service_queues")
+            .select("id", { count: "exact", head: true }),
+        ]);
 
         if (projectsResult.error) throw projectsResult.error;
         if (announcementsResult.error) throw announcementsResult.error;
 
+        const allProjects = (projectsResult.data ?? []).map((project) => ({
+          id: project.id,
+          user_id: project.user_id,
+          category: project.category ?? null,
+        }));
+        setProjects(allProjects);
+
+        const queueErrors: string[] = [];
+        if (queuesRecentResult.error) {
+          console.error("Could not load queue analytics:", queuesRecentResult.error);
+          queueErrors.push("recent queue activity");
+          setQueueActivity([]);
+        } else {
+          setQueueActivity(
+            (queuesRecentResult.data ?? []).map((row) => ({
+              project_id: row.project_id,
+              served: Boolean(row.served),
+              cancelled: Boolean(row.cancelled),
+              created_at: row.created_at,
+              served_at: row.served_at ?? null,
+            })),
+          );
+        }
+
+        if (servedCountResult.error) {
+          console.error("Could not count served queues:", servedCountResult.error);
+          queueErrors.push("served totals");
+          setTotalQueuesServed(null);
+        } else {
+          setTotalQueuesServed(servedCountResult.count ?? 0);
+        }
+
+        if (joinedCountResult.error) {
+          console.error("Could not count joined queues:", joinedCountResult.error);
+          setTotalQueuesJoined(null);
+        } else {
+          setTotalQueuesJoined(joinedCountResult.count ?? 0);
+        }
+
+        setAnalyticsWarning(
+          queueErrors.length > 0
+            ? `Some queue metrics (${queueErrors.join(" and ")}) could not be loaded with the current permissions.`
+            : null,
+        );
+
+        const businessUserIds = (roleRows ?? [])
+          .filter((row) => row.role === "user")
+          .map((row) => row.user_id);
+        const businessUserSet = new Set(businessUserIds);
         const businessIds = new Set(
-          (projectsResult.data ?? [])
+          allProjects
             .map((project) => project.user_id)
-            .filter((userId): userId is string => Boolean(userId)),
+            .filter(
+              (userId): userId is string =>
+                Boolean(userId) && businessUserSet.has(userId),
+            ),
         );
 
         setAccounts(
@@ -798,6 +873,17 @@ export default function AdminPage() {
             )}
           </div>
         </section>
+
+        {/* Platform Growth Analytics */}
+        <PlatformGrowthAnalytics
+          accounts={accounts}
+          projects={projects}
+          queues={queueActivity}
+          totalQueuesServed={totalQueuesServed}
+          totalQueuesJoined={totalQueuesJoined}
+          analyticsWarning={analyticsWarning}
+          loading={loading}
+        />
 
         {/* Main 2-column workspace */}
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:items-start">

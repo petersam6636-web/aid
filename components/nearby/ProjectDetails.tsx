@@ -1431,7 +1431,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
               Recent activity could not be loaded.
             </p>
           ) : (
-            <ul className="mt-5 flex h-44 items-stretch gap-2">
+            <ul className="mt-5 flex h-64 items-stretch gap-2 sm:h-72 lg:h-52">
               {activityBuckets.map((bucket, index) => (
                 <li
                   key={bucket.hour.toISOString()}
@@ -1441,7 +1441,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                   <span className="text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
                     {bucket.count}
                   </span>
-                  <span className="flex w-full flex-1 items-end rounded-lg bg-slate-100 dark:bg-slate-800">
+                  <span className="flex w-full max-w-14 flex-1 items-end rounded-lg bg-slate-100 dark:bg-slate-800">
                     <span
                       data-bar
                       className={`w-full rounded-lg transition-[height,background-color] duration-[150ms] ease-out motion-reduce:transition-none ${

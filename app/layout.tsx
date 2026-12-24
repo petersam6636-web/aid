@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import AppProvider from "@/lib/ContextFile";
@@ -8,6 +8,7 @@ import InboxMemberPrefetcher from "@/components/InboxMemberPrefetcher";
 import PushNotificationListener from "@/components/PushNotificationListener";
 import QueueServiceApprovalListener from "@/components/customer/QueueServiceApprovalListener";
 import NavigationHistoryTracker from "@/components/NavigationHistoryTracker";
+import PWARegister from "@/components/pwa/PWARegister";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -20,6 +21,12 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#2563EB",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   title: {
     default: "Buzaid | Business and Queue Management",
@@ -27,10 +34,18 @@ export const metadata: Metadata = {
   },
   description:
     "Discover nearby businesses, join queues, and manage your business with Buzaid.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Buzaid",
+  },
   icons: {
-    icon: "/logo.png",
-    shortcut: "/logo.png",
-    apple: "/logo.png",
+    icon: [
+      { url: "/pwa-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/pwa-512x512.png", sizes: "512x512", type: "image/png" },
+    ],
+    shortcut: "/pwa-192x192.png",
+    apple: "/apple-touch-icon.png",
   },
 };
 
@@ -42,6 +57,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         <AppProvider>
+          <PWARegister />
           <InboxMemberPrefetcher />
           <PushNotificationListener />
           <QueueServiceApprovalListener />
