@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Loader2 } from "lucide-react";
-import AuthCaptcha from "./AuthCaptcha";
 
 export default function ForgetPage() {
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
@@ -17,10 +16,6 @@ export default function ForgetPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [captchaError, setCaptchaError] = useState("");
-  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
-  const siteKey = process.env.NEXT_PUBLIC_TENSILE_SITE_KEY;
 
   useEffect(() => {
     let active = true;
@@ -67,15 +62,6 @@ export default function ForgetPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (!recovery && !siteKey) {
-      setError("Account protection is not configured. Please contact support.");
-      return;
-    }
-    if (!recovery && !captchaToken) {
-      setError("Complete the security check before continuing.");
-      return;
-    }
-
     setLoading(true);
     setError("");
     setMessage("");
@@ -99,14 +85,9 @@ export default function ForgetPage() {
 
         setTimeout(() => router.replace("/register"), 1200);
       } else {
-        if (!captchaToken) {
-          throw new Error("Complete the security check before continuing.");
-        }
-
         const { error } =
           await supabase.auth.resetPasswordForEmail(email.trim(), {
             redirectTo: `${window.location.origin}/forget`,
-            captchaToken,
           });
 
         if (error) throw error;
@@ -121,10 +102,6 @@ export default function ForgetPage() {
       );
     } finally {
       setLoading(false);
-      if (!recovery) {
-        setCaptchaToken(null);
-        setCaptchaWidgetKey((key) => key + 1);
-      }
     }
   }
 
@@ -183,52 +160,6 @@ export default function ForgetPage() {
             </div>
           )}
 
-          {!recovery && (
-            <div className="space-y-2">
-              {siteKey ? (
-                <AuthCaptcha
-                  siteKey={siteKey}
-                  widgetKey={captchaWidgetKey}
-                  onSuccess={(token) => {
-                    setCaptchaToken(token);
-                    setCaptchaError("");
-                    setError("");
-                  }}
-                  onExpire={() => {
-                    setCaptchaToken(null);
-                    setCaptchaError("Verification expired. Please complete it again.");
-                  }}
-                  onError={() => {
-                    setCaptchaToken(null);
-                    setCaptchaError("Security verification could not load. Check your connection and try again.");
-                  }}
-                />
-              ) : (
-                <p className="text-sm text-red-600 dark:text-red-400">
-                  Account protection is not configured. Please contact support.
-                </p>
-              )}
-              {captchaError && (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="text-sm text-red-600 dark:text-red-400" role="status">
-                    {captchaError}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCaptchaToken(null);
-                      setCaptchaError("");
-                      setCaptchaWidgetKey((key) => key + 1);
-                    }}
-                    className="text-sm font-semibold text-blue-600 underline dark:text-blue-400"
-                  >
-                    Retry verification
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
           {error && (
             <p className="text-sm text-red-600 dark:text-red-400" role="alert">{error}</p>
           )}
@@ -239,7 +170,7 @@ export default function ForgetPage() {
 
           <button
             type="submit"
-            disabled={loading || (!recovery && (!siteKey || !captchaToken))}
+            disabled={loading}
             className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#0B1220]"
           >
             {loading ? (

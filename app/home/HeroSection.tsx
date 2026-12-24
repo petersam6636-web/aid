@@ -7,8 +7,10 @@ import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ArrowUpRight,
+  BellRing,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Layers3,
   MapPin,
   Sparkles,
@@ -418,44 +420,52 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate h-[440px] overflow-hidden rounded-3xl border border-blue-500/30 bg-gradient-to-br from-[#1D4ED8] via-[#2563EB] to-[#0F2A6B] shadow-lg shadow-blue-900/15 transition-colors dark:border-blue-400/25 dark:from-[#0B1220] dark:via-[#11254D] dark:to-[#1D4ED8] dark:shadow-[0_24px_60px_-24px_rgba(37,99,235,0.45)] sm:h-[410px] lg:h-[410px]"
+        className="group relative isolate h-[440px] overflow-hidden rounded-3xl border border-blue-900/20 bg-gradient-to-br from-[#0B1733] via-[#12337A] to-[#2563EB] shadow-xl shadow-blue-950/15 transition-colors dark:border-blue-400/20 dark:from-[#080F1C] dark:via-[#0F2452] dark:to-[#1D4ED8] dark:shadow-[0_24px_60px_-24px_rgba(37,99,235,0.4)] sm:h-[410px] lg:h-[410px]"
       >
-        {/* Background image */}
+        {/* Background image in crisp natural color */}
         {currentSlide.imageUrl ? (
           <div
             key={currentSlide.id}
-            className="absolute inset-0 bg-cover bg-center opacity-55 mix-blend-luminosity transition-all duration-700 dark:opacity-45"
+            className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-[1.03]"
             style={{
               backgroundImage: `url("${currentSlide.imageUrl}")`,
             }}
           />
         ) : (
           <div className="absolute inset-0 overflow-hidden">
-            <div className="absolute -right-24 -top-24 h-80 w-80 rounded-full bg-sky-300/25 blur-3xl dark:bg-blue-500/30" />
-            <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-blue-300/20 blur-3xl dark:bg-sky-400/15" />
+            <div className="absolute -right-20 -top-24 h-80 w-80 rounded-full bg-sky-400/25 blur-3xl" />
+            <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-blue-500/30 blur-3xl" />
+            <div
+              className="absolute inset-0 opacity-[0.07]"
+              style={{
+                backgroundImage:
+                  "radial-gradient(circle at 1px 1px, #ffffff 1px, transparent 0)",
+                backgroundSize: "24px 24px",
+              }}
+            />
           </div>
         )}
 
-        {/* High-contrast blue directional scrim for both image and fallback states */}
+        {/* Balanced Deep Navy -> Electric Blue scrim */}
         <div
           className={
             currentSlide.imageUrl
-              ? "absolute inset-0 bg-gradient-to-r from-[#0F2557]/92 via-[#1D4ED8]/80 to-[#2563EB]/45 dark:from-[#080F1C]/95 dark:via-[#0F234B]/82 dark:to-[#1D4ED8]/45"
-              : "absolute inset-0 bg-gradient-to-br from-[#1E40AF]/80 via-[#2563EB]/50 to-[#0B1A3C]/70 dark:from-[#080F1C]/80 dark:via-[#0F234B]/55 dark:to-[#1E40AF]/65"
+              ? "absolute inset-0 bg-gradient-to-r from-[#081229]/95 via-[#0F2863]/82 to-[#1D4ED8]/35 dark:from-[#070E1B]/95 dark:via-[#0D214C]/85 dark:to-[#1E40AF]/40"
+              : "absolute inset-0 bg-gradient-to-br from-[#0B1733]/75 via-[#173B94]/45 to-[#2563EB]/35"
           }
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0B1A3C]/65 to-transparent dark:from-[#080F1C]/85 dark:to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#081229]/75 to-transparent" />
 
-        {/* Subtle geometric accent */}
-        <div className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full border border-white/15" />
-        <div className="pointer-events-none absolute -bottom-24 -left-12 h-64 w-64 rounded-full border border-white/10" />
+        {/* Subtle geometric accent rings */}
+        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute -bottom-28 -left-16 h-64 w-64 rounded-full border border-white/10" />
 
         {/* Content wrapper strictly bounded inside hero height */}
         <div className="relative z-10 flex h-full flex-col justify-between p-5 sm:p-7 lg:p-8">
           {/* Top bar */}
           <div className="flex shrink-0 items-center justify-between gap-3">
-            <div className="inline-flex max-w-[70%] items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3 py-1 text-white backdrop-blur-sm">
-              <Sparkles size={13} className="shrink-0 text-sky-200" aria-hidden="true" />
+            <div className="inline-flex max-w-[70%] items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3 py-1 text-white backdrop-blur-md">
+              <Sparkles size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
               <span className="truncate text-[11px] font-semibold uppercase tracking-wider">
                 {currentSlide.category}
               </span>
@@ -469,7 +479,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 </span>
               )}
               {slides.length > 1 && (
-                <div className="flex items-center gap-1 rounded-full border border-white/20 bg-white/12 p-1 backdrop-blur-sm">
+                <div className="flex items-center gap-1 rounded-full border border-white/20 bg-[#081229]/35 p-1 backdrop-blur-md">
                   <button
                     type="button"
                     onClick={goPrev}
@@ -497,7 +507,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
           {/* Main grid content */}
           <div
             key={currentSlide.id + "-content"}
-            className="hero-enter my-auto grid min-h-0 items-center gap-6 py-3 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-8"
+            className="hero-enter my-auto grid min-h-0 items-center gap-6 py-3 lg:grid-cols-[minmax(0,1fr)_316px] lg:gap-8"
           >
             {/* Left column */}
             <div className="min-w-0">
@@ -505,19 +515,19 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 {currentSlide.title}
               </h1>
 
-              <p className="mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-blue-50/90 sm:line-clamp-2 sm:text-[15px]">
+              <p className="mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-blue-100/90 sm:line-clamp-2 sm:text-[15px]">
                 {currentSlide.description}
               </p>
 
               <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-blue-100 sm:text-[13px]">
                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <MapPin size={14} className="shrink-0 text-sky-200" aria-hidden="true" />
+                  <MapPin size={14} className="shrink-0 text-sky-300" aria-hidden="true" />
                   <span className="truncate">{currentSlide.location}</span>
                 </span>
 
                 {!currentSlide.isFallback && (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-white">
-                    <Tag size={14} className="shrink-0 text-sky-200" aria-hidden="true" />
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 font-semibold text-white backdrop-blur-sm">
+                    <Tag size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
                     <span>{formatPrice(currentSlide.price)}</span>
                   </span>
                 )}
@@ -527,81 +537,141 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 <button
                   type="button"
                   onClick={handleExplore}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#1D4ED8] shadow-lg shadow-slate-950/15 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#1D4ED8]"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#1D4ED8] shadow-lg shadow-slate-950/25 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#12337A]"
                 >
                   {currentSlide.isFallback ? "Explore services" : "Explore service"}
                   <ArrowUpRight size={16} aria-hidden="true" />
                 </button>
 
-                <span className="inline-flex items-center gap-1.5 truncate rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm lg:hidden">
-                  <Store size={13} className="shrink-0 text-sky-200" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 truncate rounded-full border border-white/20 bg-[#081229]/30 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm lg:hidden">
+                  <Store size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
                   <span className="truncate">{currentSlide.businessName}</span>
                 </span>
               </div>
             </div>
 
-            {/* Right business spotlight card (desktop only, compact & bounded) */}
+            {/* Right spotlight card — frosted navy glass harmoniously matched to hero */}
             <div className="hidden lg:block">
-              <div className="rounded-2xl border border-white/30 bg-white/95 p-4 shadow-2xl shadow-slate-950/25 backdrop-blur-md dark:border-blue-400/25 dark:bg-[#0B1220]/90 dark:shadow-black/50">
-                <div className="flex items-center gap-3">
-                  {currentSlide.businessLogo ? (
-                    <Image
-                      src={currentSlide.businessLogo}
-                      alt={currentSlide.businessName}
-                      width={44}
-                      height={44}
-                      unoptimized
-                      className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 object-cover dark:border-[#253247]"
-                    />
+              {currentSlide.isFallback ? (
+                <div className="rounded-2xl border border-white/15 bg-[#08132B]/70 p-4 shadow-2xl shadow-slate-950/35 ring-1 ring-inset ring-white/10 backdrop-blur-xl">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                    Why Buzaid
+                  </p>
+                  <div className="mt-3 space-y-2.5">
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
+                        <Store size={16} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          Local businesses
+                        </p>
+                        <p className="truncate text-[11px] text-blue-100/75">
+                          Trusted services near you
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
+                        <Clock size={16} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          Skip long waits
+                        </p>
+                        <p className="truncate text-[11px] text-blue-100/75">
+                          Join and track queues live
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
+                        <BellRing size={16} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          Instant updates
+                        </p>
+                        <p className="truncate text-[11px] text-blue-100/75">
+                          Get notified when it&apos;s your turn
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleExplore}
+                  className="block w-full rounded-2xl border border-white/15 bg-[#08132B]/72 p-4 text-left shadow-2xl shadow-slate-950/35 ring-1 ring-inset ring-white/10 backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300/35 hover:bg-[#08132B]/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <div className="flex items-center gap-3">
+                    {currentSlide.businessLogo ? (
+                      <Image
+                        src={currentSlide.businessLogo}
+                        alt={currentSlide.businessName}
+                        width={44}
+                        height={44}
+                        unoptimized
+                        className="h-11 w-11 shrink-0 rounded-xl border border-white/20 bg-white object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-blue-500/25 text-sky-200">
+                        <Store size={20} aria-hidden="true" />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-white">
+                        {currentSlide.businessName}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-blue-100/75">
+                        <MapPin size={11} className="shrink-0 text-sky-300" aria-hidden="true" />
+                        <span className="truncate">{currentSlide.location}</span>
+                      </p>
+                    </div>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/90">
+                      <ArrowUpRight size={15} aria-hidden="true" />
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.08] px-3 py-2.5">
+                    <span className="text-xs font-medium text-blue-100/80">
+                      Starting price
+                    </span>
+                    <span className="text-base font-bold tabular-nums text-white">
+                      {formatPrice(currentSlide.price)}
+                    </span>
+                  </div>
+
+                  {subServices.length > 0 ? (
+                    <div className="mt-3 space-y-1.5">
+                      <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                        <Layers3 size={11} aria-hidden="true" />
+                        Popular options
+                      </p>
+                      {subServices.map((sub) => (
+                        <div
+                          key={sub.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.05] px-2.5 py-1.5"
+                        >
+                          <span className="truncate text-xs text-blue-50">
+                            {sub.name}
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-sky-300">
+                            {formatPrice(sub.price)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   ) : (
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
-                      <Store size={20} aria-hidden="true" />
+                    <div className="mt-3 flex items-center justify-between text-xs font-medium text-sky-200">
+                      <span>View business &amp; queue</span>
+                      <ArrowUpRight size={14} aria-hidden="true" />
                     </div>
                   )}
-
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                      {currentSlide.businessName}
-                    </p>
-                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      {currentSlide.location}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="my-3.5 h-px bg-slate-200/80 dark:bg-[#253247]" />
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Starting price
-                  </span>
-                  <span className="text-base font-bold tabular-nums text-blue-700 dark:text-blue-300">
-                    {formatPrice(currentSlide.price)}
-                  </span>
-                </div>
-
-                {subServices.length > 0 && (
-                  <div className="mt-3 space-y-1.5 border-t border-slate-200/80 pt-3 dark:border-[#253247]">
-                    <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      <Layers3 size={12} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                      Options
-                    </p>
-                    {subServices.map((sub) => (
-                      <div
-                        key={sub.id}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-blue-50/80 px-2.5 py-1.5 dark:bg-[#111C2E]"
-                      >
-                        <span className="truncate text-xs font-medium text-slate-700 dark:text-slate-200">
-                          {sub.name}
-                        </span>
-                        <span className="shrink-0 text-xs font-semibold tabular-nums text-blue-700 dark:text-blue-400">
-                          {formatPrice(sub.price)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                </button>
+              )}
             </div>
           </div>
 
@@ -617,12 +687,12 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                   className={`h-1.5 rounded-full transition-all duration-300 ${
                     activeIndex === index
                       ? "w-8 bg-white"
-                      : "w-2 bg-white/40 hover:bg-white/65"
+                      : "w-2 bg-white/35 hover:bg-white/60"
                   }`}
                 />
               ))}
             </div>
-            <span className="hidden text-[11px] font-medium text-blue-100/85 sm:inline">
+            <span className="hidden text-[11px] font-medium text-blue-100/80 sm:inline">
               Featured on Buzaid
             </span>
           </div>
