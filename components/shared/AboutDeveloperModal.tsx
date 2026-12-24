@@ -8,7 +8,6 @@ import {
   Code2,
   ExternalLink,
   Globe,
-  GraduationCap,
   Layers,
   X,
 } from "lucide-react";
@@ -181,20 +180,6 @@ export function AboutDeveloperCard({
 
                 {/* Details */}
                 <div className="mt-6 space-y-3">
-                  <div className="flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-4 dark:border-[#253247] dark:bg-[#0B1220]">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-                      <GraduationCap size={19} aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Basic School
-                      </p>
-                      <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
-                        Mount Zion Methodist School, Yamoransa
-                      </p>
-                    </div>
-                  </div>
-
                   <div className="flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-4 dark:border-[#253247] dark:bg-[#0B1220]">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
                       <Layers size={19} aria-hidden="true" />
