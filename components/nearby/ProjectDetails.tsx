@@ -1195,7 +1195,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const resolveImage = useCallback(
     (path: string | null): string | null => {
       if (!path) return null;
-      if (/^https?:\/\//i.test(path)) return path;
+      if (/^(\/|https?:\/\/)/i.test(path)) return path;
       return supabase.storage.from("attachments").getPublicUrl(path).data.publicUrl;
     },
     [supabase],

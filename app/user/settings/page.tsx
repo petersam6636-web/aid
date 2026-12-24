@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   BellRing,
   Check,
+  Code2,
   Copy,
   Download,
   LogOut,
@@ -25,6 +26,7 @@ import ThemeSwitcher from "@/components/ThemeSwitcher";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
+import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
 
 const cardClass =
   "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
@@ -35,6 +37,7 @@ const navSections = [
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "notifications", label: "Notifications", icon: BellRing },
   { id: "app", label: "Install app", icon: Smartphone },
+  { id: "developer", label: "Developer", icon: Code2 },
   { id: "account", label: "Account", icon: ShieldCheck },
 ] as const;
 
@@ -479,6 +482,17 @@ export default function UserSettingsPage() {
               description="Add Buzaid to your home screen or desktop for faster access and offline support."
             >
               <PWAInstallCard embedded />
+            </SettingsCard>
+
+            {/* About Developer */}
+            <SettingsCard
+              id="developer"
+              headingId="about-developer-heading"
+              icon={Code2}
+              title="About developer"
+              description="Meet the software developer behind Buzaid and explore more DevCraft apps."
+            >
+              <AboutDeveloperCard embedded />
             </SettingsCard>
 
             {/* Account */}

@@ -63,7 +63,7 @@ function getLogoUrl(
   supabase: SupabaseClient<Database>,
   logoPath: string,
 ): string {
-  if (/^https?:\/\//i.test(logoPath)) return logoPath;
+  if (/^(\/|https?:\/\/)/i.test(logoPath)) return logoPath;
   return supabase.storage.from("attachments").getPublicUrl(logoPath).data.publicUrl;
 }
 
