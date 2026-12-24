@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
+import { ErrorBanner } from "@/components/ui/ErrorState";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 
 const focusRing =
@@ -53,7 +55,11 @@ export default function ProfilePage() {
       router.refresh();
     } catch (error) {
       setSignOutError(
-        error instanceof Error ? error.message : "The sign-out request failed.",
+        getFriendlyErrorMessage(
+          error,
+          "We couldn't sign you out right now. Please try again.",
+          "Profile sign-out",
+        ),
       );
       setIsSigningOut(false);
     }
@@ -180,12 +186,11 @@ export default function ProfilePage() {
           </div>
 
           {signOutError && (
-            <p
-              role="alert"
-              className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300"
-            >
-              Could not sign out: {signOutError}
-            </p>
+            <ErrorBanner
+              message={signOutError}
+              onDismiss={() => setSignOutError("")}
+              className="mt-4"
+            />
           )}
         </section>
       </div>

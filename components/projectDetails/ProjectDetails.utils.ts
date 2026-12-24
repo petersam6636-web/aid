@@ -1,3 +1,4 @@
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import type {
   DetailsField,
   LocationField,
@@ -109,23 +110,6 @@ export function getBrowserLocation(): Promise<GeolocationPosition> {
 // ======================================
 
 export function getLocationError(error: unknown): string {
-  if (
-    error instanceof Error &&
-    error.message
-  ) {
-    return error.message;
-  }
-
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string" &&
-    error.message.trim()
-  ) {
-    return error.message;
-  }
-
   const code =
     typeof error === "object" &&
     error !== null &&
@@ -139,13 +123,17 @@ export function getLocationError(error: unknown): string {
       return "Location access was denied. Enable location permission in your browser settings or enter your address manually.";
 
     case 2:
-      return "Your location could not be determined. Please try again.";
+      return "Your location could not be determined. Please try again or enter your address manually.";
 
     case 3:
       return "The location request timed out. Please try again.";
 
     default:
-      return "Unable to access your location. Please try again.";
+      return getFriendlyErrorMessage(
+        error,
+        "Unable to access your location. Please try again or enter your address manually.",
+        "Location access",
+      );
   }
 }
 

@@ -12,6 +12,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 
 import {
   ArrowLeft,
@@ -1452,9 +1453,11 @@ export default function ChatPage() {
       if (currentRequest === requestId.current) {
 
         setChatError(
-          err instanceof Error
-            ? err.message
-            : "Could not open this conversation."
+          getFriendlyErrorMessage(
+            err,
+            "We couldn't open this conversation right now. Please try again.",
+            "ChatPage open conversation",
+          )
         );
 
       }

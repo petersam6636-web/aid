@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import type {
   BusinessProfile,
@@ -59,16 +60,7 @@ type ServiceRow = Pick<Service, "id" | "project_id" | "service_name">;
 type QueueState = QueueCardData["status"];
 
 function getErrorMessage(error: unknown, fallback: string) {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return fallback;
+  return getFriendlyErrorMessage(error, fallback, "CustomerDashboard");
 }
 
 const EMPTY_STATUS: QueueStatusCounts = {

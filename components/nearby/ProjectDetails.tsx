@@ -17,6 +17,8 @@ import {
   ArrowLeft, Check, ChevronDown, Copy, MapPin, Search, Store, Users, X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { generateSixDigitCode } from "@/lib/queue/code";
 import { hashQueuePin } from "@/lib/queue/pin";
 import { useApp } from "@/lib/useApp";
@@ -77,20 +79,7 @@ const WARNING =
 /* ---------- helpers ---------- */
 
 function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null) {
-    const parts = [
-      "message" in error ? error.message : null,
-      "details" in error ? error.details : null,
-      "hint" in error ? error.hint : null,
-    ].filter(
-      (part): part is string => typeof part === "string" && part.trim().length > 0,
-    );
-    const code =
-      "code" in error && typeof error.code === "string" ? ` (${error.code})` : "";
-    if (parts.length > 0) return `${parts.join(" ")}${code}`;
-  }
-  return fallback;
+  return getFriendlyErrorMessage(error, fallback, "ProjectDetails");
 }
 
 function formatPrice(price: number | null): string {
@@ -1216,28 +1205,19 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
   if (error || !project) {
     return (
-      <main className="mx-auto min-h-[65vh] w-full max-w-3xl px-4 py-10 sm:px-6">
-        <Link
-          href={projectHref}
-          className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 dark:text-blue-300"
-        >
-          <ArrowLeft size={17} />
-          Back to discovery
-        </Link>
-        <div role={error ? "alert" : "status"} className={`${PANEL} mt-6 p-6`}>
-          <h1 className="font-bold text-slate-900 dark:text-white">
-            {error ? "Business details could not be loaded" : "Business not found"}
-          </h1>
-          {error && (
-            <>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{error}</p>
-              <button type="button" onClick={() => void loadProject(true)} className={`${PRIMARY} mt-4`}>
-                Try again
-              </button>
-            </>
-          )}
-        </div>
-      </main>
+      <ErrorState
+        compact
+        title={error ? "We couldn't load this business" : "Business not found"}
+        description={
+          error
+            ? error
+            : "This business may have been removed or is no longer available."
+        }
+        onRetry={error ? () => void loadProject(true) : undefined}
+        retryLabel="Try again"
+        homeHref={projectHref}
+        homeLabel="Back to discovery"
+      />
     );
   }
 

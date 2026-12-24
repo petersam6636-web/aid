@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { triggerPushNotification } from "@/lib/notifications";
 import { useApp } from "@/lib/useApp";
 import PlatformGrowthAnalytics, {
@@ -98,11 +99,11 @@ function formatSupabaseError(error: {
   details?: string;
   hint?: string;
 }): string {
-  const parts = [error.message?.trim()];
-  if (error.code) parts.push(`Code: ${error.code}`);
-  if (error.details?.trim()) parts.push(`Details: ${error.details.trim()}`);
-  if (error.hint?.trim()) parts.push(`Hint: ${error.hint.trim()}`);
-  return parts.filter(Boolean).join(" — ");
+  return getFriendlyErrorMessage(
+    error,
+    "The announcement could not be sent. Please try again.",
+    "Admin announcement",
+  );
 }
 
 function getInitials(name: string | null, role: AccountRow["role"]): string {
@@ -445,10 +446,11 @@ export default function AdminPage() {
     } catch (sendError) {
       setStatus({
         type: "error",
-        message:
-          sendError instanceof Error
-            ? sendError.message
-            : "The announcement could not be sent.",
+        message: getFriendlyErrorMessage(
+          sendError,
+          "The announcement could not be sent. Please try again.",
+          "Admin send announcement",
+        ),
       });
     } finally {
       setSending(false);
@@ -504,10 +506,11 @@ export default function AdminPage() {
     } catch (actionError) {
       setStatus({
         type: "error",
-        message:
-          actionError instanceof Error
-            ? actionError.message
-            : "The action could not be completed.",
+        message: getFriendlyErrorMessage(
+          actionError,
+          "That action could not be completed. Please try again.",
+          "Admin action",
+        ),
       });
     } finally {
       setConfirmBusy(false);

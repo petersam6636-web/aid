@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import {
   deleteCloudinaryAssets,
   uploadToCloudinary,
@@ -246,12 +247,11 @@ export default function ProjectDetailsForm({
         }
 
       } catch (error) {
+        console.error("Address lookup failed:", error);
         setLocationStatus("partial");
 
         setLocationMessage(
-          error instanceof Error && error.message
-            ? `Coordinates captured, but address lookup failed: ${error.message}`
-            : "Your coordinates were captured, but we could not retrieve your address."
+          "Your coordinates were captured, but we couldn't look up the street address automatically. Please enter it manually."
         );
       }
 
@@ -424,14 +424,10 @@ export default function ProjectDetailsForm({
         try {
           await deleteCloudinaryAssets([logoAsset]);
         } catch (cleanupError) {
-          const submitMessage =
-            error instanceof Error ? error.message : "Project creation failed.";
+          console.error("Logo cleanup failed:", cleanupError);
+          console.error("Project creation failed:", error);
           throw new Error(
-            `${submitMessage} The uploaded logo could not be removed: ${
-              cleanupError instanceof Error
-                ? cleanupError.message
-                : "Unknown cleanup error."
-            }`,
+            "We couldn't save your business right now. Please try again.",
           );
         }
 
@@ -448,14 +444,15 @@ export default function ProjectDetailsForm({
         );
 
       if (roleError) {
+        console.error("Role update failed:", roleError);
         throw new Error(
-          `Project saved, but your account role could not be updated: ${roleError.message}`
+          "Your business details were saved, but we couldn't finish activating your account. Please try signing in again."
         );
       }
 
       if (roleUpdated !== true) {
         throw new Error(
-          "Project saved, but your role update was not confirmed."
+          "Your business details were saved, but we couldn't confirm your account update yet. Please refresh in a moment."
         );
       }
 
@@ -468,9 +465,11 @@ export default function ProjectDetailsForm({
     } catch (error) {
 
       setSubmitError(
-        error instanceof Error
-          ? error.message
-          : "We could not complete your registration. Please try again."
+        getFriendlyErrorMessage(
+          error,
+          "We could not complete your registration right now. Please try again.",
+          "ProjectDetailsForm submit",
+        )
       );
 
     } finally {

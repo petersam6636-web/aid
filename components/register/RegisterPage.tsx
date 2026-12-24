@@ -6,6 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import {
   AlertCircle,
@@ -26,32 +27,32 @@ import { useApp } from "@/lib/useApp";
 type Role = "customer" | "user" | "admin";
 
 function getAuthErrorMessage(error: unknown) {
-  if (error instanceof Error && error.message) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  if (typeof error === "string" && error) return error;
-  return "Authentication failed. Please try again.";
+  return getFriendlyErrorMessage(
+    error,
+    "We couldn't complete sign-in right now. Please try again.",
+    "Auth",
+  );
 }
 
 function getAuthErrorHint(message: string) {
   if (/rate limit|over_email_send_rate_limit|too many/i.test(message)) {
-    return "Too many confirmation emails were requested recently. Please wait a minute and try again, or configure custom SMTP in Supabase.";
+    return "Too many emails were requested recently. Please wait a minute and try again.";
   }
   if (/confirmation email|sending email|smtp/i.test(message)) {
-    return "Check Supabase Dashboard > Authentication > SMTP Settings. Verify your SMTP credentials, sender address/domain, and provider delivery logs.";
+    return "Please wait a moment and try again, or contact support if the email still doesn't arrive.";
   }
   return "";
 }
 
 function getCallbackErrorMessage(code: string | null, detail: string | null) {
   if (!code) return "";
-  if (detail) return detail;
+  if (detail) {
+    return getFriendlyErrorMessage(
+      detail,
+      "Something went wrong while confirming your account. Please try again.",
+      "Auth callback",
+    );
+  }
   switch (code) {
     case "link_expired":
       return "Your confirmation link has expired or was already used. Sign in or request a new confirmation email.";
@@ -262,9 +263,7 @@ export default function RegisterPage() {
 
       if (error) throw error;
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Something went wrong.",
-      );
+      setError(getAuthErrorMessage(error));
     } finally {
       setLoading(false);
     }

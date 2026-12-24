@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import {
   deleteCloudinaryAssets,
   getPrivateCloudinaryUrl,
@@ -418,9 +419,11 @@ function useFinanceQuery<T>(
       } catch (err) {
         if (active) {
           setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load financial data."
+            getFriendlyErrorMessage(
+              err,
+              "Unable to load financial data right now. Please try again.",
+              "FinanceCards load",
+            ),
           );
         }
       } finally {
@@ -1934,16 +1937,7 @@ function FormMessage({ message }: { message: string }) {
 }
 
 function getFinanceErrorMessage(error: unknown, fallback: string) {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return fallback;
+  return getFriendlyErrorMessage(error, fallback, "FinanceCards");
 }
 
 function FormButton({

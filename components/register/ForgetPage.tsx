@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import {
   AlertCircle,
   ArrowLeft,
@@ -189,7 +190,13 @@ export default function ForgetPage() {
         setMessage("Password reset instructions have been sent to your email.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          "We couldn't update your password right now. Please try again.",
+          "Password reset",
+        ),
+      );
     } finally {
       setLoading(false);
     }
@@ -208,7 +215,11 @@ export default function ForgetPage() {
       setMessage("A new reset link has been sent to your inbox.");
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not resend the reset link.",
+        getFriendlyErrorMessage(
+          err,
+          "We couldn't resend the reset link right now. Please try again.",
+          "Password reset resend",
+        ),
       );
     } finally {
       setResending(false);

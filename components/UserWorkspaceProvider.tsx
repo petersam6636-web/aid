@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import type {
   BusinessProfile,
   Role,
@@ -80,16 +81,11 @@ const UserWorkspaceContext =
   createContext<UserWorkspaceContextValue | null>(null);
 
 function getErrorMessage(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return "Unable to load workspace data.";
+  return getFriendlyErrorMessage(
+    error,
+    "Unable to load your workspace right now. Please try again.",
+    "UserWorkspace",
+  );
 }
 
 function idleState<T>(data: T): LoadState<T> {

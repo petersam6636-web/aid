@@ -1,10 +1,11 @@
 "use client";
 
 import BusinessFinanceDashboard from "@/components/finance/BusinessFinanceDashboard";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 
 export default function UserSalesPage() {
-  const { project } = useUserWorkspace();
+  const { project, loadProject } = useUserWorkspace();
 
   if (project.status === "idle" || project.status === "loading") {
     return (
@@ -18,12 +19,18 @@ export default function UserSalesPage() {
 
   if (project.status === "error" || !project.data) {
     return (
-      <div
-        role="alert"
-        className="mx-auto mt-8 max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300"
-      >
-        {project.error ?? "Your business project could not be loaded."}
-      </div>
+      <ErrorState
+        compact
+        title="We couldn't load your finances"
+        description={
+          project.error ??
+          "Your business information isn't available right now. Please try again."
+        }
+        onRetry={() => void loadProject(true)}
+        retryLabel="Try again"
+        homeHref="/user"
+        homeLabel="Dashboard"
+      />
     );
   }
 

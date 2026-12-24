@@ -15,6 +15,7 @@ import {
   deleteCloudinaryAssets, uploadToCloudinary, type CloudinaryAsset,
 } from "@/lib/cloudinary/client";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import type { Service, ServiceSub } from "@/types";
 
 /* ---------- Types and constants ---------- */
@@ -52,10 +53,11 @@ const footerClass =
 /* ---------- Helpers ---------- */
 
 function getErrorMessage(error: unknown): string {
-  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") {
-    return error.message;
-  }
-  return "Something went wrong. Please try again.";
+  return getFriendlyErrorMessage(
+    error,
+    "Something went wrong. Please try again.",
+    "ServicesManagement",
+  );
 }
 
 function formatPrice(price: number | null): string | null {
