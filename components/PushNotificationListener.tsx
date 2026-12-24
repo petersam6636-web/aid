@@ -4,8 +4,10 @@ import { useEffect, useMemo } from "react";
 import { useApp } from "@/lib/useApp";
 import { createClient } from "@/lib/supabase/client";
 import {
+  hasShownNotificationKey,
   listenForForegroundMessages,
   showBrowserNotification,
+  triggerPushNotification,
   syncPushSubscriptionIfGranted,
 } from "@/lib/notifications";
 
@@ -71,10 +73,95 @@ export default function PushNotificationListener() {
 
     let active = true;
     let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+    let membershipChannel: ReturnType<typeof supabase.channel> | null = null;
     let announcementChannel: ReturnType<typeof supabase.channel> | null = null;
     let subscribedKey = "";
     let userRole: string = "customer";
     const senderTitleCache = new Map<string, string>();
+    const relayedMessageIds = new Set<string>();
+
+    const relayAndNotifyMessage = (record: Record<string, unknown>, fallbackConversationId: string) => {
+      if (!active) return;
+      const messageId = typeof record.id === "string" ? record.id : "";
+      const senderId = typeof record.sender_id === "string" ? record.sender_id : "";
+      const msgConversationId =
+        typeof record.conversation_id === "string"
+          ? record.conversation_id
+          : fallbackConversationId;
+      const isRead = record.is_read === true;
+
+      // Skip messages sent by the current user or already read.
+      // Allow null/empty sender_id so automatic/trigger system messages still notify!
+      if ((senderId && senderId === userId) || isRead) return;
+
+      window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+
+      const dedupeKey = messageId ? `msg:${messageId}` : "";
+      if (isViewingConversation(msgConversationId)) return;
+      if (dedupeKey && hasShownNotificationKey(dedupeKey)) return;
+
+      const inboxRoute = userRole === "user" ? "/user/inbox" : "/indox";
+      const destination = `${inboxRoute}?conversationId=${encodeURIComponent(msgConversationId)}`;
+      const body = previewContent(record.content, record.attachments);
+
+      const resolveTitle = senderId
+        ? getSenderTitle(senderId, msgConversationId)
+        : Promise.resolve("New message on Buzaid");
+
+      void resolveTitle.then((title) => {
+        if (!active) return;
+        void showBrowserNotification({
+          title,
+          body,
+          destination,
+          conversationId: msgConversationId,
+          tag: messageId
+            ? `buzaid-msg-${messageId}`
+            : `buzaid-chat-${msgConversationId}`,
+          dedupeKey: dedupeKey || `chat:${msgConversationId}:${body}`,
+        });
+      });
+
+      // Also relay to FCM for the current user's registered devices so trigger-inserted
+      // messages always deliver push notifications even without a DB webhook configured.
+      if (messageId && !relayedMessageIds.has(messageId)) {
+        relayedMessageIds.add(messageId);
+        if (relayedMessageIds.size > 200) {
+          const oldest = relayedMessageIds.values().next().value;
+          if (oldest) relayedMessageIds.delete(oldest);
+        }
+        triggerPushNotification({
+          action: "self_message",
+          source: "messages",
+          messageId,
+        });
+      }
+    };
+
+    const checkRecentUnreadInConversations = async (conversationIds: string[]) => {
+      if (conversationIds.length === 0) return;
+      try {
+        const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+        const { data: recentMessages, error } = await supabase
+          .from("messages")
+          .select("id,conversation_id,sender_id,content,attachments,is_read,created_at")
+          .in("conversation_id", conversationIds)
+          .or("is_read.eq.false,is_read.is.null")
+          .gte("created_at", twoMinutesAgo)
+          .order("created_at", { ascending: false })
+          .limit(10);
+        if (error || !active || !recentMessages) return;
+
+        for (const msg of recentMessages) {
+          relayAndNotifyMessage(
+            msg as unknown as Record<string, unknown>,
+            msg.conversation_id,
+          );
+        }
+      } catch (err) {
+        console.warn("Could not check recent unread messages:", err);
+      }
+    };
 
     const getSenderTitle = async (
       senderId: string,
@@ -128,7 +215,7 @@ export default function PushNotificationListener() {
       }
     };
 
-    const setupSubscriptions = async () => {
+    const setupSubscriptions = async (checkNewConversationIds?: string[]) => {
       try {
         const [{ data: roleRow }, { data: memberRows }] = await Promise.all([
           supabase
@@ -172,52 +259,9 @@ export default function PushNotificationListener() {
                   filter: `conversation_id=eq.${conversationId}`,
                 },
                 (payload) => {
-                  if (!active) return;
-                  const record = payload.new as Record<string, unknown>;
-                  const messageId =
-                    typeof record.id === "string" ? record.id : "";
-                  const senderId =
-                    typeof record.sender_id === "string"
-                      ? record.sender_id
-                      : "";
-                  const msgConversationId =
-                    typeof record.conversation_id === "string"
-                      ? record.conversation_id
-                      : conversationId;
-                  const isRead = record.is_read === true;
-
-                  if (!senderId || senderId === userId || isRead) return;
-
-                  window.dispatchEvent(
-                    new Event("buzaid:unread-messages-changed"),
-                  );
-
-                  if (isViewingConversation(msgConversationId)) return;
-
-                  const inboxRoute =
-                    userRole === "user" ? "/user/inbox" : "/indox";
-                  const destination = `${inboxRoute}?conversationId=${encodeURIComponent(msgConversationId)}`;
-                  const body = previewContent(
-                    record.content,
-                    record.attachments,
-                  );
-
-                  void getSenderTitle(senderId, msgConversationId).then(
-                    (title) => {
-                      if (!active) return;
-                      void showBrowserNotification({
-                        title,
-                        body,
-                        destination,
-                        conversationId: msgConversationId,
-                        tag: messageId
-                          ? `buzaid-msg-${messageId}`
-                          : `buzaid-chat-${msgConversationId}`,
-                        dedupeKey: messageId
-                          ? `msg:${messageId}`
-                          : `chat:${msgConversationId}:${body}`,
-                      });
-                    },
+                  relayAndNotifyMessage(
+                    payload.new as Record<string, unknown>,
+                    conversationId,
                   );
                 },
               );
@@ -226,10 +270,39 @@ export default function PushNotificationListener() {
             subscribedKey = nextKey;
           }
         }
+
+        if (checkNewConversationIds && checkNewConversationIds.length > 0) {
+          await checkRecentUnreadInConversations(checkNewConversationIds);
+        }
       } catch (error) {
         console.warn("Could not subscribe to unread message notifications:", error);
       }
     };
+
+    // Listen for newly created conversations (e.g. from database triggers / queue actions)
+    membershipChannel = supabase
+      .channel(`unread-memberships:${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "conversation_members",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const record = payload.new as Record<string, unknown>;
+          const newConversationId =
+            typeof record.conversation_id === "string"
+              ? record.conversation_id
+              : "";
+          void setupSubscriptions(
+            newConversationId ? [newConversationId] : undefined,
+          );
+        },
+      )
+      .subscribe();
 
     // Also subscribe to direct announcements (user_messages)
     announcementChannel = supabase
@@ -253,8 +326,14 @@ export default function PushNotificationListener() {
               : "";
           const body = previewContent(record.content, record.attachments);
           const inboxRoute = userRole === "user" ? "/user/inbox" : "/indox";
+          const dedupeKey = adminMsgId
+            ? `announcement:${adminMsgId}`
+            : msgId
+              ? `user_msg:${msgId}`
+              : `announcement:${body}`;
 
           window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
+          if (hasShownNotificationKey(dedupeKey)) return;
 
           void showBrowserNotification({
             title: "Buzaid Announcement",
@@ -266,12 +345,17 @@ export default function PushNotificationListener() {
               : msgId
                 ? `buzaid-user-msg-${msgId}`
                 : "buzaid-announcement",
-            dedupeKey: adminMsgId
-              ? `announcement:${adminMsgId}`
-              : msgId
-                ? `user_msg:${msgId}`
-                : `announcement:${body}`,
+            dedupeKey,
           });
+
+          if (msgId && !relayedMessageIds.has(`um:${msgId}`)) {
+            relayedMessageIds.add(`um:${msgId}`);
+            triggerPushNotification({
+              action: "self_message",
+              source: "user_messages",
+              messageId: msgId,
+            });
+          }
         },
       )
       .subscribe();
@@ -281,7 +365,13 @@ export default function PushNotificationListener() {
     const onMembersUpdated = () => {
       void setupSubscriptions();
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void setupSubscriptions();
+      }
+    };
     window.addEventListener("buzaid:linked-members-updated", onMembersUpdated);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       active = false;
@@ -289,7 +379,12 @@ export default function PushNotificationListener() {
         "buzaid:linked-members-updated",
         onMembersUpdated,
       );
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       removeMessageChannel();
+      if (membershipChannel) {
+        void supabase.removeChannel(membershipChannel);
+        membershipChannel = null;
+      }
       if (announcementChannel) {
         void supabase.removeChannel(announcementChannel);
         announcementChannel = null;

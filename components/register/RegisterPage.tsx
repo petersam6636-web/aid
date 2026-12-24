@@ -255,17 +255,17 @@ export default function RegisterPage() {
   const errorHint = getAuthErrorHint(error);
 
   return (
-    <main className="relative flex min-h-[100dvh] items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-4 dark:bg-[#0B1220] sm:px-6 sm:py-6">
+    <main className="relative flex min-h-[100dvh] items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-5 dark:bg-[#0B1220] sm:px-6 sm:py-8">
       {/* Subtle background ambience */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <div className="absolute -left-28 -top-28 h-80 w-80 rounded-full bg-blue-500/10 blur-3xl dark:bg-blue-600/15" />
         <div className="absolute -bottom-32 -right-24 h-96 w-96 rounded-full bg-sky-400/10 blur-3xl dark:bg-blue-500/10" />
       </div>
 
-      <div className="relative z-10 w-full max-w-md lg:max-w-[920px]">
+      <div className="relative z-10 w-full max-w-md lg:max-w-[960px]">
         <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-xl shadow-slate-900/5 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-2xl dark:shadow-black/45 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {/* Left brand panel (desktop) */}
-          <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0B1733] via-[#12337A] to-[#2563EB] p-7 text-white lg:flex">
+          <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0B1733] via-[#12337A] to-[#2563EB] p-8 text-white lg:flex">
             <div
               className="pointer-events-none absolute inset-0 opacity-[0.07]"
               style={{
@@ -284,64 +284,64 @@ export default function RegisterPage() {
                 <Image
                   src="/logo.png"
                   alt="Buzaid"
-                  width={32}
-                  height={32}
+                  width={34}
+                  height={34}
                   className="h-full w-full object-contain"
                   priority
                 />
               </div>
               <div>
                 <p className="text-base font-bold tracking-tight">Buzaid</p>
-                <p className="text-[11px] text-blue-100/80">
+                <p className="text-xs text-blue-100/80">
                   Business &amp; Queue Platform
                 </p>
               </div>
             </div>
 
             {/* Hero value proposition */}
-            <div className="relative my-5">
-              <h2 className="text-2xl font-bold leading-[1.18] tracking-tight">
+            <div className="relative my-7">
+              <h2 className="text-[26px] font-bold leading-[1.16] tracking-tight">
                 Skip the wait.
                 <br />
                 Manage with ease.
               </h2>
-              <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-blue-100/85">
+              <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-blue-100/85">
                 Discover trusted local services, monitor your queue live, and run
                 your business smoothly from one clean workspace.
               </p>
 
-              <div className="mt-5 space-y-2">
-                <div className="flex items-center gap-3 rounded-xl border border-white/12 bg-white/[0.07] px-3.5 py-2.5 backdrop-blur-sm">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
-                    <Clock size={16} aria-hidden="true" />
+              <div className="mt-6 space-y-2.5">
+                <div className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-white/[0.07] px-4 py-3 backdrop-blur-sm">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
+                    <Clock size={17} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[13px] font-semibold">Join queues live</p>
-                    <p className="text-[11px] text-blue-100/75">
+                    <p className="text-sm font-semibold">Join queues live</p>
+                    <p className="text-xs text-blue-100/75">
                       See your position and wait time anywhere
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-xl border border-white/12 bg-white/[0.07] px-3.5 py-2.5 backdrop-blur-sm">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
-                    <BellRing size={16} aria-hidden="true" />
+                <div className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-white/[0.07] px-4 py-3 backdrop-blur-sm">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
+                    <BellRing size={17} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[13px] font-semibold">Instant alerts</p>
-                    <p className="text-[11px] text-blue-100/75">
+                    <p className="text-sm font-semibold">Instant alerts</p>
+                    <p className="text-xs text-blue-100/75">
                       Get notified for new messages and your turn
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-xl border border-white/12 bg-white/[0.07] px-3.5 py-2.5 backdrop-blur-sm">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
-                    <Store size={16} aria-hidden="true" />
+                <div className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-white/[0.07] px-4 py-3 backdrop-blur-sm">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/30 text-sky-200">
+                    <Store size={17} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[13px] font-semibold">Built for businesses</p>
-                    <p className="text-[11px] text-blue-100/75">
+                    <p className="text-sm font-semibold">Built for businesses</p>
+                    <p className="text-xs text-blue-100/75">
                       Services, customers, queues &amp; sales in one place
                     </p>
                   </div>
@@ -355,15 +355,15 @@ export default function RegisterPage() {
           </aside>
 
           {/* Right authentication panel */}
-          <section className="flex flex-col justify-center p-5 sm:p-6 lg:px-8 lg:py-6">
+          <section className="flex flex-col justify-center p-6 sm:p-7 lg:px-9 lg:py-8">
             {/* Compact mobile brand header */}
-            <div className="mb-4 flex items-center justify-center gap-2 lg:hidden">
+            <div className="mb-5 flex items-center justify-center gap-2.5 lg:hidden">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm dark:border-[#253247]">
                 <Image
                   src="/logo.png"
                   alt="Buzaid"
-                  width={28}
-                  height={28}
+                  width={30}
+                  height={30}
                   className="h-full w-full object-contain"
                   priority
                 />
@@ -377,14 +377,14 @@ export default function RegisterPage() {
             <div
               role="tablist"
               aria-label="Authentication mode"
-              className="mx-auto mb-4 grid w-full max-w-[270px] grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-[#0B1220]"
+              className="mx-auto mb-5 flex w-fit items-center gap-1 rounded-xl bg-slate-100 p-1.5 dark:bg-[#0B1220]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={isLogin}
                 onClick={() => switchMode(true)}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:text-[13px] ${
+                className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
                   isLogin
                     ? "bg-white text-slate-900 shadow-sm dark:bg-[#172A46] dark:text-white"
                     : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
@@ -397,7 +397,7 @@ export default function RegisterPage() {
                 role="tab"
                 aria-selected={!isLogin}
                 onClick={() => switchMode(false)}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:text-[13px] ${
+                className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
                   !isLogin
                     ? "bg-white text-slate-900 shadow-sm dark:bg-[#172A46] dark:text-white"
                     : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
@@ -408,26 +408,26 @@ export default function RegisterPage() {
             </div>
 
             <div ref={authPanelRef}>
-              <header className="mb-4">
-                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+              <header className="mb-5">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
                   {isLogin ? "Welcome back" : "Get started with Buzaid"}
                 </h1>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 sm:text-sm">
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   {isLogin
                     ? "Sign in with your email or Google account."
                     : "Create your free account in seconds."}
                 </p>
               </header>
 
-              <form onSubmit={handleSubmit} className="space-y-3">
+              <form onSubmit={handleSubmit} className="space-y-3.5">
                 <div>
                   <label
                     htmlFor="register-email"
-                    className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
+                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
                   >
                     Email address
                   </label>
-                  <div className="relative mt-1">
+                  <div className="relative mt-1.5">
                     <Mail
                       size={16}
                       aria-hidden="true"
@@ -443,7 +443,7 @@ export default function RegisterPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#0B1220]"
+                      className="h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#0B1220]"
                     />
                   </div>
                 </div>
@@ -452,7 +452,7 @@ export default function RegisterPage() {
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="register-password"
-                      className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
+                      className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
                     >
                       Password
                     </label>
@@ -466,7 +466,7 @@ export default function RegisterPage() {
                       </button>
                     )}
                   </div>
-                  <div className="relative mt-1">
+                  <div className="relative mt-1.5">
                     <Lock
                       size={16}
                       aria-hidden="true"
@@ -483,7 +483,7 @@ export default function RegisterPage() {
                       placeholder={
                         isLogin ? "Enter your password" : "At least 8 characters"
                       }
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-11 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#0B1220]"
+                      className="h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-11 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#0B1220]"
                     />
                     <button
                       type="button"
@@ -491,11 +491,11 @@ export default function RegisterPage() {
                       aria-label={showPassword ? "Hide password" : "Show password"}
                       className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-[#172A46] dark:hover:text-slate-200"
                     >
-                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
                   {!isLogin && (
-                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                       Use at least 8 characters for a stronger password.
                     </p>
                   )}
@@ -531,7 +531,7 @@ export default function RegisterPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition hover:bg-blue-700 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-[#111C2E]"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition hover:bg-blue-700 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-[#111C2E]"
                 >
                   {loading ? (
                     <>
@@ -547,7 +547,7 @@ export default function RegisterPage() {
                 </button>
               </form>
 
-              <div className="my-3.5 flex items-center gap-3">
+              <div className="my-4 flex items-center gap-3">
                 <div className="h-px flex-1 bg-slate-200 dark:bg-[#253247]" />
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                   or
@@ -559,9 +559,9 @@ export default function RegisterPage() {
                 type="button"
                 onClick={handleGoogle}
                 disabled={loading}
-                className="flex min-h-10 w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-[#172A46]"
+                className="flex min-h-[42px] w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-[#172A46]"
               >
-                <svg viewBox="0 0 48 48" className="h-[18px] w-[18px] shrink-0" aria-hidden="true">
+                <svg viewBox="0 0 48 48" className="h-5 w-5 shrink-0" aria-hidden="true">
                   <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
                   <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.3 5.66c4.25-3.92 6.46-9.7 6.46-17.31Z" />
                   <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.75-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.86.92 7.52 2.56 10.78l7.97-6.19Z" />
@@ -570,7 +570,7 @@ export default function RegisterPage() {
                 Continue with Google
               </button>
 
-              <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <p className="mt-5 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 By continuing, you agree to Buzaid&apos;s Terms of Service and
                 Privacy Policy.
               </p>
@@ -578,7 +578,7 @@ export default function RegisterPage() {
           </section>
         </div>
 
-        <p className="mt-3.5 text-center text-xs text-slate-500 dark:text-slate-400 lg:hidden">
+        <p className="mt-4 text-center text-xs text-slate-500 dark:text-slate-400 lg:hidden">
           {isLogin ? "New to Buzaid?" : "Already have an account?"}{" "}
           <button
             type="button"

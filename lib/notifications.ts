@@ -32,9 +32,18 @@ export type PushTriggerPayload =
       action: "admin_announcement";
       content: string;
       adminMessageId?: string | null;
+    }
+  | {
+      action: "self_message";
+      source: "messages" | "user_messages";
+      messageId: string;
     };
 
 const shownNotificationKeys = new Set<string>();
+
+export function hasShownNotificationKey(key: string): boolean {
+  return Boolean(key) && shownNotificationKeys.has(key);
+}
 
 export function markNotificationKeyShown(key: string): boolean {
   if (!key) return true;

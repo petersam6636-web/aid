@@ -455,6 +455,142 @@ export async function POST(request: Request) {
       });
     }
 
+    // 5) Authenticated recipient relay for trigger/automatic messages
+    //    Safely sends FCM only to the signed-in user's own registered devices
+    //    after verifying a real unread message or announcement belongs to them.
+    if (action === "self_message") {
+      const source = readText(body.source) === "user_messages" ? "user_messages" : "messages";
+      const messageId = readText(body.messageId);
+      if (!messageId) {
+        return jsonError("messageId is required.", 400);
+      }
+
+      let title = "New message on Buzaid";
+      let preview = "You have a new unread message.";
+      let conversationId = "announcement";
+      let tag = `buzaid-msg-${messageId}`;
+
+      if (source === "user_messages") {
+        const { data: userMsg, error: userMsgError } = await db
+          .from("user_messages")
+          .select("id,user_id,admin_message_id,content,attachments,conversation_id,is_read")
+          .eq("id", messageId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (userMsgError) throw userMsgError;
+        if (!userMsg || userMsg.is_read === true) {
+          return NextResponse.json({ success: true, sent: 0, failed: 0, skipped: true });
+        }
+
+        title = "Buzaid Announcement";
+        preview = previewText(
+          readText(userMsg.content),
+          Array.isArray(userMsg.attachments) && userMsg.attachments.length > 0,
+        );
+        conversationId = readText(userMsg.conversation_id) ?? "announcement";
+        tag = userMsg.admin_message_id
+          ? `buzaid-announcement-${userMsg.admin_message_id}`
+          : `buzaid-user-msg-${userMsg.id}`;
+      } else {
+        const { data: msg, error: msgError } = await db
+          .from("messages")
+          .select("id,conversation_id,sender_id,content,attachments,is_read")
+          .eq("id", messageId)
+          .maybeSingle();
+        if (msgError) throw msgError;
+        if (!msg || msg.is_read === true || msg.sender_id === user.id) {
+          return NextResponse.json({ success: true, sent: 0, failed: 0, skipped: true });
+        }
+
+        const { data: membership, error: memberError } = await db
+          .from("conversation_members")
+          .select("user_id,project_id")
+          .eq("conversation_id", msg.conversation_id)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (memberError) throw memberError;
+        if (!membership) {
+          return jsonError("You are not a member of this conversation.", 403);
+        }
+
+        conversationId = msg.conversation_id;
+        preview = previewText(
+          readText(msg.content),
+          Array.isArray(msg.attachments) && msg.attachments.length > 0,
+        );
+        tag = `buzaid-msg-${msg.id}`;
+
+        if (msg.sender_id) {
+          const [{ data: senderRole }, { data: senderMember }] = await Promise.all([
+            db
+              .from("roles")
+              .select("role,user_name")
+              .eq("user_id", msg.sender_id)
+              .maybeSingle(),
+            db
+              .from("conversation_members")
+              .select("project_id")
+              .eq("conversation_id", msg.conversation_id)
+              .eq("user_id", msg.sender_id)
+              .maybeSingle(),
+          ]);
+          if (senderRole?.role === "user" && senderMember?.project_id) {
+            const { data: project } = await db
+              .from("project")
+              .select("business_name")
+              .eq("id", senderMember.project_id)
+              .maybeSingle();
+            if (project?.business_name?.trim()) {
+              title = `New message from ${project.business_name.trim()}`;
+            }
+          } else if (senderRole?.user_name?.trim()) {
+            title = `New message from ${senderRole.user_name.trim()}`;
+          }
+        }
+      }
+
+      const { data: subscriptions, error: subError } = await db
+        .from("push_subscriptions")
+        .select("id,user_id,fcm_token")
+        .eq("user_id", user.id);
+      if (subError) throw subError;
+      if (!subscriptions || subscriptions.length === 0) {
+        return NextResponse.json({
+          success: true,
+          sent: 0,
+          failed: 0,
+          reason: "No registered push token for this account.",
+        });
+      }
+
+      const { data: roleRow } = await db
+        .from("roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      const roleByUser = new Map<string, string>([
+        [user.id, roleRow?.role ?? "customer"],
+      ]);
+
+      const result = await sendFcmPushToSubscriptions({
+        supabase: db,
+        subscriptions,
+        title,
+        body: preview,
+        conversationId,
+        messageId,
+        tag,
+        roleByUser,
+        origin,
+      });
+
+      return NextResponse.json({
+        success: result.failed === 0,
+        usingServiceRole,
+        ...result,
+      });
+    }
+
     return jsonError("Unknown push notification action.", 400);
   } catch (error) {
     console.error("Push notification API failed:", error);

@@ -217,8 +217,16 @@ async function handler(request: Request): Promise<Response> {
   const record =
     payload.record && typeof payload.record === "object" && !Array.isArray(payload.record)
       ? (payload.record as JsonObject)
-      : payload;
+      : payload.new && typeof payload.new === "object" && !Array.isArray(payload.new)
+        ? (payload.new as JsonObject)
+        : payload;
   const table = readString(payload.table) ?? "";
+
+  if (record.is_read === true) {
+    return jsonResponse({ success: true, skipped: true, reason: "Message is already read" });
+  }
+
+  const messageId = readString(record.id) ?? "";
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
   let accessToken: string;
@@ -242,11 +250,11 @@ async function handler(request: Request): Promise<Response> {
   let senderId: string | null = null;
   let body = "You have a new update";
   let title = "New message on Buzaid";
-  let notificationTag = "buzaid-message";
+  let notificationTag = messageId ? `buzaid-msg-${messageId}` : "buzaid-message";
 
   const isMessagesTable =
     table === "messages" ||
-    (!table && Boolean(record.conversation_id && record.sender_id));
+    (!table && Boolean(record.conversation_id));
   const isUserMessagesTable =
     table === "user_messages" ||
     (!table && !isMessagesTable && Boolean(record.user_id));
@@ -258,10 +266,12 @@ async function handler(request: Request): Promise<Response> {
     conversationId = readString(record.conversation_id);
     senderId = readString(record.sender_id);
     body = previewFromMessage(record);
-    if (!conversationId || !senderId) {
-      return jsonResponse({ error: "Missing conversation or sender" }, 400);
+    if (!conversationId) {
+      return jsonResponse({ error: "Missing conversation_id" }, 400);
     }
-    notificationTag = `buzaid-chat-${conversationId}`;
+    notificationTag = messageId
+      ? `buzaid-msg-${messageId}`
+      : `buzaid-chat-${conversationId}`;
 
     const { data: members, error: membersError } = await supabase
       .from("conversation_members")
@@ -277,31 +287,45 @@ async function handler(request: Request): Promise<Response> {
         (members ?? [])
           .map((member) => member.user_id)
           .filter((userId): userId is string =>
-            typeof userId === "string" && userId !== senderId
+            typeof userId === "string" && (!senderId || userId !== senderId)
           ),
       ),
     ];
 
-    const { data: senderRole } = await supabase
-      .from("roles")
-      .select("role,user_name")
-      .eq("user_id", senderId)
-      .maybeSingle();
-    const senderProjectId =
-      (members ?? []).find((member) => member.user_id === senderId)?.project_id ??
-      null;
-    const { data: senderProject } = senderProjectId
-      ? await supabase
+    if (senderId) {
+      const { data: senderRole } = await supabase
+        .from("roles")
+        .select("role,user_name")
+        .eq("user_id", senderId)
+        .maybeSingle();
+      const senderProjectId =
+        (members ?? []).find((member) => member.user_id === senderId)?.project_id ??
+        null;
+      const { data: senderProject } = senderProjectId
+        ? await supabase
+            .from("project")
+            .select("business_name")
+            .eq("id", senderProjectId)
+            .maybeSingle()
+        : { data: null };
+
+      if (senderRole?.role === "user" && senderProject?.business_name) {
+        title = `New message from ${senderProject.business_name}`;
+      } else if (senderRole?.user_name) {
+        title = `New message from ${senderRole.user_name}`;
+      }
+    } else {
+      const projectId = (members ?? []).find((member) => member.project_id)?.project_id ?? null;
+      if (projectId) {
+        const { data: projectRow } = await supabase
           .from("project")
           .select("business_name")
-          .eq("id", senderProjectId)
-          .maybeSingle()
-      : { data: null };
-
-    if (senderRole?.role === "user" && senderProject?.business_name) {
-      title = `New message from ${senderProject.business_name}`;
-    } else if (senderRole?.user_name) {
-      title = `New message from ${senderRole.user_name}`;
+          .eq("id", projectId)
+          .maybeSingle();
+        if (projectRow?.business_name) {
+          title = `${projectRow.business_name}`;
+        }
+      }
     }
   } else if (isUserMessagesTable) {
     const recipientId = readString(record.user_id);
@@ -464,6 +488,7 @@ async function handler(request: Request): Promise<Response> {
               title,
               body,
               conversation_id: conversationId ?? "",
+              message_id: messageId,
               destination,
               tag: notificationTag,
             },
