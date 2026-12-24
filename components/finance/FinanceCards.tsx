@@ -2404,8 +2404,12 @@ export function RecordDebtPaymentDialog({
         throw new Error("The customer's balance has changed. Please try again.");
       }
 
-      const nextPaid = Number(current.amount_paid) + value;
-      const nextBalance = Math.max(0, currentBalance - value);
+      const nextPaid = Math.round((Number(current.amount_paid) + value) * 100) / 100;
+      const nextBalance = Math.max(
+        0,
+        Math.round((currentBalance - value) * 100) / 100,
+      );
+      const isFullyPaid = nextBalance === 0;
 
       const { data: auth, error: authError } =
         await supabase.auth.getUser();
@@ -2451,13 +2455,15 @@ export function RecordDebtPaymentDialog({
         throw paymentError;
       }
 
-      // Update the debt's outstanding balance.
+      // Update the debt's outstanding balance and stamp paid_at once fully paid.
+      const nowIso = new Date().toISOString();
       const { error: updateError } = await supabase
         .from("business_debts")
         .update({
           amount_paid: nextPaid,
-          status: nextBalance === 0 ? "paid" : "partially_paid",
-          updated_at: new Date().toISOString(),
+          status: isFullyPaid ? "paid" : "partially_paid",
+          paid_at: isFullyPaid ? nowIso : null,
+          updated_at: nowIso,
         })
         .eq("id", activeDebt.id)
         .eq("project_id", projectId);

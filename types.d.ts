@@ -197,6 +197,7 @@ export type BusinessDebtsRow = {
   status: DebtStatus;
   created_at: string;
   updated_at: string;
+  paid_at?: string | null;
   service_mode: string | null;
 };
 
