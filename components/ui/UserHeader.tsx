@@ -4,10 +4,26 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, ArrowLeft, Bell, Search, UserRound } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowUpRight,
+  Bell,
+  Search,
+  UserRound,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { INBOX_RETURN_PATH_KEY } from "@/components/NavigationHistoryTracker";
+
+export type SearchQuickRoute = {
+  label: string;
+  href: string;
+  description: string;
+  icon: LucideIcon;
+  keywords?: string[];
+};
 
 type HeaderProps = {
   profileImage?: string | null;
@@ -15,6 +31,8 @@ type HeaderProps = {
   userGender?: "male" | "female" | null;
   homeHref?: string;
   searchAction?: string | null;
+  searchPlaceholder?: string;
+  quickRoutes?: SearchQuickRoute[];
   inboxHref?: string;
   profileHref?: string;
   compact?: boolean;
@@ -64,6 +82,8 @@ export default function UserHeader({
   userGender = null,
   homeHref = "/",
   searchAction = "/search",
+  searchPlaceholder = "Search anything...",
+  quickRoutes,
   inboxHref = "/inbox",
   profileHref = "/profile",
   compact = false,
@@ -78,12 +98,207 @@ export default function UserHeader({
     photo: string | null;
     name: string | null;
   } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const desktopSearchRef = useRef<HTMLDivElement>(null);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
   const displayUserName =
     userName ?? authenticatedProfile?.name ?? "My Profile";
   const displayProfileImage =
     profileImage ?? authenticatedProfile?.photo ?? null;
   const inboxIsActive = pathname === inboxHref;
   const profileIsActive = pathname === profileHref;
+
+  const hasQuickRoutes = Boolean(quickRoutes && quickRoutes.length > 0);
+  const filteredQuickRoutes = useMemo(() => {
+    if (!quickRoutes || quickRoutes.length === 0) return [];
+    const normalized = searchQuery.trim().toLowerCase();
+    if (!normalized) return quickRoutes;
+    return quickRoutes.filter((route) => {
+      const haystack = [
+        route.label,
+        route.description,
+        route.href,
+        ...(route.keywords ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalized);
+    });
+  }, [quickRoutes, searchQuery]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        desktopSearchRef.current?.contains(target) ||
+        mobileSearchRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSearchOpen(false);
+      setHighlightedIndex(-1);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+    };
+  }, [searchOpen]);
+
+  const navigateToQuickRoute = (href: string) => {
+    setSearchOpen(false);
+    setHighlightedIndex(-1);
+    setSearchQuery("");
+    router.push(href);
+  };
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!hasQuickRoutes) return;
+    if (event.key === "Escape") {
+      setSearchOpen(false);
+      setHighlightedIndex(-1);
+      event.currentTarget.blur();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!searchOpen) {
+        setSearchOpen(true);
+        setHighlightedIndex(0);
+        return;
+      }
+      setHighlightedIndex((prev) =>
+        filteredQuickRoutes.length === 0
+          ? -1
+          : (prev + 1) % filteredQuickRoutes.length,
+      );
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!searchOpen || filteredQuickRoutes.length === 0) return;
+      setHighlightedIndex((prev) =>
+        prev <= 0 ? filteredQuickRoutes.length - 1 : prev - 1,
+      );
+      return;
+    }
+    if (event.key === "Enter" && searchOpen && highlightedIndex >= 0) {
+      const targetRoute = filteredQuickRoutes[highlightedIndex];
+      if (targetRoute) {
+        event.preventDefault();
+        navigateToQuickRoute(targetRoute.href);
+      }
+    }
+  };
+
+  const handleSearchSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (hasQuickRoutes && searchQuery.trim() && filteredQuickRoutes.length === 1) {
+      event.preventDefault();
+      navigateToQuickRoute(filteredQuickRoutes[0].href);
+      return;
+    }
+    setSearchOpen(false);
+    setHighlightedIndex(-1);
+  };
+
+  const renderQuickRoutesPopup = (listboxId: string) => {
+    if (!hasQuickRoutes || !searchOpen) return null;
+
+    return (
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label="Quick navigation"
+        className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xl shadow-slate-900/10 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-2xl dark:shadow-black/50"
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 dark:border-[#253247]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {searchQuery.trim() ? "Matching pages" : "Quick navigation"}
+          </span>
+          <span className="hidden text-[11px] text-slate-400 dark:text-slate-500 sm:inline">
+            Click to open
+          </span>
+        </div>
+
+        {filteredQuickRoutes.length > 0 ? (
+          <ul className="max-h-80 divide-y divide-slate-100/80 overflow-y-auto p-1.5 dark:divide-[#253247]/60">
+            {filteredQuickRoutes.map((route, index) => {
+              const Icon = route.icon;
+              const isCurrent =
+                pathname === route.href ||
+                pathname.startsWith(`${route.href}/`);
+              const isHighlighted = index === highlightedIndex;
+
+              return (
+                <li key={route.href} role="option" aria-selected={isHighlighted || isCurrent}>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHighlightedIndex(index)}
+                    onClick={() => navigateToQuickRoute(route.href)}
+                    className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                      isHighlighted || isCurrent
+                        ? "bg-blue-50 text-blue-700 dark:bg-[#172A46] dark:text-blue-200"
+                        : "text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#172A46]/70"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                        isHighlighted || isCurrent
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-600 group-hover:bg-blue-100 group-hover:text-blue-600 dark:bg-[#0B1220] dark:text-slate-300 dark:group-hover:bg-blue-500/20 dark:group-hover:text-blue-300"
+                      }`}
+                    >
+                      <Icon size={17} aria-hidden="true" />
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {route.label}
+                        </span>
+                        {isCurrent && (
+                          <span className="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
+                            Current
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {route.description}
+                      </p>
+                    </div>
+
+                    <ArrowUpRight
+                      size={16}
+                      aria-hidden="true"
+                      className={`shrink-0 transition-transform ${
+                        isHighlighted
+                          ? "translate-x-0.5 -translate-y-0.5 text-blue-600 dark:text-blue-400"
+                          : "text-slate-400 group-hover:text-blue-600 dark:text-slate-500 dark:group-hover:text-blue-400"
+                      }`}
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="px-4 py-5 text-center">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              No matching pages
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Press Enter to search for &ldquo;{searchQuery.trim()}&rdquo;
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     window.dispatchEvent(
@@ -335,25 +550,55 @@ export default function UserHeader({
           </div>
 
           {searchAction && (
-            <form
-              action={searchAction}
-              method="GET"
-              role="search"
-              className="relative w-full"
-            >
-              <Search
-                size={19}
-                aria-hidden="true"
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-              />
-              <input
-                type="search"
-                name="q"
-                placeholder="Search anything..."
-                aria-label="Search"
-                className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-100/80 pl-12 pr-5 text-sm font-medium text-slate-800 outline-none transition-all placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 dark:border-slate-800 dark:bg-slate-900/80 dark:text-white dark:hover:border-slate-700 dark:focus:border-blue-500 dark:focus:bg-slate-900"
-              />
-            </form>
+            <div ref={desktopSearchRef} className="relative w-full">
+              <form
+                action={searchAction}
+                method="GET"
+                role="search"
+                onSubmit={handleSearchSubmit}
+                className="relative w-full"
+              >
+                <Search
+                  size={19}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="search"
+                  name="q"
+                  value={searchQuery}
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value);
+                    if (hasQuickRoutes) {
+                      setSearchOpen(true);
+                      setHighlightedIndex(-1);
+                    }
+                  }}
+                  onFocus={() => {
+                    if (hasQuickRoutes) setSearchOpen(true);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                  autoComplete="off"
+                  role={hasQuickRoutes ? "combobox" : undefined}
+                  aria-autocomplete={hasQuickRoutes ? "list" : undefined}
+                  aria-controls={
+                    hasQuickRoutes && searchOpen
+                      ? "header-quick-routes-desktop"
+                      : undefined
+                  }
+                  aria-expanded={hasQuickRoutes ? searchOpen : undefined}
+                  aria-haspopup={hasQuickRoutes ? "listbox" : undefined}
+                  placeholder={searchPlaceholder}
+                  aria-label="Search"
+                  className={`h-12 w-full rounded-2xl border pl-12 pr-5 text-sm font-medium text-slate-800 outline-none transition-all placeholder:text-slate-400 dark:text-white ${
+                    searchOpen && hasQuickRoutes
+                      ? "border-blue-500 bg-white ring-4 ring-blue-500/10 dark:border-blue-500 dark:bg-[#111C2E]"
+                      : "border-slate-200 bg-slate-100/80 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-slate-700 dark:focus:border-blue-500 dark:focus:bg-slate-900"
+                  }`}
+                />
+              </form>
+              {renderQuickRoutesPopup("header-quick-routes-desktop")}
+            </div>
           )}
 
           <div className="flex items-center justify-end gap-3">
@@ -493,25 +738,55 @@ export default function UserHeader({
         </div>
 
         {searchAction && (
-          <form
-            action={searchAction}
-            method="GET"
-            role="search"
-            className="relative mt-3 w-full lg:hidden"
-          >
-            <Search
-              size={18}
-              aria-hidden="true"
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-            <input
-              type="search"
-              name="q"
-              placeholder="Search anything..."
-              aria-label="Search"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-100/80 pl-11 pr-4 text-sm font-medium text-slate-800 outline-none transition-all placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 dark:border-slate-800 dark:bg-slate-900/80 dark:text-white dark:focus:border-blue-500 dark:focus:bg-slate-900"
-            />
-          </form>
+          <div ref={mobileSearchRef} className="relative mt-3 w-full lg:hidden">
+            <form
+              action={searchAction}
+              method="GET"
+              role="search"
+              onSubmit={handleSearchSubmit}
+              className="relative w-full"
+            >
+              <Search
+                size={18}
+                aria-hidden="true"
+                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="search"
+                name="q"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  if (hasQuickRoutes) {
+                    setSearchOpen(true);
+                    setHighlightedIndex(-1);
+                  }
+                }}
+                onFocus={() => {
+                  if (hasQuickRoutes) setSearchOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                autoComplete="off"
+                role={hasQuickRoutes ? "combobox" : undefined}
+                aria-autocomplete={hasQuickRoutes ? "list" : undefined}
+                aria-controls={
+                  hasQuickRoutes && searchOpen
+                    ? "header-quick-routes-mobile"
+                    : undefined
+                }
+                aria-expanded={hasQuickRoutes ? searchOpen : undefined}
+                aria-haspopup={hasQuickRoutes ? "listbox" : undefined}
+                placeholder={searchPlaceholder}
+                aria-label="Search"
+                className={`h-11 w-full rounded-xl border pl-11 pr-4 text-sm font-medium text-slate-800 outline-none transition-all placeholder:text-slate-400 dark:text-white ${
+                  searchOpen && hasQuickRoutes
+                    ? "border-blue-500 bg-white ring-4 ring-blue-500/10 dark:border-blue-500 dark:bg-[#111C2E]"
+                    : "border-slate-200 bg-slate-100/80 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 dark:border-slate-800 dark:bg-slate-900/80 dark:focus:border-blue-500 dark:focus:bg-slate-900"
+                }`}
+              />
+            </form>
+            {renderQuickRoutesPopup("header-quick-routes-mobile")}
+          </div>
         )}
       </div>
     </header>

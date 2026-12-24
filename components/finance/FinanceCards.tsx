@@ -2484,6 +2484,10 @@ export function RecordDebtPaymentDialog({
       }
 
       notifyLedgerChange(["income"]);
+      setAmount("");
+      setMethod("");
+      setNote("");
+      setError("");
       onClose();
     } catch (err) {
       setError(getFinanceErrorMessage(err, "Unable to record payment."));
@@ -2743,6 +2747,7 @@ export function FinanceActionDialogs({
       />
 
       <RecordDebtPaymentDialog
+        key={selectedDebt?.id ?? "none"}
         projectId={projectId}
         debt={selectedDebt}
         onClose={onClosePayment}
