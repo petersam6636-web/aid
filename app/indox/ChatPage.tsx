@@ -228,7 +228,11 @@ async function loadConversationSummaries(
   const conversationIds = [
     ...new Set(
       members.flatMap((member) =>
-        member.conversation_id ? [member.conversation_id] : [],
+        member.conversation_id &&
+        !member.is_announcement &&
+        member.conversation_id !== "announcement"
+          ? [member.conversation_id]
+          : [],
       ),
     ),
   ];
@@ -575,7 +579,11 @@ export default function ChatPage() {
     const conversationIds = [
       ...new Set(
         members.flatMap((member) =>
-          member.conversation_id ? [member.conversation_id] : [],
+          member.conversation_id &&
+          !member.is_announcement &&
+          member.conversation_id !== "announcement"
+            ? [member.conversation_id]
+            : [],
         ),
       ),
     ];
@@ -698,51 +706,6 @@ export default function ChatPage() {
         .subscribe(),
     );
 
-    if (isCustomerInbox) {
-      channels.push(
-        supabase
-          .channel(`chat-announcements:${currentUserId}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "INSERT",
-              schema: "public",
-              table: "user_messages",
-              filter: `user_id=eq.${currentUserId}`,
-            },
-            (payload) => {
-              const row = payload.new as {
-                id?: string;
-                content?: string | null;
-                attachments?: unknown;
-                is_read?: boolean | null;
-                created_at?: string;
-              };
-              if (!row?.id || realtimeMessageIds.current.has(`ann:${row.id}`)) return;
-              realtimeMessageIds.current.add(`ann:${row.id}`);
-              const isSelected = selectedConversationIdRef.current === "announcement";
-              const isUnread = row.is_read !== true;
-              setMessageSummaries((previous) => ({
-                ...previous,
-                announcement: {
-                  unreadCount: isSelected
-                    ? 0
-                    : (previous.announcement?.unreadCount ?? 0) + (isUnread ? 1 : 0),
-                  lastMessage:
-                    (typeof row.content === "string" && row.content.trim()) ||
-                    (Array.isArray(row.attachments) ? "Announcement attachment" : "") ||
-                    "New announcement",
-                  lastMessageAt: row.created_at ?? new Date().toISOString(),
-                },
-              }));
-              void unlockChatSounds().then(playReceiveSound);
-              window.dispatchEvent(new Event("buzaid:unread-messages-changed"));
-            },
-          )
-          .subscribe(),
-      );
-    }
-
     return () => {
       channels.forEach((channel) => {
         void supabase.removeChannel(channel);
@@ -750,7 +713,6 @@ export default function ChatPage() {
     };
   }, [
     currentUserId,
-    isCustomerInbox,
     members,
     messageVisibilityColumn,
     supabase,
@@ -950,7 +912,36 @@ export default function ChatPage() {
           table: "user_messages",
           filter: `user_id=eq.${currentUserId}`,
         },
-        () => {
+        (payload) => {
+          const row = payload.new as {
+            id?: string;
+            content?: string | null;
+            attachments?: unknown;
+            is_read?: boolean | null;
+            created_at?: string;
+          };
+          if (row?.id && !realtimeMessageIds.current.has(`ann:${row.id}`)) {
+            realtimeMessageIds.current.add(`ann:${row.id}`);
+            const isSelected =
+              selectedConversationIdRef.current === "announcement";
+            const isUnread = row.is_read !== true;
+            setMessageSummaries((previous) => ({
+              ...previous,
+              announcement: {
+                unreadCount: isSelected
+                  ? 0
+                  : (previous.announcement?.unreadCount ?? 0) +
+                    (isUnread ? 1 : 0),
+                lastMessage:
+                  (typeof row.content === "string" && row.content.trim()) ||
+                  (Array.isArray(row.attachments)
+                    ? "Announcement attachment"
+                    : "") ||
+                  "New announcement",
+                lastMessageAt: row.created_at ?? new Date().toISOString(),
+              },
+            }));
+          }
           void unlockChatSounds().then(playReceiveSound);
           void fetchMembers(true, true);
           window.dispatchEvent(new Event("buzaid:unread-messages-changed"));

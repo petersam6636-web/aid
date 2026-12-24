@@ -403,7 +403,7 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
   };
 
   const subServices = useMemo(
-    () => currentSlide.subServices.slice(0, 2),
+    () => currentSlide.subServices.slice(0, 3),
     [currentSlide]
   );
 
@@ -420,9 +420,9 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className="group relative isolate h-[440px] overflow-hidden rounded-3xl border border-blue-900/20 bg-gradient-to-br from-[#0B1733] via-[#12337A] to-[#2563EB] shadow-xl shadow-blue-950/15 transition-colors dark:border-blue-400/20 dark:from-[#080F1C] dark:via-[#0F2452] dark:to-[#1D4ED8] dark:shadow-[0_24px_60px_-24px_rgba(37,99,235,0.4)] sm:h-[410px] lg:h-[410px]"
+        className="group relative flex min-h-[400px] w-full flex-col justify-between overflow-hidden rounded-3xl bg-[#0B1220] shadow-lg sm:min-h-[420px] lg:h-[450px]"
       >
-        {/* Background image in crisp natural color */}
+        {/* Background image or deep navy/blue fallback backdrop */}
         {currentSlide.imageUrl ? (
           <div
             key={currentSlide.id}
@@ -430,170 +430,153 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
             style={{
               backgroundImage: `url("${currentSlide.imageUrl}")`,
             }}
+            aria-hidden="true"
           />
         ) : (
-          <div className="absolute inset-0 overflow-hidden">
-            <div className="absolute -right-20 -top-24 h-80 w-80 rounded-full bg-sky-400/25 blur-3xl" />
-            <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-blue-500/30 blur-3xl" />
-            <div
-              className="absolute inset-0 opacity-[0.07]"
-              style={{
-                backgroundImage:
-                  "radial-gradient(circle at 1px 1px, #ffffff 1px, transparent 0)",
-                backgroundSize: "24px 24px",
-              }}
-            />
+          <div
+            className="absolute inset-0 bg-gradient-to-br from-[#081020] via-[#0E2145] to-[#1D4ED8]"
+            aria-hidden="true"
+          >
+            <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-blue-500/25 blur-3xl" />
+            <div className="pointer-events-none absolute -bottom-28 left-1/4 h-72 w-72 rounded-full bg-sky-400/20 blur-3xl" />
           </div>
         )}
 
-        {/* Balanced Deep Navy -> Electric Blue scrim */}
+        {/* Readability gradient overlay */}
         <div
-          className={
+          className={`pointer-events-none absolute inset-0 ${
             currentSlide.imageUrl
-              ? "absolute inset-0 bg-gradient-to-r from-[#081229]/95 via-[#0F2863]/82 to-[#1D4ED8]/35 dark:from-[#070E1B]/95 dark:via-[#0D214C]/85 dark:to-[#1E40AF]/40"
-              : "absolute inset-0 bg-gradient-to-br from-[#0B1733]/75 via-[#173B94]/45 to-[#2563EB]/35"
-          }
+              ? "bg-gradient-to-r from-[#0B1220]/95 via-[#0B1220]/80 to-[#0B1220]/45"
+              : "bg-gradient-to-t from-[#081020]/70 via-transparent to-[#081020]/25"
+          }`}
+          aria-hidden="true"
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#081229]/75 to-transparent" />
 
-        {/* Subtle geometric accent rings */}
-        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full border border-white/10" />
-        <div className="pointer-events-none absolute -bottom-28 -left-16 h-64 w-64 rounded-full border border-white/10" />
-
-        {/* Content wrapper strictly bounded inside hero height */}
-        <div className="relative z-10 flex h-full flex-col justify-between p-5 sm:p-7 lg:p-8">
-          {/* Top bar */}
-          <div className="flex shrink-0 items-center justify-between gap-3">
-            <div className="inline-flex max-w-[70%] items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3 py-1 text-white backdrop-blur-md">
-              <Sparkles size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
-              <span className="truncate text-[11px] font-semibold uppercase tracking-wider">
-                {currentSlide.category}
-              </span>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {loading && (
-                <span className="hidden items-center gap-1.5 text-[11px] font-medium text-blue-100 sm:inline-flex">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" />
-                  Updating
-                </span>
-              )}
-              {slides.length > 1 && (
-                <div className="flex items-center gap-1 rounded-full border border-white/20 bg-[#081229]/35 p-1 backdrop-blur-md">
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    aria-label="Previous slide"
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-white/90 transition hover:bg-white/20 hover:text-white"
-                  >
-                    <ChevronLeft size={14} />
-                  </button>
-                  <span className="min-w-[40px] text-center text-[11px] font-semibold tabular-nums text-white">
-                    {String(activeIndex + 1).padStart(2, "0")}/{String(slides.length).padStart(2, "0")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    aria-label="Next slide"
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-white/90 transition hover:bg-white/20 hover:text-white"
-                  >
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Main grid content */}
-          <div
-            key={currentSlide.id + "-content"}
-            className="hero-enter my-auto grid min-h-0 items-center gap-6 py-3 lg:grid-cols-[minmax(0,1fr)_316px] lg:gap-8"
-          >
-            {/* Left column */}
-            <div className="min-w-0">
-              <h1 className="line-clamp-3 text-3xl font-bold leading-[1.12] tracking-tight text-white sm:line-clamp-2 sm:text-4xl lg:text-[40px]">
-                {currentSlide.title}
-              </h1>
-
-              <p className="mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-blue-100/90 sm:line-clamp-2 sm:text-[15px]">
-                {currentSlide.description}
-              </p>
-
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-blue-100 sm:text-[13px]">
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <MapPin size={14} className="shrink-0 text-sky-300" aria-hidden="true" />
-                  <span className="truncate">{currentSlide.location}</span>
+        {/* Foreground content */}
+        <div className="relative z-10 flex flex-1 flex-col justify-between p-6 sm:p-8 lg:p-10">
+          {/* Main row */}
+          <div className="grid flex-1 items-center gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:gap-10">
+            {/* Left copy column */}
+            <div key={currentSlide.id + "-content"} className="hero-enter min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200 backdrop-blur-md">
+                  <Sparkles size={12} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{currentSlide.category}</span>
                 </span>
 
-                {!currentSlide.isFallback && (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 font-semibold text-white backdrop-blur-sm">
-                    <Tag size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
-                    <span>{formatPrice(currentSlide.price)}</span>
+                {loading && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+                    Updating
                   </span>
                 )}
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3 sm:mt-5">
+              <h1 className="mt-4 line-clamp-2 text-3xl font-bold leading-[1.12] tracking-tight text-white sm:text-4xl lg:text-[42px]">
+                {currentSlide.title}
+              </h1>
+
+              <p className="mt-3 line-clamp-3 max-w-xl text-sm leading-relaxed text-slate-200 sm:text-[15px]">
+                {currentSlide.description}
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-slate-200 sm:text-sm">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <MapPin
+                    size={15}
+                    className="shrink-0 text-blue-400"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{currentSlide.location}</span>
+                </span>
+
+                {!currentSlide.isFallback && (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-white">
+                    <Tag
+                      size={14}
+                      className="shrink-0 text-blue-400"
+                      aria-hidden="true"
+                    />
+                    <span className="tabular-nums">
+                      {formatPrice(currentSlide.price)}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={handleExplore}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#1D4ED8] shadow-lg shadow-slate-950/25 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#12337A]"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-md shadow-blue-950/40 transition hover:bg-blue-500 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B1220]"
                 >
                   {currentSlide.isFallback ? "Explore services" : "Explore service"}
                   <ArrowUpRight size={16} aria-hidden="true" />
                 </button>
 
-                <span className="inline-flex items-center gap-1.5 truncate rounded-full border border-white/20 bg-[#081229]/30 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm lg:hidden">
-                  <Store size={13} className="shrink-0 text-sky-300" aria-hidden="true" />
-                  <span className="truncate">{currentSlide.businessName}</span>
-                </span>
+                {!currentSlide.isFallback && (
+                  <button
+                    type="button"
+                    onClick={handleExplore}
+                    className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/20 lg:hidden"
+                  >
+                    <Store
+                      size={14}
+                      className="shrink-0 text-blue-300"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{currentSlide.businessName}</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Right spotlight card — frosted navy glass harmoniously matched to hero */}
-            <div className="hidden lg:block">
+            {/* Right glass showcase card (desktop) */}
+            <div className="hidden min-w-0 lg:block">
               {currentSlide.isFallback ? (
-                <div className="rounded-2xl border border-white/15 bg-[#08132B]/70 p-4 shadow-2xl shadow-slate-950/35 ring-1 ring-inset ring-white/10 backdrop-blur-xl">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                <div className="rounded-2xl border border-white/15 bg-white/10 p-5 text-white backdrop-blur-xl">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-200">
                     Why Buzaid
                   </p>
-                  <div className="mt-3 space-y-2.5">
-                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
-                        <Store size={16} aria-hidden="true" />
+                  <div className="mt-3.5 space-y-2.5">
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/10 px-3.5 py-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-blue-200">
+                        <Store size={17} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">
+                        <p className="truncate text-sm font-semibold text-white">
                           Local businesses
                         </p>
-                        <p className="truncate text-[11px] text-blue-100/75">
-                          Trusted services near you
+                        <p className="truncate text-xs text-slate-300">
+                          Salons, clinics, repairs &amp; more nearby
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
-                        <Clock size={16} aria-hidden="true" />
+
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/10 px-3.5 py-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-blue-200">
+                        <Clock size={17} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">
-                          Skip long waits
+                        <p className="truncate text-sm font-semibold text-white">
+                          Live queue tracking
                         </p>
-                        <p className="truncate text-[11px] text-blue-100/75">
-                          Join and track queues live
+                        <p className="truncate text-xs text-slate-300">
+                          Monitor your position without waiting
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-sky-300">
-                        <BellRing size={16} aria-hidden="true" />
+
+                    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/10 px-3.5 py-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/25 text-blue-200">
+                        <BellRing size={17} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">
+                        <p className="truncate text-sm font-semibold text-white">
                           Instant updates
                         </p>
-                        <p className="truncate text-[11px] text-blue-100/75">
-                          Get notified when it&apos;s your turn
+                        <p className="truncate text-xs text-slate-300">
+                          Alerts when it&apos;s almost your turn
                         </p>
                       </div>
                     </div>
@@ -603,71 +586,73 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                 <button
                   type="button"
                   onClick={handleExplore}
-                  className="block w-full rounded-2xl border border-white/15 bg-[#08132B]/72 p-4 text-left shadow-2xl shadow-slate-950/35 ring-1 ring-inset ring-white/10 backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300/35 hover:bg-[#08132B]/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  className="w-full rounded-2xl border border-white/15 bg-white/10 p-5 text-left text-white backdrop-blur-xl transition hover:border-blue-300/40 hover:bg-white/15"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3.5">
                     {currentSlide.businessLogo ? (
                       <Image
                         src={currentSlide.businessLogo}
                         alt={currentSlide.businessName}
-                        width={44}
-                        height={44}
+                        width={46}
+                        height={46}
                         unoptimized
-                        className="h-11 w-11 shrink-0 rounded-xl border border-white/20 bg-white object-cover"
+                        className="h-11 w-11 shrink-0 rounded-xl border border-white/20 object-cover"
                       />
                     ) : (
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-blue-500/25 text-sky-200">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-500/25 text-blue-200">
                         <Store size={20} aria-hidden="true" />
                       </div>
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-white">
+                      <p className="truncate text-sm font-semibold text-white">
                         {currentSlide.businessName}
                       </p>
-                      <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-blue-100/75">
-                        <MapPin size={11} className="shrink-0 text-sky-300" aria-hidden="true" />
-                        <span className="truncate">{currentSlide.location}</span>
+                      <p className="truncate text-xs text-slate-300">
+                        {currentSlide.location}
                       </p>
                     </div>
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/90">
-                      <ArrowUpRight size={15} aria-hidden="true" />
+                  </div>
+
+                  <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/15 pt-3.5">
+                    <div>
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-blue-200/80">
+                        Starting from
+                      </p>
+                      <p className="mt-0.5 text-lg font-bold tabular-nums text-white">
+                        {formatPrice(currentSlide.price)}
+                      </p>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-blue-600/80 px-2.5 py-1 text-xs font-semibold text-white">
+                      View
+                      <ArrowUpRight size={13} aria-hidden="true" />
                     </span>
                   </div>
 
-                  <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.08] px-3 py-2.5">
-                    <span className="text-xs font-medium text-blue-100/80">
-                      Starting price
-                    </span>
-                    <span className="text-base font-bold tabular-nums text-white">
-                      {formatPrice(currentSlide.price)}
-                    </span>
-                  </div>
-
-                  {subServices.length > 0 ? (
-                    <div className="mt-3 space-y-1.5">
-                      <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
-                        <Layers3 size={11} aria-hidden="true" />
+                  {subServices.length > 0 && (
+                    <div className="mt-3.5 border-t border-white/15 pt-3">
+                      <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-200/80">
+                        <Layers3 size={12} aria-hidden="true" />
                         Popular options
-                      </p>
-                      {subServices.map((sub) => (
-                        <div
-                          key={sub.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.05] px-2.5 py-1.5"
-                        >
-                          <span className="truncate text-xs text-blue-50">
-                            {sub.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-semibold tabular-nums text-sky-300">
-                            {formatPrice(sub.price)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="mt-3 flex items-center justify-between text-xs font-medium text-sky-200">
-                      <span>View business &amp; queue</span>
-                      <ArrowUpRight size={14} aria-hidden="true" />
+                      </div>
+                      <div className="space-y-1.5">
+                        {subServices.map((sub) => (
+                          <div
+                            key={sub.id}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs"
+                          >
+                            <span className="truncate font-medium text-white">
+                              {sub.name}
+                            </span>
+                            {sub.price !== null && (
+                              <span className="shrink-0 tabular-nums text-blue-200">
+                                {formatPrice(sub.price)}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </button>
@@ -675,8 +660,8 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
             </div>
           </div>
 
-          {/* Bottom slide indicators */}
-          <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/15 pt-3">
+          {/* Bottom slide controls */}
+          <div className="mt-6 flex items-center justify-between gap-4 border-t border-white/15 pt-4">
             <div className="flex items-center gap-1.5">
               {slides.map((slide, index) => (
                 <button
@@ -686,18 +671,41 @@ export default function HeroSection({ supabase }: HeroSectionProps) {
                   onClick={() => setActiveIndex(index)}
                   className={`h-1.5 rounded-full transition-all duration-300 ${
                     activeIndex === index
-                      ? "w-8 bg-white"
-                      : "w-2 bg-white/35 hover:bg-white/60"
+                      ? "w-7 bg-blue-400"
+                      : "w-1.5 bg-white/35 hover:bg-white/60"
                   }`}
                 />
               ))}
             </div>
-            <span className="hidden text-[11px] font-medium text-blue-100/80 sm:inline">
-              Featured on Buzaid
-            </span>
+
+            {slides.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-semibold tabular-nums text-slate-300">
+                  {String(activeIndex + 1).padStart(2, "0")} /{" "}
+                  {String(slides.length).padStart(2, "0")}
+                </span>
+                <button
+                  type="button"
+                  onClick={goPrev}
+                  aria-label="Previous slide"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white backdrop-blur-md transition hover:bg-white/20"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={goNext}
+                  aria-label="Next slide"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white backdrop-blur-md transition hover:bg-white/20"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
     </section>
   );
 }
+

@@ -1969,10 +1969,12 @@ export function AddSaleDialog({
   projectId,
   open,
   onClose,
+  isToday = true,
 }: {
   projectId: string;
   open: boolean;
   onClose: () => void;
+  isToday?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const { notifyLedgerChange } = useFinanceDashboardState();
@@ -1987,6 +1989,11 @@ export function AddSaleDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
+
+    if (!isToday) {
+      setError("You can only add a sale for today. Switch the date to today to continue.");
+      return;
+    }
 
     const value = Number(amount);
 
@@ -2065,10 +2072,12 @@ export function CreateDebtDialog({
   projectId,
   open,
   onClose,
+  isToday = true,
 }: {
   projectId: string;
   open: boolean;
   onClose: () => void;
+  isToday?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const { notifyLedgerChange } = useFinanceDashboardState();
@@ -2090,6 +2099,11 @@ export function CreateDebtDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
+
+    if (!isToday) {
+      setError("You can only create a debt for today. Switch the date to today to continue.");
+      return;
+    }
 
     const value = Number(amount);
 
@@ -2691,6 +2705,7 @@ export function FinanceActionDialogs({
   projectId,
   saleOpen,
   debtOpen,
+  isToday = true,
   selectedDebt,
   onCloseSale,
   onCloseDebt,
@@ -2699,6 +2714,7 @@ export function FinanceActionDialogs({
   projectId: string;
   saleOpen: boolean;
   debtOpen: boolean;
+  isToday?: boolean;
   selectedDebt: BusinessDebtsRow | null;
   onCloseSale: () => void;
   onCloseDebt: () => void;
@@ -2710,12 +2726,14 @@ export function FinanceActionDialogs({
         projectId={projectId}
         open={saleOpen}
         onClose={onCloseSale}
+        isToday={isToday}
       />
 
       <CreateDebtDialog
         projectId={projectId}
         open={debtOpen}
         onClose={onCloseDebt}
+        isToday={isToday}
       />
 
       <RecordDebtPaymentDialog

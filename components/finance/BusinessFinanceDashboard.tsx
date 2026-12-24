@@ -42,6 +42,15 @@ function DashboardContent({
   );
   const financeDays = getLastSixFinanceDays();
   const todayKey = getFinanceDateKey(new Date());
+  const isTodaySelected = selectedDateKey === todayKey;
+
+  function handleDateChange(nextDateKey: string) {
+    setSelectedDateKey(nextDateKey);
+    if (nextDateKey !== todayKey) {
+      setSaleOpen(false);
+      setDebtOpen(false);
+    }
+  }
 
   return (
     <>
@@ -109,16 +118,32 @@ function DashboardContent({
             <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={() => setSaleOpen(true)}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0B1220]"
+                disabled={!isTodaySelected}
+                onClick={() => {
+                  if (isTodaySelected) setSaleOpen(true);
+                }}
+                title={
+                  isTodaySelected
+                    ? "Add a sale for today"
+                    : "Switch to today to add a sale"
+                }
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-blue-600 dark:focus-visible:ring-offset-[#0B1220]"
               >
                 <Plus size={15} />
                 Add sale
               </button>
               <button
                 type="button"
-                onClick={() => setDebtOpen(true)}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-white px-4 text-xs font-semibold text-orange-700 shadow-sm transition hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 dark:border-orange-500/25 dark:bg-[#101827] dark:text-orange-300 dark:hover:bg-orange-500/10 dark:focus-visible:ring-offset-[#0B1220]"
+                disabled={!isTodaySelected}
+                onClick={() => {
+                  if (isTodaySelected) setDebtOpen(true);
+                }}
+                title={
+                  isTodaySelected
+                    ? "Create a debt for today"
+                    : "Switch to today to create a debt"
+                }
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-white px-4 text-xs font-semibold text-orange-700 shadow-sm transition hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white dark:border-orange-500/25 dark:bg-[#101827] dark:text-orange-300 dark:hover:bg-orange-500/10 dark:disabled:hover:bg-[#101827] dark:focus-visible:ring-offset-[#0B1220]"
               >
                 <HandCoins size={15} />
                 Create debt
@@ -139,7 +164,7 @@ function DashboardContent({
               <span>Date</span>
               <select
                 value={selectedDateKey}
-                onChange={(event) => setSelectedDateKey(event.target.value)}
+                onChange={(event) => handleDateChange(event.target.value)}
                 aria-label="Select financial summary date"
                 className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-100"
               >
@@ -243,8 +268,9 @@ function DashboardContent({
       {!previewMode && (
         <FinanceActionDialogs
           projectId={projectId}
-          saleOpen={saleOpen}
-          debtOpen={debtOpen}
+          saleOpen={saleOpen && isTodaySelected}
+          debtOpen={debtOpen && isTodaySelected}
+          isToday={isTodaySelected}
           selectedDebt={selectedDebt}
           onCloseSale={() => setSaleOpen(false)}
           onCloseDebt={() => setDebtOpen(false)}
