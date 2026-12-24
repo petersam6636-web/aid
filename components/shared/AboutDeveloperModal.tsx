@@ -8,7 +8,6 @@ import {
   Code2,
   ExternalLink,
   Globe,
-  Layers,
   X,
 } from "lucide-react";
 
@@ -126,19 +125,19 @@ export function AboutDeveloperCard({
               className="relative w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-3xl border border-slate-200/90 bg-white shadow-2xl shadow-slate-950/40 dark:border-[#253247] dark:bg-[#111C2E]"
             >
               {/* Deep Navy Hero Header */}
-              <div className="relative overflow-hidden bg-[#0B1220] px-6 pb-14 pt-6 text-white">
+              <div className="relative overflow-hidden bg-[#0B1220] px-5 pb-10 pt-4 text-white">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -right-14 -top-16 h-48 w-48 rounded-full bg-blue-600/35 blur-3xl"
+                  className="pointer-events-none absolute -right-14 -top-16 h-40 w-40 rounded-full bg-blue-600/35 blur-3xl"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-12 -left-10 h-36 w-36 rounded-full bg-sky-400/20 blur-2xl"
+                  className="pointer-events-none absolute -bottom-10 -left-10 h-32 w-32 rounded-full bg-sky-400/20 blur-2xl"
                 />
 
                 <div className="relative flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/20 px-3 py-1 text-xs font-semibold text-blue-300 ring-1 ring-blue-500/30">
-                    <Code2 size={13} aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/20 px-2.5 py-1 text-xs font-semibold text-blue-300 ring-1 ring-blue-500/30">
+                    <Code2 size={12} aria-hidden="true" />
                     About the Developer
                   </span>
 
@@ -146,22 +145,22 @@ export function AboutDeveloperCard({
                     type="button"
                     onClick={() => setOpen(false)}
                     aria-label="Close about developer dialog"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-slate-200 transition hover:bg-white/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-slate-200 transition hover:bg-white/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                   >
-                    <X size={18} aria-hidden="true" />
+                    <X size={16} aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
               {/* Overlapping Logo + Identity */}
-              <div className="relative px-6 pb-6 sm:px-7">
-                <div className="-mt-12 flex flex-col items-center text-center">
-                  <div className="relative h-24 w-24 overflow-hidden rounded-2xl border-4 border-white bg-[#0B1220] shadow-xl shadow-blue-950/30 ring-1 ring-blue-500/30 dark:border-[#111C2E]">
+              <div className="relative px-5 pb-4 sm:px-6">
+                <div className="-mt-10 flex flex-col items-center text-center">
+                  <div className="relative h-20 w-20 overflow-hidden rounded-2xl border-4 border-white bg-[#0B1220] shadow-lg shadow-blue-950/30 ring-1 ring-blue-500/30 dark:border-[#111C2E]">
                     <Image
                       src={DEVELOPER_LOGO}
                       alt="DevCraft logo"
                       fill
-                      sizes="96px"
+                      sizes="80px"
                       unoptimized
                       className="object-cover"
                     />
@@ -169,58 +168,41 @@ export function AboutDeveloperCard({
 
                   <h2
                     id="about-developer-title"
-                    className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-white"
+                    className="mt-2.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white"
                   >
                     Solomon Arthur
                   </h2>
-                  <p className="mt-1 text-sm font-medium text-blue-600 dark:text-blue-400">
+                  <p className="mt-0.5 text-sm font-medium text-blue-600 dark:text-blue-400">
                     Software Developer · DevCraft
                   </p>
                 </div>
 
-                {/* Details */}
-                <div className="mt-6 space-y-3">
-                  <div className="flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-4 dark:border-[#253247] dark:bg-[#0B1220]">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-                      <Layers size={19} aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Studio / Working Name
-                      </p>
-                      <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
-                        DevCraft
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
                 {/* Portfolio Apps */}
-                <div className="mt-6">
-                  <div className="mb-3 flex items-center justify-between">
+                <div className="mt-4">
+                  <div className="mb-2 flex items-center justify-between">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      More apps by DevCraft
+                      Apps by DevCraft
                     </h3>
-                    <span className="text-xs text-slate-400 dark:text-slate-500">
-                      {DEVELOPER_APPS.length} projects
+                    <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                      and more...
                     </span>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {DEVELOPER_APPS.map((app) => (
                       <a
                         key={app.href}
                         href={app.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 transition hover:border-blue-400 hover:bg-blue-50/50 dark:border-[#253247] dark:bg-[#0B1220] dark:hover:border-blue-500/60 dark:hover:bg-[#172A46] ${focusRing}`}
+                        className={`group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2.5 transition hover:border-blue-400 hover:bg-blue-50/60 dark:border-[#253247] dark:bg-[#0B1220] dark:hover:border-blue-500/60 dark:hover:bg-[#172A46] ${focusRing}`}
                       >
-                        <span className="flex min-w-0 items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-blue-600 group-hover:text-white dark:bg-[#111C2E] dark:text-blue-400 dark:group-hover:bg-blue-600 dark:group-hover:text-white">
-                            <Globe size={16} aria-hidden="true" />
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-blue-600 shadow-sm ring-1 ring-slate-200/70 transition group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-[#111C2E] dark:text-blue-400 dark:ring-[#253247] dark:group-hover:bg-blue-600 dark:group-hover:text-white">
+                            <Globe size={15} aria-hidden="true" />
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            <span className="block truncate text-sm font-semibold leading-tight text-slate-900 dark:text-white">
                               {app.name}
                             </span>
                             <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
@@ -229,7 +211,7 @@ export function AboutDeveloperCard({
                           </span>
                         </span>
                         <ExternalLink
-                          size={15}
+                          size={14}
                           aria-hidden="true"
                           className="shrink-0 text-slate-400 transition group-hover:text-blue-600 dark:group-hover:text-blue-400"
                         />
@@ -239,7 +221,7 @@ export function AboutDeveloperCard({
                 </div>
 
                 {/* Footer */}
-                <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-5 dark:border-[#253247]">
+                <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-3.5 dark:border-[#253247]">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Crafted by{" "}
                     <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -249,7 +231,7 @@ export function AboutDeveloperCard({
                   <button
                     type="button"
                     onClick={() => setOpen(false)}
-                    className={`inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 ${focusRing}`}
+                    className={`inline-flex min-h-9 items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 ${focusRing}`}
                   >
                     Close
                   </button>
