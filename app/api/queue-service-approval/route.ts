@@ -6,6 +6,10 @@ import {
   getSafeAdminClient,
   sendQueueChatMessage,
 } from "@/lib/queue/send-queue-message";
+import {
+  cancelPositionAlertTimers,
+  notifyQueuePositionsForService,
+} from "@/lib/queue/position-alerts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,15 +85,23 @@ export async function POST(request: Request) {
       if (!queue || !queue.served || queue.cancelled) {
         return jsonError("This served queue entry could not be verified.", 404);
       }
-      if (queue.userMode !== "phone" || !queue.user_id) {
-        return NextResponse.json({ status: "skipped", messageSent: false });
-      }
       if (
         queue.queue_code !== queueCode ||
         normalizeName(queue.name) !== normalizeName(customerName) ||
         !(await verifyQueuePin(pin, queue.pin_hash))
       ) {
         return jsonError("The name, PIN or queue code does not match.", 403);
+      }
+      cancelPositionAlertTimers(queue.id);
+      void notifyQueuePositionsForService({
+        projectId: queue.project_id,
+        serviceId: queue.service_id,
+        origin,
+      }).catch((alertError: unknown) => {
+        console.error("Could not process QR serve position alerts:", alertError);
+      });
+      if (queue.userMode !== "phone" || !queue.user_id) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
       }
 
       const context = await getQueueMessageContext(
@@ -338,6 +350,20 @@ export async function POST(request: Request) {
         }
       }
 
+      if (body.approve && approvedQueue) {
+        cancelPositionAlertTimers(approvedQueue.id);
+        void notifyQueuePositionsForService({
+          projectId: approvedQueue.project_id,
+          serviceId: approvedQueue.service_id,
+          origin,
+        }).catch((alertError: unknown) => {
+          console.error(
+            "Could not process approval position alerts:",
+            alertError,
+          );
+        });
+      }
+
       return NextResponse.json({
         status: body.approve ? "approved" : "declined",
         messageSent,
@@ -361,10 +387,6 @@ export async function POST(request: Request) {
       if (!queue || !queue.served || queue.cancelled) {
         return NextResponse.json({ status: "skipped", messageSent: false });
       }
-      if (queue.userMode !== "phone" || !queue.user_id) {
-        return NextResponse.json({ status: "skipped", messageSent: false });
-      }
-
       const context = await getQueueMessageContext(
         db,
         queue.project_id,
@@ -372,6 +394,21 @@ export async function POST(request: Request) {
       );
       if (context.ownerId !== user.id) {
         return jsonError("You cannot manage this queue.", 403);
+      }
+      cancelPositionAlertTimers(queue.id);
+      void notifyQueuePositionsForService({
+        projectId: queue.project_id,
+        serviceId: queue.service_id,
+        origin,
+        ownerFallbackClient: supabase,
+      }).catch((alertError: unknown) => {
+        console.error(
+          "Could not process owner serve position alerts:",
+          alertError,
+        );
+      });
+      if (queue.userMode !== "phone" || !queue.user_id) {
+        return NextResponse.json({ status: "skipped", messageSent: false });
       }
 
       const result = await sendQueueChatMessage({
@@ -417,7 +454,7 @@ export async function POST(request: Request) {
 
       const { data: queue, error: queueError } = await supabase
         .from("service_queues")
-        .select("id,user_id,name,project_id,queue_code,pin_hash,userMode,served,cancelled")
+        .select("id,user_id,name,project_id,service_id,queue_code,pin_hash,userMode,served,cancelled")
         .eq("id", queueId)
         .maybeSingle();
       if (queueError) throw queueError;
@@ -459,6 +496,19 @@ export async function POST(request: Request) {
       if (!updated) {
         return jsonError("This queue entry is no longer active.", 409);
       }
+
+      cancelPositionAlertTimers(queue.id);
+      void notifyQueuePositionsForService({
+        projectId: queue.project_id,
+        serviceId: queue.service_id,
+        origin,
+        ownerFallbackClient: supabase,
+      }).catch((alertError: unknown) => {
+        console.error(
+          "Could not process manual serve position alerts:",
+          alertError,
+        );
+      });
 
       return NextResponse.json({
         status: "served",

@@ -1007,6 +1007,16 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         }
 
         const linkWarning = appUserId ? await ensureProjectLink(appUserId) : null;
+        if (appUserId) {
+          void fetch("/api/queue-position-notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ queueId: queueEntry.id }),
+            keepalive: true,
+          }).catch((notifyError: unknown) => {
+            console.warn("Could not trigger queue position alert:", notifyError);
+          });
+        }
         setHasActiveProjectQueue(true);
         const currentSnapshot = projectDetailsCache.get(projectId)?.snapshot ?? snapshot;
         if (currentSnapshot) {

@@ -6,6 +6,10 @@ import {
   getSafeAdminClient,
   sendQueueChatMessage,
 } from "@/lib/queue/send-queue-message";
+import {
+  cancelPositionAlertTimers,
+  notifyQueuePositionsForService,
+} from "@/lib/queue/position-alerts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,6 +107,15 @@ export async function POST(request: Request) {
     if (!updatedQueue) {
       return jsonError("This queue entry is no longer active.", 409);
     }
+
+    cancelPositionAlertTimers(queue.id);
+    void notifyQueuePositionsForService({
+      projectId: queue.project_id,
+      serviceId: queue.service_id,
+      origin,
+    }).catch((alertError: unknown) => {
+      console.error("Could not process queue cancel position alerts:", alertError);
+    });
 
     let messageSent = false;
     let conversationId: string | null = null;
