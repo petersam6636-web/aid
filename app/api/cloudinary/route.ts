@@ -8,6 +8,7 @@ const imagePurposes = new Set([
   "service-image",
   "debt-image",
   "ghana-card",
+  "profile-photo",
 ]);
 const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const maxImageSize = 5 * 1024 * 1024;

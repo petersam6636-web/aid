@@ -11,7 +11,8 @@ export type CloudinaryUploadPurpose =
   | "service-image"
   | "debt-image"
   | "ghana-card"
-  | "chat-attachment";
+  | "chat-attachment"
+  | "profile-photo";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -19,6 +19,7 @@ import {
   Smartphone,
   Store,
   Unlock,
+  UserRound,
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -30,6 +31,7 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
+import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
 import {
   clearShareQueueLock,
@@ -40,6 +42,7 @@ const cardClass =
   "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
 
 const navSections = [
+  { id: "profile", label: "Profile", icon: UserRound },
   { id: "business", label: "Business", icon: Store },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
@@ -102,7 +105,7 @@ function SettingsCard({
 export default function UserSettingsPage() {
   const { project, loadProject } = useUserWorkspace();
   const router = useRouter();
-  const [activeSection, setActiveSection] = useState<string>("business");
+  const [activeSection, setActiveSection] = useState<string>("profile");
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const [shareUrl, setShareUrl] = useState("");
@@ -409,6 +412,17 @@ export default function UserSettingsPage() {
 
           {/* Main Settings Stack */}
           <div className="min-w-0 space-y-6">
+            {/* Profile & Contact */}
+            <SettingsCard
+              id="profile"
+              headingId="profile-settings-heading"
+              icon={UserRound}
+              title="Profile & contact"
+              description="Update your profile photo, display name and phone number shown in chats."
+            >
+              <ProfileSettingsCard embedded />
+            </SettingsCard>
+
             {/* Business Page & QR */}
             <SettingsCard
               id="business"
