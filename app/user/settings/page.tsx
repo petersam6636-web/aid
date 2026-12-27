@@ -30,6 +30,7 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
+import LoadingState from "@/components/ui/LoadingState";
 import {
   clearShareQueueLock,
   saveShareQueueLock,
@@ -39,8 +40,8 @@ const cardClass =
   "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
 
 const navSections = [
-  { id: "business", label: "Business", icon: Store },
   { id: "profile", label: "Profile", icon: UserRound },
+  { id: "business", label: "Business", icon: Store },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "notifications", label: "Notifications", icon: BellRing },
@@ -101,7 +102,7 @@ function SettingsCard({
 export default function UserSettingsPage() {
   const { project, loadProject } = useUserWorkspace();
   const router = useRouter();
-  const [activeSection, setActiveSection] = useState<string>("business");
+  const [activeSection, setActiveSection] = useState<string>("profile");
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const [shareUrl, setShareUrl] = useState("");
@@ -438,6 +439,17 @@ export default function UserSettingsPage() {
 
           {/* Main Settings Stack */}
           <div className="min-w-0 space-y-6">
+            {/* Profile */}
+            <SettingsCard
+              id="profile"
+              headingId="profile-heading"
+              icon={UserRound}
+              title="Profile"
+              description="Update your profile image, display name and phone number."
+            >
+              <ProfileSettingsCard embedded />
+            </SettingsCard>
+
             {/* Business Page & QR */}
             <SettingsCard
               id="business"
@@ -447,9 +459,10 @@ export default function UserSettingsPage() {
               description="Share a direct link or printable QR sheet so customers can join your queue."
             >
               {project.status === "loading" || project.status === "idle" ? (
-                <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
-                  Loading your business details…
-                </p>
+                <LoadingState
+                  variant="inline"
+                  label="Loading your business details…"
+                />
               ) : project.status === "error" || !project.data ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p role="alert" className="text-sm text-red-600 dark:text-red-300">
@@ -513,17 +526,6 @@ export default function UserSettingsPage() {
                   {shareError}
                 </p>
               )}
-            </SettingsCard>
-
-            {/* Profile */}
-            <SettingsCard
-              id="profile"
-              headingId="profile-heading"
-              icon={UserRound}
-              title="Profile"
-              description="Update your profile image, display name and phone number."
-            >
-              <ProfileSettingsCard embedded />
             </SettingsCard>
 
             {/* Appearance */}

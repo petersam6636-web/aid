@@ -2,6 +2,7 @@
 
 import BusinessFinanceDashboard from "@/components/finance/BusinessFinanceDashboard";
 import { ErrorState } from "@/components/ui/ErrorState";
+import LoadingState from "@/components/ui/LoadingState";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 
 export default function UserSalesPage() {
@@ -9,11 +10,12 @@ export default function UserSalesPage() {
 
   if (project.status === "idle" || project.status === "loading") {
     return (
-      <div className="flex min-h-64 items-center justify-center">
-        <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
-          Loading your business finances...
-        </p>
-      </div>
+      <LoadingState
+        variant="section"
+        label="Loading your business finances"
+        description="Fetching sales, income and expenses…"
+        className="min-h-[60vh]"
+      />
     );
   }
 

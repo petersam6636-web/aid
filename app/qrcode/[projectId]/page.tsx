@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import LoadingState from "@/components/ui/LoadingState";
 import QRCodeServeForm from "./QRCodeServeForm";
 
 type QRCodeServePageProps = {
@@ -12,11 +13,12 @@ async function QRCodeServePageContent({ params }: QRCodeServePageProps) {
 
 function QRCodeServeFallback() {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 dark:bg-[#0B1220]">
-      <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
-        Loading verification…
-      </p>
-    </main>
+    <LoadingState
+      variant="fullscreen"
+      label="Loading verification"
+      description="Preparing QR check-in…"
+      className="min-h-dvh"
+    />
   );
 }
 

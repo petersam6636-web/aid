@@ -23,6 +23,12 @@ import {
 } from "@/lib/queue/share-queue-lock";
 import type { QueueCustomerPreview } from "@/components/customer-dashboard/types";
 import { getSafeProfileImageUrl } from "@/lib/profile/validation";
+import {
+  formatQueueCustomers,
+  type QueueCustomerRoleInput,
+  type QueuePersonInput,
+  type QueueServiceInput,
+} from "@/lib/queue/format-customers";
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -138,91 +144,89 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
   const loadBoardData = useCallback(
     async (silent = false) => {
+      const normalizedProjectId = projectId.trim();
+      if (!normalizedProjectId) {
+        setCustomers([]);
+        setError("Missing business ID for this queue display.");
+        setLoading(false);
+        return;
+      }
+
       const requestId = ++requestIdRef.current;
       if (!silent) {
         setLoading(true);
       }
 
       try {
+        // Ensure any persisted Supabase auth session is hydrated before querying under RLS.
+        await supabase.auth.getSession().catch(() => null);
+        if (requestId !== requestIdRef.current) return;
+
         const [servicesRes, queuesRes] = await Promise.all([
           supabase
             .from("services")
             .select("id,service_name")
-            .eq("project_id", projectId),
+            .eq("project_id", normalizedProjectId),
           supabase
             .from("service_queues")
             .select(
-              "id,user_id,name,project_id,service_id,userMode,served,cancelled,called_at,created_at",
+              "id,user_id,name,project_id,service_id,userMode,served,served_at,created_at,cancelled,cancelled_at,called_at",
             )
-            .eq("project_id", projectId)
-            .eq("served", false)
-            .eq("cancelled", false)
+            .eq("project_id", normalizedProjectId)
             .order("created_at", { ascending: true })
             .order("id", { ascending: true }),
         ]);
 
-        if (servicesRes.error) throw servicesRes.error;
-        if (queuesRes.error) throw queuesRes.error;
-
-        const serviceById = new Map(
-          (servicesRes.data ?? []).map((service) => [service.id, service.service_name]),
-        );
-
-        const queueRows = queuesRes.data ?? [];
-        const phoneUserIds = [
-          ...new Set(
-            queueRows
-              .filter((queue) => queue.userMode === "phone" && queue.user_id)
-              .map((queue) => queue.user_id as string),
-          ),
-        ];
-
-        const rolesRes = phoneUserIds.length
-          ? await supabase
-              .from("roles")
-              .select("user_id,user_name,photo,phone_number")
-              .in("user_id", phoneUserIds)
-          : { data: [], error: null };
-
         if (requestId !== requestIdRef.current) return;
+        if (queuesRes.error) throw queuesRes.error;
+        if (servicesRes.error) {
+          console.warn(
+            "Could not load service names for shared queue board:",
+            servicesRes.error,
+          );
+        }
 
-        const customerById = new Map(
-          (rolesRes.data ?? []).map((role) => [role.user_id, role]),
-        );
-
-        const mapped: QueueCustomerPreview[] = [...queueRows]
+        const activeQueueRows = (queuesRes.data ?? [])
+          .filter((row) => row.served !== true && row.cancelled !== true)
           .sort((left, right) => {
             const diff =
               new Date(left.created_at).getTime() -
               new Date(right.created_at).getTime();
             if (diff !== 0) return diff;
             return left.id.localeCompare(right.id);
-          })
-          .map((person) => {
-            const customer = person.user_id
-              ? customerById.get(person.user_id)
-              : undefined;
-            return {
-              id: person.id,
-              userId: person.user_id,
-              projectId: person.project_id,
-              customerName:
-                person.userMode === "phoneless"
-                  ? person.name || "Customer"
-                  : customer?.user_name || person.name || "Customer",
-              photoUrl:
-                person.userMode === "phoneless" ? null : customer?.photo ?? null,
-              phoneNumber:
-                person.userMode === "phoneless"
-                  ? null
-                  : customer?.phone_number ?? null,
-              userMode: person.userMode,
-              serviceName: serviceById.get(person.service_id) ?? "Service",
-              joinedAt: person.created_at,
-              served: person.served,
-              status: person.called_at ? "called" : "waiting",
-            };
           });
+
+        const customerUserIds = [
+          ...new Set(
+            activeQueueRows
+              .filter(
+                (queue) =>
+                  queue.userMode !== "phoneless" && Boolean(queue.user_id),
+              )
+              .map((queue) => queue.user_id as string),
+          ),
+        ];
+
+        const rolesRes = customerUserIds.length
+          ? await supabase
+              .from("roles")
+              .select("user_id,user_name,photo,phone_number")
+              .in("user_id", customerUserIds)
+          : { data: [], error: null };
+
+        if (requestId !== requestIdRef.current) return;
+        if (rolesRes.error) {
+          console.warn(
+            "Could not load customer profile details for shared queue board:",
+            rolesRes.error,
+          );
+        }
+
+        const mapped = formatQueueCustomers({
+          people: activeQueueRows as QueuePersonInput[],
+          customers: (rolesRes.data ?? []) as QueueCustomerRoleInput[],
+          services: (servicesRes.data ?? []) as QueueServiceInput[],
+        });
 
         setCustomers(mapped);
         setError(null);
@@ -237,7 +241,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
           );
         }
       } finally {
-        if (requestId === requestIdRef.current && !silent) {
+        if (requestId === requestIdRef.current) {
           setLoading(false);
         }
       }
@@ -376,6 +380,12 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
       }
     };
 
+    const {
+      data: { subscription: authSubscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      scheduleRefresh(40);
+    });
+
     window.addEventListener("focus", handleVisibilityOrFocus);
     window.addEventListener("online", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
@@ -387,6 +397,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
+      authSubscription.unsubscribe();
       window.removeEventListener("focus", handleVisibilityOrFocus);
       window.removeEventListener("online", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);

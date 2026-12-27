@@ -26,6 +26,7 @@ import type {
 } from "./types";
 import CustomerDashboard from "./CustomerDashboard";
 import { formatQueueCustomers } from "@/lib/queue/format-customers";
+import LoadingState from "@/components/ui/LoadingState";
 
 type DashboardData = Omit<
   CustomerDashboardProps,
@@ -1051,15 +1052,16 @@ export default function CustomerDashboardLive() {
 
   if (loading) {
     return (
-      <main
-        className="flex min-h-[70vh] items-center justify-center px-4"
-        role="status"
-      >
-        <div className="flex items-center gap-3 text-sm font-medium text-slate-600 dark:text-slate-300">
-          <span className="h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
-          Loading your dashboard…
-        </div>
-      </main>
+      <LoadingState
+        variant="section"
+        label="Loading your dashboard"
+        description={
+          isBusinessDashboard
+            ? "Syncing your queues and business activity…"
+            : "Syncing your queues and nearby businesses…"
+        }
+        className="min-h-[70vh]"
+      />
     );
   }
 

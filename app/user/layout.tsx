@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { UserWorkspaceProvider } from "@/components/UserWorkspaceProvider";
 import UserWorkspaceChrome from "@/components/UserWorkspaceChrome";
+import LoadingState from "@/components/ui/LoadingState";
 import { createClient } from "@/lib/supabase/server";
 import { getMetadataText, getSafeProfileImageUrl } from "@/lib/profile/validation";
 
@@ -14,12 +15,12 @@ export default function UserLayout({
   return (
     <Suspense
       fallback={
-        <div
-          className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-[#0B1220] dark:text-slate-400"
-          role="status"
-        >
-          Loading your workspace…
-        </div>
+        <LoadingState
+          variant="fullscreen"
+          label="Loading your workspace"
+          description="Setting up your business dashboard…"
+          className="min-h-screen"
+        />
       }
     >
       <UserWorkspaceLayout>{children}</UserWorkspaceLayout>

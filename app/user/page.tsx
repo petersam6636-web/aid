@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import LoadingState from "@/components/ui/LoadingState";
 import { createClient } from "@/lib/supabase/server";
 
 export default function UserPage({
@@ -10,12 +11,12 @@ export default function UserPage({
   return (
     <Suspense
       fallback={
-        <main
-          className="flex min-h-[70vh] items-center justify-center text-sm text-slate-500 dark:text-slate-400"
-          role="status"
-        >
-          Verifying your account...
-        </main>
+        <LoadingState
+          variant="section"
+          label="Verifying your account"
+          description="Taking you to your dashboard…"
+          className="min-h-[70vh]"
+        />
       }
     >
       <UserRedirect searchParams={searchParams} />

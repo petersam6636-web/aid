@@ -37,10 +37,14 @@ export default function CustomerSettingsPage() {
           </p>
         </header>
 
+        <div className="mt-8">
+          <ProfileSettingsCard />
+        </div>
+
         {/* Main card: queue codes */}
         <Link
           href="/settings/queue-codes"
-          className={`group mt-8 block rounded-3xl ${focusRing}`}
+          className={`group mt-6 block rounded-3xl ${focusRing}`}
         >
           <div
             style={ticketMask}
@@ -84,10 +88,6 @@ export default function CustomerSettingsPage() {
           <div className="mt-3">
             <PWAInstallCard />
           </div>
-        </div>
-
-        <div className="mt-6">
-          <ProfileSettingsCard />
         </div>
 
         {/* Profile and theme */}

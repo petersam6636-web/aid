@@ -25,6 +25,8 @@ import {
 
 import { createClient } from "@/lib/supabase/client";
 import { uploadToCloudinary } from "@/lib/cloudinary/client";
+import LoadingState from "@/components/ui/LoadingState";
+import ProfilePhotoCropModal from "@/components/profile/ProfilePhotoCropModal";
 import {
   getMetadataText,
   getProfileInitials,
@@ -93,6 +95,7 @@ export default function ProfileSettingsCard({
   const [draftPhone, setDraftPhone] = useState("");
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
   const [photoRemoved, setPhotoRemoved] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -223,16 +226,16 @@ export default function ProfileSettingsCard({
   };
 
   const closeEditModal = useCallback(() => {
-    if (saving) return;
+    if (saving || cropSourceFile) return;
     setIsEditOpen(false);
     setSelectedFile(null);
     clearPreviewUrl();
     setPhotoRemoved(false);
     setModalError(null);
-  }, [clearPreviewUrl, saving]);
+  }, [clearPreviewUrl, cropSourceFile, saving]);
 
   useEffect(() => {
-    if (!isEditOpen) return;
+    if (!isEditOpen || cropSourceFile) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         closeEditModal();
@@ -240,7 +243,7 @@ export default function ProfileSettingsCard({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [closeEditModal, isEditOpen]);
+  }, [closeEditModal, cropSourceFile, isEditOpen]);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -260,12 +263,22 @@ export default function ProfileSettingsCard({
     }
 
     setModalError(null);
+    setCropSourceFile(file);
+  };
+
+  const handleCropCancel = () => {
+    setCropSourceFile(null);
+  };
+
+  const handleCropConfirm = (croppedFile: File) => {
+    setCropSourceFile(null);
+    setModalError(null);
     setPhotoRemoved(false);
     setFailedModalPhoto(null);
-    setSelectedFile(file);
+    setSelectedFile(croppedFile);
     setPreviewObjectUrl((current) => {
       if (current) URL.revokeObjectURL(current);
-      return URL.createObjectURL(file);
+      return URL.createObjectURL(croppedFile);
     });
   };
 
@@ -405,16 +418,8 @@ export default function ProfileSettingsCard({
   };
 
   const summaryContent = loading ? (
-    <div
-      role="status"
-      className="flex items-center gap-3 py-3 text-sm text-slate-500 dark:text-slate-400"
-    >
-      <LoaderCircle
-        size={17}
-        className="animate-spin text-blue-600 dark:text-blue-400"
-        aria-hidden="true"
-      />
-      Loading your profile…
+    <div className="py-2">
+      <LoadingState variant="inline" label="Loading your profile…" />
     </div>
   ) : loadError && !userId ? (
     <p
@@ -677,11 +682,20 @@ export default function ProfileSettingsCard({
     </div>
   ) : null;
 
+  const cropModal = cropSourceFile ? (
+    <ProfilePhotoCropModal
+      file={cropSourceFile}
+      onCancel={handleCropCancel}
+      onConfirm={handleCropConfirm}
+    />
+  ) : null;
+
   if (embedded) {
     return (
       <>
         {summaryContent}
         {editModal}
+        {cropModal}
       </>
     );
   }
@@ -711,6 +725,7 @@ export default function ProfileSettingsCard({
         {summaryContent}
       </section>
       {editModal}
+      {cropModal}
     </>
   );
 }
