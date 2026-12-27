@@ -25,6 +25,7 @@ import DashboardCard from "./DashboardCard";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
 import { generateSixDigitCode } from "@/lib/queue/code";
 import { hashQueuePin } from "@/lib/queue/pin";
+import { validateRequiredQueuePhone } from "@/lib/profile/validation";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
 import { createClient } from "@/lib/supabase/client";
@@ -213,6 +214,7 @@ export default function CurrentQueueCard({
   const [manualConfirmationOpen, setManualConfirmationOpen] = useState(false);
   const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const [addCustomerName, setAddCustomerName] = useState("");
+  const [addCustomerPhone, setAddCustomerPhone] = useState("");
   const [addCustomerPin, setAddCustomerPin] = useState("");
   const [addCustomerServiceId, setAddCustomerServiceId] = useState("");
   const [addCustomerBusy, setAddCustomerBusy] = useState(false);
@@ -526,6 +528,11 @@ export default function CurrentQueueCard({
         throw new Error("Choose a service for this customer.");
       }
 
+      const phoneCheck = validateRequiredQueuePhone(addCustomerPhone);
+      if (!phoneCheck.ok) {
+        throw new Error(phoneCheck.error);
+      }
+
       const pinHash = await hashQueuePin(addCustomerPin);
       let queueCode: string | null = null;
       for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -544,6 +551,7 @@ export default function CurrentQueueCard({
           .insert({
             user_id: null,
             name: addCustomerName.trim(),
+            phone_number: phoneCheck.value,
             project_id: dashboardProjectId,
             service_id: selectedService.id,
             queue_code: candidateCode,
@@ -588,6 +596,7 @@ export default function CurrentQueueCard({
       );
       setAddCustomerOpen(false);
       setAddCustomerName("");
+      setAddCustomerPhone("");
       setAddCustomerPin("");
       setAddCustomerServiceId("");
     } catch (addError) {
@@ -823,6 +832,22 @@ export default function CurrentQueueCard({
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Phone number
+                </span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  maxLength={30}
+                  required
+                  value={addCustomerPhone}
+                  onChange={(event) => setAddCustomerPhone(event.target.value)}
+                  placeholder="e.g. +233 24 123 4567"
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-[#0B1220] dark:text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   6-digit PIN
                 </span>
                 <input
@@ -864,6 +889,7 @@ export default function CurrentQueueCard({
                   disabled={
                     addCustomerBusy ||
                     !addCustomerName.trim() ||
+                    !addCustomerPhone.trim() ||
                     addCustomerPin.length !== 6 ||
                     !addCustomerServiceId
                   }

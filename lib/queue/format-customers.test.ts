@@ -77,3 +77,46 @@ test("formatQueueCustomers falls back cleanly when role or service is missing", 
   assert.equal(result[0].photoUrl, null);
   assert.equal(result[0].phoneNumber, null);
 });
+
+test("formatQueueCustomers prefers service_queues.phone_number over role phone_number including walk-ins", () => {
+  const result = formatQueueCustomers({
+    people: [
+      {
+        id: "q4",
+        user_id: "u1",
+        name: "Ama",
+        phone_number: "+233 50 999 8888",
+        project_id: "p1",
+        service_id: "s1",
+        userMode: "phone",
+        served: false,
+        created_at: "2026-12-27T12:00:00.000Z",
+        called_at: null,
+      },
+      {
+        id: "q5",
+        user_id: null,
+        name: "Walk-in",
+        phone_number: "+233 24 777 6666",
+        project_id: "p1",
+        service_id: "s1",
+        userMode: "phoneless",
+        served: false,
+        created_at: "2026-12-27T12:05:00.000Z",
+        called_at: null,
+      },
+    ],
+    customers: [
+      {
+        user_id: "u1",
+        user_name: "Ama Osei",
+        photo: null,
+        phone_number: "+233 20 000 0000",
+      },
+    ],
+    services: [{ id: "s1", service_name: "Trim" }],
+  });
+
+  assert.equal(result[0].phoneNumber, "+233 50 999 8888");
+  assert.equal(result[1].phoneNumber, "+233 24 777 6666");
+});

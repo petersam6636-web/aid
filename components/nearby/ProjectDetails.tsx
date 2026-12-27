@@ -21,6 +21,7 @@ import { getFriendlyErrorMessage } from "@/lib/errors";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { generateSixDigitCode } from "@/lib/queue/code";
 import { hashQueuePin } from "@/lib/queue/pin";
+import { validateRequiredQueuePhone } from "@/lib/profile/validation";
 import { useApp } from "@/lib/useApp";
 import type { ProjectRow, ServicesRow, ServiceSubRow } from "@/types";
 
@@ -367,7 +368,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [error, setError] = useState("");
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
   const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [authenticatedCustomerName, setAuthenticatedCustomerName] = useState("");
+  const [authenticatedCustomerPhone, setAuthenticatedCustomerPhone] = useState("");
   const [customerPin, setCustomerPin] = useState("");
   const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
   const [joinDialogClosing, setJoinDialogClosing] = useState(false);
@@ -408,21 +411,23 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   useEffect(() => {
     if (!authReady || !appUserId) {
       setAuthenticatedCustomerName("");
+      setAuthenticatedCustomerPhone("");
       return;
     }
     let active = true;
     void supabase
       .from("roles")
-      .select("user_name")
+      .select("user_name,phone_number")
       .eq("user_id", appUserId)
       .maybeSingle()
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
-          console.error("Could not load the authenticated customer name:", error.message);
+          console.error("Could not load the authenticated customer profile:", error.message);
           return;
         }
         setAuthenticatedCustomerName(data?.user_name?.trim() || "");
+        setAuthenticatedCustomerPhone(data?.phone_number?.trim() || "");
       });
     return () => {
       active = false;
@@ -862,6 +867,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setCheckingJoinAuth(true);
       try {
         setCustomerName(authenticatedCustomerName);
+        setCustomerPhone(authenticatedCustomerPhone);
         setCustomerPin("");
         setSelectedService(service);
         return true;
@@ -876,9 +882,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId, authenticatedCustomerName, checkingProjectQueue,
-      hasActiveProjectQueue, pathname, projectHref, projectId,
-      projectQueueCheckError, router,
+      appUserId, authenticatedCustomerName, authenticatedCustomerPhone,
+      checkingProjectQueue, hasActiveProjectQueue, pathname, projectHref,
+      projectId, projectQueueCheckError, router,
     ],
   );
 
@@ -893,6 +899,11 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       const trimmedName = customerName.trim();
       if (!trimmedName) {
         setJoinError("Enter your name to join the queue.");
+        return;
+      }
+      const phoneCheck = validateRequiredQueuePhone(customerPhone);
+      if (!phoneCheck.ok) {
+        setJoinError(phoneCheck.error);
         return;
       }
       if (!/^\d{6}$/.test(customerPin)) {
@@ -973,6 +984,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             .insert({
               user_id: appUserId,
               name: trimmedName,
+              phone_number: phoneCheck.value,
               project_id: projectId,
               service_id: selectedService.id,
               queue_code: queueCode,
@@ -1053,6 +1065,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
         }, 150);
         returnToHomeAfterJoin();
         setCustomerName("");
+        setCustomerPhone("");
         setCustomerPin("");
       } catch (submitError) {
         console.error("Could not join the service queue:", submitError);
@@ -1065,7 +1078,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId, customerName, customerPin, ensureProjectLink, loadProjectQueueCodes,
+      appUserId, customerName, customerPhone, customerPin, ensureProjectLink, loadProjectQueueCodes,
       pathname, returnToHomeAfterJoin, projectId, projectHref, router,
       selectedService, snapshot, supabase,
     ],
@@ -1483,7 +1496,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
             Join {selectedService.service_name}
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-            Enter the name the business should call and choose a PIN. We’ll give you a queue code.
+            Enter your details and choose a PIN. We’ll give you a queue code.
           </p>
           <form onSubmit={submitQueueJoin} className="mt-5 space-y-4">
             <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
@@ -1494,6 +1507,20 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
                 maxLength={100}
                 value={customerName}
                 onChange={(event) => setCustomerName(event.target.value)}
+                className={`${INPUT} mt-2`}
+              />
+            </label>
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              Phone number
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                required
+                maxLength={30}
+                value={customerPhone}
+                onChange={(event) => setCustomerPhone(event.target.value)}
+                placeholder="e.g. +233 24 123 4567"
                 className={`${INPUT} mt-2`}
               />
             </label>

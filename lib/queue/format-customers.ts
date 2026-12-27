@@ -12,7 +12,9 @@ export type QueuePersonInput = Pick<
   | "served"
   | "created_at"
   | "called_at"
->;
+> & {
+  phone_number?: string | null;
+};
 
 export type QueueCustomerRoleInput = Pick<
   Role,
@@ -60,7 +62,9 @@ export function formatQueueCustomers({
           ? person.name || "Customer"
           : customer?.user_name?.trim() || person.name || "Customer",
         photoUrl: isPhoneless ? null : customer?.photo ?? null,
-        phoneNumber: isPhoneless ? null : customer?.phone_number ?? null,
+        phoneNumber:
+          person.phone_number?.trim() ||
+          (isPhoneless ? null : customer?.phone_number?.trim() || null),
         userMode: person.userMode,
         serviceName: serviceById.get(person.service_id) ?? "Service",
         joinedAt: person.created_at,

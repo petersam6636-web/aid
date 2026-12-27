@@ -5,6 +5,7 @@ import {
   getSafeProfileImageUrl,
   validateProfileInput,
   validateProfilePhotoFile,
+  validateRequiredQueuePhone,
 } from "./validation";
 
 test("validateProfileInput trims valid name and phone number", () => {
@@ -86,4 +87,14 @@ test("getProfileInitials returns up to two uppercase initials", () => {
   assert.equal(getProfileInitials("Ama Osei Boateng"), "AO");
   assert.equal(getProfileInitials("Kojo"), "K");
   assert.equal(getProfileInitials("   "), "");
+});
+
+test("validateRequiredQueuePhone requires a valid phone number", () => {
+  assert.deepEqual(validateRequiredQueuePhone("  +233 24  123 4567 "), {
+    ok: true,
+    value: "+233 24 123 4567",
+  });
+  assert.equal(validateRequiredQueuePhone("   ").ok, false);
+  assert.equal(validateRequiredQueuePhone("12345").ok, false);
+  assert.equal(validateRequiredQueuePhone("call-me-now").ok, false);
 });

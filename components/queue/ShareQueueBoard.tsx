@@ -170,7 +170,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
           supabase
             .from("service_queues")
             .select(
-              "id,user_id,name,project_id,service_id,userMode,served,served_at,created_at,cancelled,cancelled_at,called_at",
+              "id,user_id,name,phone_number,project_id,service_id,userMode,served,served_at,created_at,cancelled,cancelled_at,called_at",
             )
             .eq("project_id", normalizedProjectId)
             .order("created_at", { ascending: true })

@@ -225,6 +225,20 @@ export default function CustomerQueueRecords({
     };
   }, [loadRecords]);
 
+  const activeProjectIdsKey = useMemo(
+    () =>
+      [
+        ...new Set(
+          records
+            .filter((queue) => !queue.served && !queue.cancelled)
+            .map((queue) => queue.project_id),
+        ),
+      ]
+        .sort()
+        .join(","),
+    [records],
+  );
+
   useEffect(() => {
     if (!currentUserId) return;
     const channel = supabase
@@ -249,6 +263,33 @@ export default function CustomerQueueRecords({
       void supabase.removeChannel(channel);
     };
   }, [currentUserId, loadRecords, supabase]);
+
+  useEffect(() => {
+    if (!currentUserId || !activeProjectIdsKey || mode !== "active") return;
+    const projectIds = activeProjectIdsKey.split(",").filter(Boolean);
+    const channel = supabase.channel(`customer-queue-positions:${currentUserId}`);
+    for (const projectId of projectIds) {
+      channel.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "service_queues",
+          filter: `project_id=eq.${projectId}`,
+        },
+        () => void loadRecords(),
+      );
+    }
+    channel.subscribe((status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        console.error("Live queue position updates are unavailable:", status);
+      }
+    });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [activeProjectIdsKey, currentUserId, loadRecords, mode, supabase]);
 
   // Change the "Copied" button back to "Copy" after 2 seconds.
   useEffect(() => {
@@ -635,14 +676,24 @@ export default function CustomerQueueRecords({
                     </div>
 
                     {showWaiting && (
-                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-[#111C2E] sm:flex-col sm:justify-center sm:gap-1">
-                        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                          <Users size={15} aria-hidden="true" />
-                          People waiting
-                        </p>
-                        <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                          {queue.waitingCount}
-                        </p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="flex flex-col justify-center gap-1 rounded-2xl border border-blue-200 bg-white px-4 py-3 dark:border-blue-500/30 dark:bg-[#111C2E] sm:min-w-[120px] sm:items-center">
+                          <p className="text-xs font-semibold text-blue-700 dark:text-blue-300">
+                            Your position
+                          </p>
+                          <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                            {queue.position !== null ? `#${queue.position}` : "—"}
+                          </p>
+                        </div>
+                        <div className="flex flex-col justify-center gap-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-[#111C2E] sm:min-w-[120px] sm:items-center">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <Users size={15} aria-hidden="true" />
+                            People waiting
+                          </p>
+                          <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                            {queue.waitingCount}
+                          </p>
+                        </div>
                       </div>
                     )}
                   </div>

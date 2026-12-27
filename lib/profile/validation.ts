@@ -38,6 +38,34 @@ export function normalizePhoneNumber(raw: string): string | null {
   return cleaned;
 }
 
+function validatePhoneFormat(phoneNumber: string): string | null {
+  if (phoneNumber.length > 30) {
+    return "Phone number must be 30 characters or fewer.";
+  }
+  if (!/^[+\d()\-\s]+$/.test(phoneNumber)) {
+    return "Phone number may only contain digits, spaces, +, -, and parentheses.";
+  }
+  const digitCount = phoneNumber.replace(/\D/g, "").length;
+  if (digitCount < 7) {
+    return "Enter a valid phone number with at least 7 digits.";
+  }
+  return null;
+}
+
+export function validateRequiredQueuePhone(
+  raw: string,
+): { ok: true; value: string } | { ok: false; error: string } {
+  const phoneNumber = normalizePhoneNumber(raw);
+  if (!phoneNumber) {
+    return { ok: false, error: "Enter your phone number to join the queue." };
+  }
+  const formatError = validatePhoneFormat(phoneNumber);
+  if (formatError) {
+    return { ok: false, error: formatError };
+  }
+  return { ok: true, value: phoneNumber };
+}
+
 export function validateProfileInput(
   input: ProfileFormInput,
 ): { ok: true; value: NormalizedProfileInput } | { ok: false; error: string } {
@@ -51,21 +79,9 @@ export function validateProfileInput(
 
   const phoneNumber = normalizePhoneNumber(input.phoneNumber);
   if (phoneNumber) {
-    if (phoneNumber.length > 30) {
-      return { ok: false, error: "Phone number must be 30 characters or fewer." };
-    }
-    if (!/^[+\d()\-\s]+$/.test(phoneNumber)) {
-      return {
-        ok: false,
-        error: "Phone number may only contain digits, spaces, +, -, and parentheses.",
-      };
-    }
-    const digitCount = phoneNumber.replace(/\D/g, "").length;
-    if (digitCount < 7) {
-      return {
-        ok: false,
-        error: "Enter a valid phone number with at least 7 digits.",
-      };
+    const formatError = validatePhoneFormat(phoneNumber);
+    if (formatError) {
+      return { ok: false, error: formatError };
     }
   }
 

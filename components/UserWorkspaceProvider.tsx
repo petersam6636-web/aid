@@ -35,6 +35,7 @@ type UserQueuePerson = Pick<
   | "id"
   | "user_id"
   | "name"
+  | "phone_number"
   | "project_id"
   | "service_id"
   | "userMode"
@@ -258,7 +259,7 @@ export function UserWorkspaceProvider({
         const { data, error } = await getClient()
           .from("service_queues")
           .select(
-            "id, user_id, name, project_id, service_id, userMode, served, served_at, created_at, cancelled, cancelled_at, called_at",
+            "id, user_id, name, phone_number, project_id, service_id, userMode, served, served_at, created_at, cancelled, cancelled_at, called_at",
           )
           .eq("project_id", business.id)
           .eq("served", false)

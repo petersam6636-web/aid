@@ -387,6 +387,7 @@ export type ServiceQueuesRow = {
   id: string;
   user_id: string | null;
   name: string;
+  phone_number: string | null;
   project_id: string;
   service_id: string;
   queue_code: string;
