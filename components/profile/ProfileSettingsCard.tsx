@@ -347,6 +347,7 @@ export default function ProfileSettingsCard({
           user_name: validation.value.user_name,
           phone_number: validation.value.phone_number,
           photo: nextPhotoUrl,
+          updated_at: new Date().toISOString(),
         })
         .eq("user_id", userId)
         .select("id, user_name, photo, phone_number")
