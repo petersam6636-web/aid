@@ -791,7 +791,7 @@ export default function UserSettingsPage() {
                       setLockError("");
                     }}
                     placeholder="At least 4 characters"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-400 dark:focus:bg-[#0B1220]"
                   />
                 </label>
 
@@ -811,7 +811,7 @@ export default function UserSettingsPage() {
                       setLockError("");
                     }}
                     placeholder="Re-enter password"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-400 dark:focus:bg-[#0B1220]"
                   />
                 </label>
 

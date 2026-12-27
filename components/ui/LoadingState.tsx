@@ -60,7 +60,7 @@ export default function LoadingState({
               width={40}
               height={40}
               priority
-              className="h-full w-full object-contain"
+              className="h-full w-full rounded-xl object-contain"
             />
           </span>
         </div>
