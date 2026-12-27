@@ -199,11 +199,8 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
         const customerUserIds = [
           ...new Set(
             activeQueueRows
-              .filter(
-                (queue) =>
-                  queue.userMode !== "phoneless" && Boolean(queue.user_id),
-              )
-              .map((queue) => queue.user_id as string),
+              .map((queue) => queue.user_id)
+              .filter((userId): userId is string => Boolean(userId)),
           ),
         ];
 

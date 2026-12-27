@@ -120,3 +120,53 @@ test("formatQueueCustomers prefers service_queues.phone_number over role phone_n
   assert.equal(result[0].phoneNumber, "+233 50 999 8888");
   assert.equal(result[1].phoneNumber, "+233 24 777 6666");
 });
+
+test("formatQueueCustomers returns valid roles.photo even when userMode is phoneless and rejects unsafe URLs", () => {
+  const result = formatQueueCustomers({
+    people: [
+      {
+        id: "q6",
+        user_id: "u2",
+        name: "Yaa",
+        project_id: "p1",
+        service_id: "s1",
+        userMode: "phoneless",
+        served: false,
+        created_at: "2026-12-27T12:10:00.000Z",
+        called_at: null,
+      },
+      {
+        id: "q7",
+        user_id: "u3",
+        name: "Kwesi",
+        project_id: "p1",
+        service_id: "s1",
+        userMode: "phone",
+        served: false,
+        created_at: "2026-12-27T12:15:00.000Z",
+        called_at: null,
+      },
+    ],
+    customers: [
+      {
+        user_id: "u2",
+        user_name: "Yaa Asantewaa",
+        photo: "https://res.cloudinary.com/demo/image/upload/yaa.jpg",
+        phone_number: null,
+      },
+      {
+        user_id: "u3",
+        user_name: "Kwesi",
+        photo: "javascript:alert(1)",
+        phone_number: null,
+      },
+    ],
+    services: [{ id: "s1", service_name: "Consultation" }],
+  });
+
+  assert.equal(
+    result[0].photoUrl,
+    "https://res.cloudinary.com/demo/image/upload/yaa.jpg",
+  );
+  assert.equal(result[1].photoUrl, null);
+});

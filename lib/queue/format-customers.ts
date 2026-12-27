@@ -1,5 +1,6 @@
 import type { QueueCustomerPreview } from "@/components/customer-dashboard/types";
 import type { Role, Service, ServiceQueue } from "@/types";
+import { getSafeProfileImageUrl } from "../profile/validation";
 
 export type QueuePersonInput = Pick<
   ServiceQueue,
@@ -61,7 +62,7 @@ export function formatQueueCustomers({
         customerName: isPhoneless
           ? person.name || "Customer"
           : customer?.user_name?.trim() || person.name || "Customer",
-        photoUrl: isPhoneless ? null : customer?.photo ?? null,
+        photoUrl: getSafeProfileImageUrl(customer?.photo),
         phoneNumber:
           person.phone_number?.trim() ||
           (isPhoneless ? null : customer?.phone_number?.trim() || null),

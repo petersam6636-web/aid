@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -769,6 +769,8 @@ export default function CustomerDashboardLive() {
   const [previewMode, setPreviewMode] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  const activeQueueUserIdsRef = useRef<Set<string>>(new Set());
+
   const queueCustomers = useMemo<QueueCustomerPreview[]>(
     () =>
       formatQueueCustomers({
@@ -778,6 +780,14 @@ export default function CustomerDashboardLive() {
       }),
     [customers.data, people.data, services.data],
   );
+
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const person of people.data) {
+      if (person.user_id) ids.add(person.user_id);
+    }
+    activeQueueUserIdsRef.current = ids;
+  }, [people.data]);
   const queueCustomersLoading = [
     people.status,
     customers.status,
@@ -924,9 +934,26 @@ export default function CustomerDashboardLive() {
               event: "*",
               schema: "public",
               table: "roles",
-              filter: `user_id=eq.${userId}`,
+              ...(business ? {} : { filter: `user_id=eq.${userId}` }),
             },
-            scheduleRefresh,
+            (payload) => {
+              if (!business) {
+                scheduleRefresh();
+                return;
+              }
+              const nextRow =
+                payload.new && typeof payload.new === "object"
+                  ? (payload.new as { user_id?: unknown })
+                  : null;
+              const updatedUserId =
+                typeof nextRow?.user_id === "string" ? nextRow.user_id : null;
+              if (updatedUserId === userId) {
+                scheduleRefresh();
+              }
+              if (updatedUserId && activeQueueUserIdsRef.current.has(updatedUserId)) {
+                void loadCustomers(true);
+              }
+            },
           )
           .on(
             "postgres_changes",

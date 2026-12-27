@@ -18,7 +18,6 @@ import {
   Pencil,
   Phone,
   Save,
-  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -97,7 +96,6 @@ export default function ProfileSettingsCard({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
-  const [photoRemoved, setPhotoRemoved] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
   // Track broken image URLs so a failed photo gracefully falls back to initials.
@@ -218,7 +216,6 @@ export default function ProfileSettingsCard({
     setDraftPhotoUrl(savedProfile.photoUrl);
     setSelectedFile(null);
     clearPreviewUrl();
-    setPhotoRemoved(false);
     setModalError(null);
     setFailedModalPhoto(null);
     setSaveSuccess(null);
@@ -230,7 +227,6 @@ export default function ProfileSettingsCard({
     setIsEditOpen(false);
     setSelectedFile(null);
     clearPreviewUrl();
-    setPhotoRemoved(false);
     setModalError(null);
   }, [clearPreviewUrl, cropSourceFile, saving]);
 
@@ -273,7 +269,6 @@ export default function ProfileSettingsCard({
   const handleCropConfirm = (croppedFile: File) => {
     setCropSourceFile(null);
     setModalError(null);
-    setPhotoRemoved(false);
     setFailedModalPhoto(null);
     setSelectedFile(croppedFile);
     setPreviewObjectUrl((current) => {
@@ -282,22 +277,12 @@ export default function ProfileSettingsCard({
     });
   };
 
-  const handleRemovePhoto = () => {
-    setModalError(null);
-    setSelectedFile(null);
-    clearPreviewUrl();
-    setDraftPhotoUrl(null);
-    setPhotoRemoved(true);
-    setFailedModalPhoto(null);
-  };
-
   const summaryPhoto =
     savedProfile.photoUrl && failedSummaryPhoto !== savedProfile.photoUrl
       ? savedProfile.photoUrl
       : null;
 
-  const modalPhotoCandidate =
-    previewObjectUrl ?? (photoRemoved ? null : draftPhotoUrl);
+  const modalPhotoCandidate = previewObjectUrl ?? draftPhotoUrl;
   const modalPhoto =
     modalPhotoCandidate && failedModalPhoto !== modalPhotoCandidate
       ? modalPhotoCandidate
@@ -305,7 +290,6 @@ export default function ProfileSettingsCard({
 
   const isDirty =
     Boolean(selectedFile) ||
-    (photoRemoved && savedProfile.photoUrl !== null) ||
     draftName.trim() !== savedProfile.displayName ||
     draftPhone.trim() !== savedProfile.phoneNumber;
 
@@ -326,9 +310,7 @@ export default function ProfileSettingsCard({
 
     setSaving(true);
     try {
-      let nextPhotoUrl = photoRemoved
-        ? null
-        : getSafeProfileImageUrl(draftPhotoUrl);
+      let nextPhotoUrl = getSafeProfileImageUrl(draftPhotoUrl);
 
       if (selectedFile) {
         const uploaded = await uploadToCloudinary(selectedFile, "profile-photo");
@@ -390,7 +372,6 @@ export default function ProfileSettingsCard({
       setFailedSummaryPhoto(null);
       setSelectedFile(null);
       clearPreviewUrl();
-      setPhotoRemoved(false);
       setModalError(null);
       setIsEditOpen(false);
       setSaveSuccess("Profile updated.");
@@ -571,18 +552,6 @@ export default function ProfileSettingsCard({
                 <Camera size={14} aria-hidden="true" />
                 {modalPhoto ? "Change photo" : "Upload photo"}
               </button>
-
-              {modalPhoto && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleRemovePhoto}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/30 dark:bg-transparent dark:text-red-300 dark:hover:bg-red-500/10"
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  Remove
-                </button>
-              )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               JPG, PNG or WebP up to 5 MB.
