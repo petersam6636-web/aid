@@ -1,16 +1,26 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   AlertCircle,
   Camera,
   Check,
   LoaderCircle,
+  Pencil,
   Phone,
   Save,
   Trash2,
   UserRound,
+  X,
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
@@ -32,6 +42,12 @@ export type ProfileUpdatedDetail = {
 
 type ProfileSettingsCardProps = {
   embedded?: boolean;
+};
+
+type ProfileSnapshot = {
+  displayName: string;
+  phoneNumber: string;
+  photoUrl: string | null;
 };
 
 const inputClass =
@@ -61,23 +77,36 @@ export default function ProfileSettingsCard({
   const [saving, setSaving] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [email, setEmail] = useState<string>("");
-  const [displayName, setDisplayName] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
-  const [photoRemoved, setPhotoRemoved] = useState(false);
-  const [savedSnapshot, setSavedSnapshot] = useState<{
-    displayName: string;
-    phoneNumber: string;
-    photoUrl: string | null;
-  }>({
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+
+  // Saved profile values shown in the compact summary card.
+  const [savedProfile, setSavedProfile] = useState<ProfileSnapshot>({
     displayName: "",
     phoneNumber: "",
     photoUrl: null,
   });
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+
+  // Draft values edited inside the centered popup modal.
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftPhone, setDraftPhone] = useState("");
+  const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // Track broken image URLs so a failed photo gracefully falls back to initials.
+  const [failedSummaryPhoto, setFailedSummaryPhoto] = useState<string | null>(null);
+  const [failedModalPhoto, setFailedModalPhoto] = useState<string | null>(null);
+
+  const clearPreviewUrl = useCallback(() => {
+    setPreviewObjectUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return null;
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -92,7 +121,7 @@ export default function ProfileSettingsCard({
 
     const loadProfile = async () => {
       setLoading(true);
-      setError(null);
+      setLoadError(null);
       try {
         const {
           data: { user },
@@ -101,7 +130,7 @@ export default function ProfileSettingsCard({
         if (authError) throw authError;
         if (!user) {
           if (active) {
-            setError("Sign in to view and update your profile.");
+            setLoadError("Sign in to view and update your profile.");
           }
           return;
         }
@@ -123,34 +152,33 @@ export default function ProfileSettingsCard({
           roleRow?.phone_number?.trim() ||
           getMetadataText(metadata, ["phone_number", "phone"]) ||
           "";
-        const initialPhoto = getSafeProfileImageUrl(
-          roleRow?.photo ??
-            getMetadataText(metadata, [
-              "avatar_url",
-              "picture",
-              "photo_url",
-              "profile_image",
-              "image_url",
-            ]),
+        // Always prefer the saved database profile image over Google/OAuth metadata.
+        const dbPhoto = getSafeProfileImageUrl(roleRow?.photo);
+        const metadataPhoto = getSafeProfileImageUrl(
+          getMetadataText(metadata, [
+            "avatar_url",
+            "picture",
+            "photo_url",
+            "profile_image",
+            "image_url",
+          ]),
         );
+        const initialPhoto = dbPhoto ?? metadataPhoto;
 
         if (!active) return;
         setUserId(user.id);
         setEmail(user.email ?? "");
-        setDisplayName(initialName);
-        setPhoneNumber(initialPhone);
-        setPhotoUrl(initialPhoto);
-        setSavedSnapshot({
+        setSavedProfile({
           displayName: initialName,
           phoneNumber: initialPhone,
           photoUrl: initialPhoto,
         });
-      } catch (loadError) {
-        console.error("Could not load profile details:", loadError);
+      } catch (error) {
+        console.error("Could not load profile details:", error);
         if (active) {
-          setError(
+          setLoadError(
             getErrorMessage(
-              loadError,
+              error,
               "Your profile details could not be loaded.",
             ),
           );
@@ -165,20 +193,13 @@ export default function ProfileSettingsCard({
     const handleProfileSync = (event: Event) => {
       const detail = (event as CustomEvent<ProfileUpdatedDetail>).detail;
       if (!detail) return;
-      setDisplayName(detail.name);
-      setPhoneNumber(detail.phoneNumber ?? "");
-      setPhotoUrl(getSafeProfileImageUrl(detail.photo));
-      setPhotoRemoved(false);
-      setSelectedFile(null);
-      setPreviewObjectUrl((current) => {
-        if (current) URL.revokeObjectURL(current);
-        return null;
-      });
-      setSavedSnapshot({
+      const syncedPhoto = getSafeProfileImageUrl(detail.photo);
+      setSavedProfile({
         displayName: detail.name,
         phoneNumber: detail.phoneNumber ?? "",
-        photoUrl: getSafeProfileImageUrl(detail.photo),
+        photoUrl: syncedPhoto,
       });
+      setFailedSummaryPhoto(null);
     };
 
     window.addEventListener("buzaid:profile-updated", handleProfileSync);
@@ -188,6 +209,45 @@ export default function ProfileSettingsCard({
     };
   }, [supabase]);
 
+  const openEditModal = () => {
+    setDraftName(savedProfile.displayName);
+    setDraftPhone(savedProfile.phoneNumber);
+    setDraftPhotoUrl(savedProfile.photoUrl);
+    setSelectedFile(null);
+    clearPreviewUrl();
+    setPhotoRemoved(false);
+    setModalError(null);
+    setFailedModalPhoto(null);
+    setSaveSuccess(null);
+    setIsEditOpen(true);
+  };
+
+  const closeEditModal = useCallback(() => {
+    if (saving) return;
+    setIsEditOpen(false);
+    setSelectedFile(null);
+    clearPreviewUrl();
+    setPhotoRemoved(false);
+    setModalError(null);
+  }, [clearPreviewUrl, saving]);
+
+  useEffect(() => {
+    if (!isEditOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeEditModal();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [closeEditModal, isEditOpen]);
+
+  useEffect(() => {
+    if (!saveSuccess) return;
+    const timer = window.setTimeout(() => setSaveSuccess(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [saveSuccess]);
+
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -195,14 +255,13 @@ export default function ProfileSettingsCard({
 
     const validation = validateProfilePhotoFile(file);
     if (!validation.ok) {
-      setError(validation.error);
-      setSuccess(null);
+      setModalError(validation.error);
       return;
     }
 
-    setError(null);
-    setSuccess(null);
+    setModalError(null);
     setPhotoRemoved(false);
+    setFailedModalPhoto(null);
     setSelectedFile(file);
     setPreviewObjectUrl((current) => {
       if (current) URL.revokeObjectURL(current);
@@ -211,46 +270,60 @@ export default function ProfileSettingsCard({
   };
 
   const handleRemovePhoto = () => {
-    setError(null);
-    setSuccess(null);
+    setModalError(null);
     setSelectedFile(null);
-    setPreviewObjectUrl((current) => {
-      if (current) URL.revokeObjectURL(current);
-      return null;
-    });
-    setPhotoUrl(null);
+    clearPreviewUrl();
+    setDraftPhotoUrl(null);
     setPhotoRemoved(true);
+    setFailedModalPhoto(null);
   };
 
-  const displayedPhoto = previewObjectUrl ?? (photoRemoved ? null : photoUrl);
+  const summaryPhoto =
+    savedProfile.photoUrl && failedSummaryPhoto !== savedProfile.photoUrl
+      ? savedProfile.photoUrl
+      : null;
+
+  const modalPhotoCandidate =
+    previewObjectUrl ?? (photoRemoved ? null : draftPhotoUrl);
+  const modalPhoto =
+    modalPhotoCandidate && failedModalPhoto !== modalPhotoCandidate
+      ? modalPhotoCandidate
+      : null;
+
   const isDirty =
     Boolean(selectedFile) ||
-    (photoRemoved && savedSnapshot.photoUrl !== null) ||
-    displayName.trim() !== savedSnapshot.displayName ||
-    phoneNumber.trim() !== savedSnapshot.phoneNumber;
+    (photoRemoved && savedProfile.photoUrl !== null) ||
+    draftName.trim() !== savedProfile.displayName ||
+    draftPhone.trim() !== savedProfile.phoneNumber;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving || loading || !userId) return;
 
-    setError(null);
-    setSuccess(null);
+    setModalError(null);
 
-    const validation = validateProfileInput({ displayName, phoneNumber });
+    const validation = validateProfileInput({
+      displayName: draftName,
+      phoneNumber: draftPhone,
+    });
     if (!validation.ok) {
-      setError(validation.error);
+      setModalError(validation.error);
       return;
     }
 
     setSaving(true);
     try {
-      let nextPhotoUrl = photoRemoved ? null : getSafeProfileImageUrl(photoUrl);
+      let nextPhotoUrl = photoRemoved
+        ? null
+        : getSafeProfileImageUrl(draftPhotoUrl);
 
       if (selectedFile) {
         const uploaded = await uploadToCloudinary(selectedFile, "profile-photo");
         const safeUploadedUrl = getSafeProfileImageUrl(uploaded.secureUrl);
         if (!safeUploadedUrl) {
-          throw new Error("The uploaded profile photo URL could not be verified.");
+          throw new Error(
+            "The uploaded profile photo URL could not be verified.",
+          );
         }
         nextPhotoUrl = safeUploadedUrl;
       }
@@ -284,28 +357,29 @@ export default function ProfileSettingsCard({
         },
       });
       if (metadataError) {
-        console.warn("Saved to database, could not sync auth metadata:", metadataError.message);
+        console.warn(
+          "Saved to database, could not sync auth metadata:",
+          metadataError.message,
+        );
       }
 
-      const savedName = updatedRow.user_name?.trim() || validation.value.user_name;
+      const savedName =
+        updatedRow.user_name?.trim() || validation.value.user_name;
       const savedPhone = updatedRow.phone_number?.trim() ?? null;
       const savedPhoto = getSafeProfileImageUrl(updatedRow.photo);
 
-      setDisplayName(savedName);
-      setPhoneNumber(savedPhone ?? "");
-      setPhotoUrl(savedPhoto);
-      setPhotoRemoved(false);
-      setSelectedFile(null);
-      setPreviewObjectUrl((current) => {
-        if (current) URL.revokeObjectURL(current);
-        return null;
-      });
-      setSavedSnapshot({
+      setSavedProfile({
         displayName: savedName,
         phoneNumber: savedPhone ?? "",
         photoUrl: savedPhoto,
       });
-      setSuccess("Profile saved.");
+      setFailedSummaryPhoto(null);
+      setSelectedFile(null);
+      clearPreviewUrl();
+      setPhotoRemoved(false);
+      setModalError(null);
+      setIsEditOpen(false);
+      setSaveSuccess("Profile updated.");
 
       window.dispatchEvent(
         new CustomEvent<ProfileUpdatedDetail>("buzaid:profile-updated", {
@@ -319,7 +393,7 @@ export default function ProfileSettingsCard({
       );
     } catch (saveError) {
       console.error("Could not save profile:", saveError);
-      setError(
+      setModalError(
         getErrorMessage(
           saveError,
           "Could not save your profile changes. Please try again.",
@@ -330,188 +404,313 @@ export default function ProfileSettingsCard({
     }
   };
 
-  const formContent = loading ? (
-    <div role="status" className="flex items-center gap-3 py-4 text-sm text-slate-500 dark:text-slate-400">
-      <LoaderCircle size={17} className="animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+  const summaryContent = loading ? (
+    <div
+      role="status"
+      className="flex items-center gap-3 py-3 text-sm text-slate-500 dark:text-slate-400"
+    >
+      <LoaderCircle
+        size={17}
+        className="animate-spin text-blue-600 dark:text-blue-400"
+        aria-hidden="true"
+      />
       Loading your profile…
     </div>
+  ) : loadError && !userId ? (
+    <p
+      role="alert"
+      className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+    >
+      <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <span>{loadError}</span>
+    </p>
   ) : (
-    <form onSubmit={(event) => void handleSubmit(event)} className="space-y-5">
-      {/* Avatar picker */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-slate-200 bg-blue-50 text-blue-700 shadow-sm dark:border-[#253247] dark:bg-blue-500/15 dark:text-blue-300">
-          {displayedPhoto ? (
-            <Image
-              src={displayedPhoto}
-              alt={displayName || "Profile photo"}
-              width={80}
-              height={80}
-              unoptimized
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-lg font-bold">
-              {getProfileInitials(displayName) || <UserRound size={30} aria-hidden="true" />}
-            </div>
-          )}
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={handleFileChange}
-              className="sr-only"
-              aria-label="Choose profile photo"
-            />
-            <button
-              type="button"
-              disabled={saving || !userId}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:bg-[#172A46]"
-            >
-              <Camera size={14} aria-hidden="true" />
-              {displayedPhoto ? "Change photo" : "Upload photo"}
-            </button>
-
-            {displayedPhoto && (
-              <button
-                type="button"
-                disabled={saving || !userId}
-                onClick={handleRemovePhoto}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/30 dark:bg-transparent dark:text-red-300 dark:hover:bg-red-500/10"
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                Remove
-              </button>
+    <div className="space-y-3">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-blue-50 text-lg font-bold text-blue-700 shadow-sm dark:border-[#253247] dark:bg-blue-500/15 dark:text-blue-300 sm:h-18 sm:w-18">
+            {summaryPhoto ? (
+              <Image
+                src={summaryPhoto}
+                alt={savedProfile.displayName || "Profile photo"}
+                width={72}
+                height={72}
+                unoptimized
+                onError={() => setFailedSummaryPhoto(summaryPhoto)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              getProfileInitials(savedProfile.displayName) || (
+                <UserRound size={26} aria-hidden="true" />
+              )
             )}
           </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            JPG, PNG or WebP up to 5 MB. Saved directly to your account profile.
-          </p>
-        </div>
-      </div>
 
-      {/* Inputs */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-            Display name
-          </span>
-          <input
-            type="text"
-            autoComplete="name"
-            required
-            maxLength={80}
-            disabled={saving || !userId}
-            value={displayName}
-            onChange={(event) => {
-              setDisplayName(event.target.value);
-              setSuccess(null);
-            }}
-            placeholder="Your full name"
-            className={inputClass}
-          />
-        </label>
-
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-            Phone number
-          </span>
-          <div className="relative">
-            <Phone
-              size={15}
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-            <input
-              type="tel"
-              autoComplete="tel"
-              maxLength={30}
-              disabled={saving || !userId}
-              value={phoneNumber}
-              onChange={(event) => {
-                setPhoneNumber(event.target.value);
-                setSuccess(null);
-              }}
-              placeholder="e.g. +233 24 123 4567"
-              className={`${inputClass} pl-10`}
-            />
+          <div className="min-w-0 space-y-1">
+            <p className="truncate text-base font-bold text-slate-900 dark:text-white sm:text-lg">
+              {savedProfile.displayName || "Unnamed account"}
+            </p>
+            <p className="flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+              <Phone
+                size={14}
+                className="shrink-0 text-slate-400 dark:text-slate-500"
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                {savedProfile.phoneNumber || "No phone number added"}
+              </span>
+            </p>
+            {email && (
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {email}
+              </p>
+            )}
           </div>
-        </label>
-      </div>
+        </div>
 
-      {email && (
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Signed in as <span className="font-medium text-slate-700 dark:text-slate-200">{email}</span>
-        </p>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
-        >
-          <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </p>
-      )}
-
-      {success && (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-        >
-          <Check size={16} className="shrink-0" aria-hidden="true" />
-          <span>{success}</span>
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
         <button
-          type="submit"
-          disabled={saving || !userId || !isDirty}
-          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-[#111C2E]"
+          type="button"
+          onClick={openEditModal}
+          disabled={!userId}
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:bg-[#172A46] dark:hover:text-blue-300 dark:focus-visible:ring-offset-[#111C2E]"
         >
-          {saving ? (
-            <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Save size={15} aria-hidden="true" />
-          )}
-          {saving ? "Saving…" : "Save profile"}
+          <Pencil size={15} aria-hidden="true" />
+          Edit
         </button>
       </div>
-    </form>
+
+      {saveSuccess && (
+        <p
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+        >
+          <Check size={16} className="shrink-0" aria-hidden="true" />
+          <span>{saveSuccess}</span>
+        </p>
+      )}
+    </div>
   );
 
+  const editModal = isEditOpen ? (
+    <div
+      className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+      onClick={closeEditModal}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-profile-modal-title"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-[#253247] dark:bg-[#111C2E]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-[#253247]">
+          <div className="min-w-0">
+            <h2
+              id="edit-profile-modal-title"
+              className="text-lg font-bold text-slate-900 dark:text-white"
+            >
+              Edit profile
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Changes are saved directly to your account profile.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={closeEditModal}
+            disabled={saving}
+            aria-label="Close edit profile dialog"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-[#172A46]"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </header>
+
+        <form onSubmit={(event) => void handleSubmit(event)} className="mt-5 space-y-5">
+          {/* Photo picker */}
+          <div className="flex flex-col items-center gap-3 text-center">
+            <div className="relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-blue-50 text-xl font-bold text-blue-700 shadow-sm dark:border-[#253247] dark:bg-blue-500/15 dark:text-blue-300">
+              {modalPhoto ? (
+                <Image
+                  src={modalPhoto}
+                  alt={draftName || "Profile photo preview"}
+                  width={96}
+                  height={96}
+                  unoptimized
+                  onError={() => setFailedModalPhoto(modalPhoto)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                getProfileInitials(draftName) || (
+                  <UserRound size={34} aria-hidden="true" />
+                )
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleFileChange}
+                className="sr-only"
+                aria-label="Choose profile photo"
+              />
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:bg-[#172A46]"
+              >
+                <Camera size={14} aria-hidden="true" />
+                {modalPhoto ? "Change photo" : "Upload photo"}
+              </button>
+
+              {modalPhoto && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleRemovePhoto}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/30 dark:bg-transparent dark:text-red-300 dark:hover:bg-red-500/10"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              JPG, PNG or WebP up to 5 MB.
+            </p>
+          </div>
+
+          {/* Inputs */}
+          <div className="space-y-4">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Display name
+              </span>
+              <input
+                type="text"
+                autoComplete="name"
+                required
+                maxLength={80}
+                disabled={saving}
+                value={draftName}
+                onChange={(event) => {
+                  setDraftName(event.target.value);
+                  setModalError(null);
+                }}
+                placeholder="Your full name"
+                className={inputClass}
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Phone number
+              </span>
+              <div className="relative">
+                <Phone
+                  size={15}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  maxLength={30}
+                  disabled={saving}
+                  value={draftPhone}
+                  onChange={(event) => {
+                    setDraftPhone(event.target.value);
+                    setModalError(null);
+                  }}
+                  placeholder="e.g. +233 24 123 4567"
+                  className={`${inputClass} pl-10`}
+                />
+              </div>
+            </label>
+          </div>
+
+          {modalError && (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+            >
+              <AlertCircle
+                size={16}
+                className="mt-0.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{modalError}</span>
+            </p>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onClick={closeEditModal}
+              disabled={saving}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:bg-[#172A46]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !isDirty}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-[#111C2E]"
+            >
+              {saving ? (
+                <LoaderCircle
+                  size={15}
+                  className="animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Save size={15} aria-hidden="true" />
+              )}
+              {saving ? "Saving…" : "Save changes"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  ) : null;
+
   if (embedded) {
-    return formContent;
+    return (
+      <>
+        {summaryContent}
+        {editModal}
+      </>
+    );
   }
 
   return (
-    <section
-      aria-labelledby="profile-details-heading"
-      className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-colors duration-200 dark:border-[#253247] dark:bg-[#111C2E] sm:p-6"
-    >
-      <div className="mb-5 flex items-start gap-3.5">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-          <UserRound size={18} aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <h2
-            id="profile-details-heading"
-            className="text-base font-semibold text-slate-900 dark:text-white"
-          >
-            Profile details
-          </h2>
-          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            Update your profile image, display name and phone number.
-          </p>
+    <>
+      <section
+        aria-labelledby="profile-details-heading"
+        className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-colors duration-200 dark:border-[#253247] dark:bg-[#111C2E] sm:p-6"
+      >
+        <div className="mb-4 flex items-start gap-3.5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+            <UserRound size={18} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2
+              id="profile-details-heading"
+              className="text-base font-semibold text-slate-900 dark:text-white"
+            >
+              Profile details
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+              Your photo, display name and phone number.
+            </p>
+          </div>
         </div>
-      </div>
-      {formContent}
-    </section>
+        {summaryContent}
+      </section>
+      {editModal}
+    </>
   );
 }

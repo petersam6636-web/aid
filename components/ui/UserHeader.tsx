@@ -382,10 +382,11 @@ export default function UserHeader({
           ) ?? null;
       if (active) {
         setAuthenticatedProfile({
-          photo: getSafeProfileImageUrl(
-            profile?.photo ??
+          photo:
+            getSafeProfileImageUrl(profile?.photo) ??
+            getSafeProfileImageUrl(
               metadataValue(["avatar_url", "picture", "photo_url", "image_url"]),
-          ),
+            ),
           name:
             profile?.user_name?.trim() ||
             metadataValue(["full_name", "name", "display_name"]),

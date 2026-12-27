@@ -7,14 +7,17 @@ import {
   Check,
   Copy,
   Download,
+  Lock,
   LogOut,
   MessageSquare,
+  Monitor,
   Palette,
   QrCode,
   Share2,
   ShieldCheck,
   Smartphone,
   Store,
+  Unlock,
   UserRound,
   X,
 } from "lucide-react";
@@ -27,7 +30,10 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
-import SharedQueueCustomers from "@/components/user-settings/SharedQueueCustomers";
+import {
+  clearShareQueueLock,
+  saveShareQueueLock,
+} from "@/lib/queue/share-queue-lock";
 
 const cardClass =
   "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
@@ -103,6 +109,12 @@ export default function UserSettingsPage() {
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState("");
   const [shareError, setShareError] = useState("");
+  const [isShareQueueOpen, setIsShareQueueOpen] = useState(false);
+  const [shareQueueMode, setShareQueueMode] = useState<"choice" | "password">("choice");
+  const [lockPassword, setLockPassword] = useState("");
+  const [lockConfirm, setLockConfirm] = useState("");
+  const [lockError, setLockError] = useState("");
+  const [lockSaving, setLockSaving] = useState(false);
   const qrContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -144,14 +156,68 @@ export default function UserSettingsPage() {
   };
 
   useEffect(() => {
-    if (!isShareOpen) return;
+    if (!isShareOpen && !isShareQueueOpen) return;
 
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIsShareOpen(false);
+      if (event.key !== "Escape") return;
+      if (isShareOpen) setIsShareOpen(false);
+      if (isShareQueueOpen && !lockSaving) setIsShareQueueOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [isShareOpen]);
+  }, [isShareOpen, isShareQueueOpen, lockSaving]);
+
+  const openShareQueueDialog = () => {
+    if (!project.data?.id) {
+      setShareError(
+        project.error ?? "Your business queue is not available yet. Try again shortly.",
+      );
+      return;
+    }
+    setShareError("");
+    setShareQueueMode("choice");
+    setLockPassword("");
+    setLockConfirm("");
+    setLockError("");
+    setIsShareQueueOpen(true);
+  };
+
+  const launchShareQueueWithoutPassword = () => {
+    if (!project.data?.id) return;
+    clearShareQueueLock(project.data.id);
+    setIsShareQueueOpen(false);
+    router.push(`/share-queue/${encodeURIComponent(project.data.id)}`);
+  };
+
+  const launchShareQueueWithPassword = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    if (!project.data?.id || lockSaving) return;
+
+    setLockError("");
+    if (lockPassword.length < 4) {
+      setLockError("Use at least 4 characters for the lock password.");
+      return;
+    }
+    if (lockPassword !== lockConfirm) {
+      setLockError("Passwords do not match.");
+      return;
+    }
+
+    setLockSaving(true);
+    try {
+      await saveShareQueueLock(project.data.id, lockPassword);
+      setIsShareQueueOpen(false);
+      setLockPassword("");
+      setLockConfirm("");
+      router.push(`/share-queue/${encodeURIComponent(project.data.id)}`);
+    } catch {
+      setLockError("Could not save the lock password in this browser.");
+    } finally {
+      setLockSaving(false);
+    }
+  };
 
   const copyBusinessLink = async () => {
     if (!shareUrl) return;
@@ -408,7 +474,7 @@ export default function UserSettingsPage() {
                         /registercustomer/{project.data.id}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex flex-wrap shrink-0 items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void copyInlineLink()}
@@ -423,6 +489,14 @@ export default function UserSettingsPage() {
                       </button>
                       <button
                         type="button"
+                        onClick={openShareQueueDialog}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                      >
+                        <Monitor size={14} aria-hidden="true" />
+                        Share queue
+                      </button>
+                      <button
+                        type="button"
                         onClick={openBusinessShare}
                         className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                       >
@@ -431,7 +505,6 @@ export default function UserSettingsPage() {
                       </button>
                     </div>
                   </div>
-                  <SharedQueueCustomers projectId={project.data.id} />
                 </div>
               )}
 
@@ -612,6 +685,162 @@ export default function UserSettingsPage() {
               <p role="alert" className="mt-3 text-center text-sm text-red-600 dark:text-red-300">
                 {shareError}
               </p>
+            )}
+          </section>
+        </div>
+      )}
+      {/* Share Queue Display Modal */}
+      {isShareQueueOpen && project.data && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!lockSaving) setIsShareQueueOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-queue-modal-title"
+            className={`${cardClass} max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto p-6 shadow-2xl`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2
+                  id="share-queue-modal-title"
+                  className="text-base font-bold text-slate-900 dark:text-white"
+                >
+                  Open live queue display
+                </h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  Show waiting customers full screen without navigation menus.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={lockSaving}
+                onClick={() => setIsShareQueueOpen(false)}
+                aria-label="Close share queue dialog"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:hover:bg-[#172A46]"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+
+            {shareQueueMode === "choice" ? (
+              <div className="mt-5 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLockError("");
+                    setShareQueueMode("password");
+                  }}
+                  className="flex w-full items-start gap-3.5 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-left transition hover:border-blue-400 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-500/30 dark:bg-blue-500/10 dark:hover:border-blue-400/60"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                    <Lock size={18} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                      Lock with password
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">
+                      Require a password before anyone can exit back to settings.
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchShareQueueWithoutPassword}
+                  className="flex w-full items-start gap-3.5 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:hover:bg-[#172A46]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-[#111C2E] dark:text-slate-200">
+                    <Unlock size={18} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                      Open without password
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-400">
+                      Launch the live queue screen right away with an unlocked back button.
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(event) => void launchShareQueueWithPassword(event)}
+                className="mt-5 space-y-4"
+              >
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Lock password
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={4}
+                    disabled={lockSaving}
+                    value={lockPassword}
+                    onChange={(event) => {
+                      setLockPassword(event.target.value);
+                      setLockError("");
+                    }}
+                    placeholder="At least 4 characters"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Confirm password
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={4}
+                    disabled={lockSaving}
+                    value={lockConfirm}
+                    onChange={(event) => {
+                      setLockConfirm(event.target.value);
+                      setLockError("");
+                    }}
+                    placeholder="Re-enter password"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
+                  />
+                </label>
+
+                {lockError && (
+                  <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-300">
+                    {lockError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={lockSaving}
+                    onClick={() => {
+                      setShareQueueMode("choice");
+                      setLockError("");
+                    }}
+                    className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:bg-[#172A46]"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={lockSaving || !lockPassword || !lockConfirm}
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    <Lock size={15} aria-hidden="true" />
+                    {lockSaving ? "Opening…" : "Lock & open"}
+                  </button>
+                </div>
+              </form>
             )}
           </section>
         </div>

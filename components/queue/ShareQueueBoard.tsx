@@ -22,6 +22,7 @@ import {
   verifyShareQueuePassword,
 } from "@/lib/queue/share-queue-lock";
 import type { QueueCustomerPreview } from "@/components/customer-dashboard/types";
+import { getSafeProfileImageUrl } from "@/lib/profile/validation";
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -54,21 +55,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function getSafeAvatarUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("/")) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.toString()
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function QueueCustomerAvatar({
   photoUrl,
   customerName,
@@ -77,7 +63,7 @@ function QueueCustomerAvatar({
   customerName: string;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const safeUrl = getSafeAvatarUrl(photoUrl);
+  const safeUrl = getSafeProfileImageUrl(photoUrl);
   const showImage = Boolean(safeUrl && failedUrl !== safeUrl);
 
   return (
@@ -138,6 +124,17 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [projectId]);
+
+  useEffect(() => {
+    if (!unlockModalOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !unlockBusy) {
+        setUnlockModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [unlockBusy, unlockModalOpen]);
 
   const loadBoardData = useCallback(
     async (silent = false) => {
@@ -443,7 +440,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
   return (
     <main className="min-h-dvh w-full bg-slate-50 text-slate-900 dark:bg-[#0B1220] dark:text-slate-100">
-      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
         {/* Back / Unlock button only */}
         <div className="mb-4 flex items-center justify-start">
           <button
@@ -598,12 +595,18 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
       {/* Unlock modal */}
       {unlockModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!unlockBusy) setUnlockModalOpen(false);
+          }}
+        >
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="unlock-share-queue-title"
             className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-[#253247] dark:bg-[#111C2E]"
+            onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">

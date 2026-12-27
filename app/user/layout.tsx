@@ -74,8 +74,9 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
       : genderValue === "female" || genderValue === "woman"
         ? "female"
         : null;
-  const profileImage = getSafeProfileImageUrl(
-    role.photo ??
+  const profileImage =
+    getSafeProfileImageUrl(role.photo) ??
+    getSafeProfileImageUrl(
       getMetadataText(metadata, [
         "avatar_url",
         "picture",
@@ -83,7 +84,7 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
         "profile_image",
         "image_url",
       ]),
-  );
+    );
 
   return (
     <UserWorkspaceProvider key={user.id} userId={user.id}>
