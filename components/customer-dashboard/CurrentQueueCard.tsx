@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Check,
   Clock3,
+  Download,
   LoaderCircle,
   Plus,
   ShieldCheck,
@@ -25,6 +26,7 @@ import { postQueueServiceApproval } from "@/lib/queue/approval";
 import { generateSixDigitCode } from "@/lib/queue/code";
 import { hashQueuePin } from "@/lib/queue/pin";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
+import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview, QueueServiceOption } from "./types";
@@ -174,6 +176,9 @@ export default function CurrentQueueCard({
   const [serveMethodOpen, setServeMethodOpen] = useState(false);
   const [manualPickerOpen, setManualPickerOpen] = useState(false);
   const [qrVerificationUrl, setQrVerificationUrl] = useState<string | null>(null);
+  const [qrDownloadFeedback, setQrDownloadFeedback] = useState("");
+  const [qrDownloadError, setQrDownloadError] = useState("");
+  const qrServeContainerRef = useRef<HTMLDivElement>(null);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [requestStatuses, setRequestStatuses] = useState<
     Record<string, QueueServiceRequestStatus>
@@ -975,6 +980,8 @@ export default function CurrentQueueCard({
                 onClick={() => {
                   setServeMethodOpen(false);
                   if (!queueProjectId) return;
+                  setQrDownloadFeedback("");
+                  setQrDownloadError("");
                   const path = `/qrcode/${encodeURIComponent(queueProjectId)}`;
                   setQrVerificationUrl(
                     new URL(path, window.location.origin).toString(),
@@ -1084,20 +1091,59 @@ export default function CurrentQueueCard({
               QR verification
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Scan while signed in as the business owner to verify a queue entry.
+              Scan to verify a queue entry and mark yourself served.
             </p>
-            <div className="mx-auto mt-4 inline-flex rounded-xl bg-white p-3">
+            <div
+              ref={qrServeContainerRef}
+              className="mx-auto mt-4 inline-flex rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+            >
               <QRCodeSVG
                 value={qrVerificationUrl}
-                size={176}
+                size={192}
                 bgColor="#FFFFFF"
                 fgColor="#0B1220"
                 level="M"
+                marginSize={3}
+                title="QR verification code"
               />
             </div>
             <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 text-[10px] text-slate-600 dark:bg-[#0B1220] dark:text-slate-300">
               {qrVerificationUrl}
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setQrDownloadFeedback("");
+                setQrDownloadError("");
+                try {
+                  downloadCenteredA4QrSheet({
+                    container: qrServeContainerRef.current,
+                    fileName: "buzaid-serve-qr-a4",
+                  });
+                  setQrDownloadFeedback("A4 QR sheet downloaded.");
+                } catch (downloadError) {
+                  setQrDownloadError(
+                    downloadError instanceof Error
+                      ? downloadError.message
+                      : "Could not download the A4 QR sheet.",
+                  );
+                }
+              }}
+              className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Download size={16} aria-hidden="true" />
+              Download A4 QR sheet
+            </button>
+            {qrDownloadFeedback && (
+              <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-400">
+                {qrDownloadFeedback}
+              </p>
+            )}
+            {qrDownloadError && (
+              <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">
+                {qrDownloadError}
+              </p>
+            )}
           </section>
         </div>
       )}

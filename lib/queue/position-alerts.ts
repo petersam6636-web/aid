@@ -122,11 +122,8 @@ function buildAlertContent({
   businessName: string;
   serviceName: string;
   queueCode: string;
-}): { title: string; content: string; positionMarker: string; attemptMarker: string } {
-  const attemptMarker = `(Alert ${attempt}/${TOTAL_ALERTS})`;
-
+}): { title: string; content: string } {
   if (position === 1) {
-    const positionMarker = "1st position";
     const prefix =
       attempt === 1
         ? "It's your turn!"
@@ -135,17 +132,14 @@ function buildAlertContent({
           : "Final reminder: It's your turn!";
     const statusLine =
       attempt === 1
-        ? `You are now in ${positionMarker} for ${serviceName} at ${businessName}`
-        : `You are still in ${positionMarker} for ${serviceName} at ${businessName}`;
+        ? `You are now in 1st position for ${serviceName} at ${businessName}`
+        : `You are still in 1st position for ${serviceName} at ${businessName}`;
     return {
       title: `${businessName} · Your turn!`,
-      content: `${prefix} ${statusLine} (code: ${queueCode}). Please hurry up and come now. ${attemptMarker}`,
-      positionMarker,
-      attemptMarker,
+      content: `${prefix} ${statusLine} (code: ${queueCode}). Please hurry up and come now.`,
     };
   }
 
-  const positionMarker = "3rd position";
   const prefix =
     attempt === 1
       ? ""
@@ -154,13 +148,11 @@ function buildAlertContent({
         : "Final reminder: ";
   const statusLine =
     attempt === 1
-      ? `You are currently in ${positionMarker} for ${serviceName} at ${businessName}`
-      : `You are still in ${positionMarker} for ${serviceName} at ${businessName}`;
+      ? `You are currently in 3rd position for ${serviceName} at ${businessName}`
+      : `You are still in 3rd position for ${serviceName} at ${businessName}`;
   return {
     title: `${businessName} · 3rd in queue`,
-    content: `${prefix}${statusLine} (code: ${queueCode}). Please get ready to go. ${attemptMarker}`,
-    positionMarker,
-    attemptMarker,
+    content: `${prefix}${statusLine} (code: ${queueCode}). Please get ready to go.`,
   };
 }
 
@@ -168,16 +160,12 @@ async function hasAlertAlreadyBeenSent({
   db,
   conversationId,
   senderId,
-  queueCode,
-  positionMarker,
-  attemptMarker,
+  content,
 }: {
   db: DbClient;
   conversationId: string;
   senderId: string;
-  queueCode: string;
-  positionMarker: string;
-  attemptMarker: string;
+  content: string;
 }): Promise<boolean> {
   const sinceIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
   const { data, error } = await db
@@ -189,15 +177,7 @@ async function hasAlertAlreadyBeenSent({
     .limit(50);
 
   if (error || !data) return false;
-  const codeMarker = `(code: ${queueCode})`;
-  return data.some((row) => {
-    if (typeof row.content !== "string") return false;
-    return (
-      row.content.includes(codeMarker) &&
-      row.content.includes(positionMarker) &&
-      row.content.includes(attemptMarker)
-    );
-  });
+  return data.some((row) => row.content === content);
 }
 
 async function sendSinglePositionAlert({
@@ -236,7 +216,7 @@ async function sendSinglePositionAlert({
     return { sent: false, skipped: true };
   }
 
-  const { title, content, positionMarker, attemptMarker } = buildAlertContent({
+  const { title, content } = buildAlertContent({
     position,
     attempt,
     businessName: context.businessName,
@@ -248,9 +228,7 @@ async function sendSinglePositionAlert({
     db,
     conversationId,
     senderId: context.ownerId,
-    queueCode: entry.queue_code,
-    positionMarker,
-    attemptMarker,
+    content,
   });
   if (alreadySent) {
     return { sent: false, skipped: true };

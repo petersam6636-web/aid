@@ -21,6 +21,7 @@ const hiddenRouteRoots = [
   "/admin",
   "/user",
   "/qrcode",
+  "/share-queue",
 ];
 
 function isRouteOrChild(pathname: string, route: string) {
