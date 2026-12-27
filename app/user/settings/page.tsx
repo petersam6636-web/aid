@@ -5,20 +5,16 @@ import { useRouter } from "next/navigation";
 import {
   BellRing,
   Check,
-  Code2,
   Copy,
   Download,
-  Lock,
   LogOut,
   MessageSquare,
-  Monitor,
   Palette,
   QrCode,
   Share2,
   ShieldCheck,
   Smartphone,
   Store,
-  Unlock,
   UserRound,
   X,
 } from "lucide-react";
@@ -30,25 +26,19 @@ import ThemeSwitcher from "@/components/ThemeSwitcher";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
-import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
-import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
-import {
-  clearShareQueueLock,
-  saveShareQueueLock,
-} from "@/lib/queue/share-queue-lock";
+import SharedQueueCustomers from "@/components/user-settings/SharedQueueCustomers";
 
 const cardClass =
   "rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E]";
 
 const navSections = [
-  { id: "profile", label: "Profile", icon: UserRound },
   { id: "business", label: "Business", icon: Store },
+  { id: "profile", label: "Profile", icon: UserRound },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "notifications", label: "Notifications", icon: BellRing },
   { id: "app", label: "Install app", icon: Smartphone },
-  { id: "developer", label: "Developer", icon: Code2 },
   { id: "account", label: "Account", icon: ShieldCheck },
 ] as const;
 
@@ -105,7 +95,7 @@ function SettingsCard({
 export default function UserSettingsPage() {
   const { project, loadProject } = useUserWorkspace();
   const router = useRouter();
-  const [activeSection, setActiveSection] = useState<string>("profile");
+  const [activeSection, setActiveSection] = useState<string>("business");
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const [shareUrl, setShareUrl] = useState("");
@@ -114,13 +104,6 @@ export default function UserSettingsPage() {
   const [shareFeedback, setShareFeedback] = useState("");
   const [shareError, setShareError] = useState("");
   const qrContainerRef = useRef<HTMLDivElement>(null);
-
-  // Share queue display lock modal state
-  const [shareQueueStep, setShareQueueStep] = useState<"closed" | "choose" | "password">("closed");
-  const [lockPassword, setLockPassword] = useState("");
-  const [lockPasswordConfirm, setLockPasswordConfirm] = useState("");
-  const [lockError, setLockError] = useState("");
-  const [lockBusy, setLockBusy] = useState(false);
 
   useEffect(() => {
     void loadProject();
@@ -188,16 +171,40 @@ export default function UserSettingsPage() {
   };
 
   const downloadA4QrSheet = () => {
-    if (!shareUrl) {
+    const qrSvg = qrContainerRef.current?.querySelector("svg");
+    if (!qrSvg || !shareUrl) {
       setShareError("The QR code is not ready to download yet.");
       return;
     }
 
     try {
-      downloadCenteredA4QrSheet({
-        container: qrContainerRef.current,
-        fileName: `${project.data?.business_name || "buzaid-business"}-qr-a4`,
-      });
+      const qrSize = qrSvg.viewBox.baseVal.width;
+      if (!qrSize) throw new Error("The QR code has no printable dimensions.");
+
+      const printedQrSize = 172;
+      const offsetX = (210 - printedQrSize) / 2;
+      const offsetY = (297 - printedQrSize) / 2;
+      const svgDocument = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">',
+        '<rect width="210" height="297" fill="#ffffff"/>',
+        `<g transform="translate(${offsetX} ${offsetY}) scale(${printedQrSize / qrSize})">${qrSvg.innerHTML}</g>`,
+        "</svg>",
+      ].join("");
+      const objectUrl = URL.createObjectURL(
+        new Blob([svgDocument], { type: "image/svg+xml;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      const businessFileName =
+        project.data?.business_name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "buzaid-business";
+      link.href = objectUrl;
+      link.download = `${businessFileName}-qr-a4.svg`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
       setShareFeedback("A4 QR sheet downloaded.");
       setShareError("");
     } catch (error) {
@@ -206,53 +213,6 @@ export default function UserSettingsPage() {
           ? `Could not download the A4 QR sheet: ${error.message}`
           : "Could not download the A4 QR sheet.",
       );
-    }
-  };
-
-  const openShareQueuePrompt = () => {
-    if (!project.data?.id) {
-      setShareError(
-        project.error ?? "Your business queue is not available yet. Try again shortly.",
-      );
-      return;
-    }
-    setLockPassword("");
-    setLockPasswordConfirm("");
-    setLockError("");
-    setShareQueueStep("choose");
-  };
-
-  const openShareQueueUnlocked = () => {
-    if (!project.data?.id) return;
-    clearShareQueueLock(project.data.id);
-    setShareQueueStep("closed");
-    router.push(`/share-queue/${encodeURIComponent(project.data.id)}`);
-  };
-
-  const handleSaveQueueLockAndOpen = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!project.data?.id || lockBusy) return;
-    if (lockPassword.length < 4) {
-      setLockError("Use a password with at least 4 characters.");
-      return;
-    }
-    if (lockPassword !== lockPasswordConfirm) {
-      setLockError("Passwords do not match.");
-      return;
-    }
-    setLockBusy(true);
-    setLockError("");
-    try {
-      await saveShareQueueLock(project.data.id, lockPassword);
-      const targetProjectId = project.data.id;
-      setShareQueueStep("closed");
-      setLockPassword("");
-      setLockPasswordConfirm("");
-      router.push(`/share-queue/${encodeURIComponent(targetProjectId)}`);
-    } catch {
-      setLockError("Could not save the lock password in this browser.");
-    } finally {
-      setLockBusy(false);
     }
   };
 
@@ -412,17 +372,6 @@ export default function UserSettingsPage() {
 
           {/* Main Settings Stack */}
           <div className="min-w-0 space-y-6">
-            {/* Profile & Contact */}
-            <SettingsCard
-              id="profile"
-              headingId="profile-settings-heading"
-              icon={UserRound}
-              title="Profile & contact"
-              description="Update your profile photo, display name and phone number shown in chats."
-            >
-              <ProfileSettingsCard embedded />
-            </SettingsCard>
-
             {/* Business Page & QR */}
             <SettingsCard
               id="business"
@@ -482,26 +431,7 @@ export default function UserSettingsPage() {
                       </button>
                     </div>
                   </div>
-
-                  {/* Share live queue display */}
-                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#253247] dark:bg-[#0B1220] sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        Share queue
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                        Open a live full-screen queue board so waiting customers can see their turn.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={openShareQueuePrompt}
-                      className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-500/30 dark:bg-[#111C2E] dark:text-blue-300 dark:hover:bg-blue-500/10"
-                    >
-                      <Monitor size={14} aria-hidden="true" />
-                      Share queue
-                    </button>
-                  </div>
+                  <SharedQueueCustomers projectId={project.data.id} />
                 </div>
               )}
 
@@ -510,6 +440,17 @@ export default function UserSettingsPage() {
                   {shareError}
                 </p>
               )}
+            </SettingsCard>
+
+            {/* Profile */}
+            <SettingsCard
+              id="profile"
+              headingId="profile-heading"
+              icon={UserRound}
+              title="Profile"
+              description="Update your profile image, display name and phone number."
+            >
+              <ProfileSettingsCard embedded />
             </SettingsCard>
 
             {/* Appearance */}
@@ -554,17 +495,6 @@ export default function UserSettingsPage() {
               description="Add Buzaid to your home screen or desktop for faster access and offline support."
             >
               <PWAInstallCard embedded />
-            </SettingsCard>
-
-            {/* About Developer */}
-            <SettingsCard
-              id="developer"
-              headingId="about-developer-heading"
-              icon={Code2}
-              title="About developer"
-              description="Meet the software developer behind Buzaid and explore more DevCraft apps."
-            >
-              <AboutDeveloperCard embedded />
             </SettingsCard>
 
             {/* Account */}
@@ -682,177 +612,6 @@ export default function UserSettingsPage() {
               <p role="alert" className="mt-3 text-center text-sm text-red-600 dark:text-red-300">
                 {shareError}
               </p>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* Share queue lock choice / password setup modal */}
-      {shareQueueStep !== "closed" && project.data && (
-        <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            if (!lockBusy) setShareQueueStep("closed");
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="share-queue-modal-title"
-            className={`${cardClass} max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto p-6 shadow-2xl`}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {shareQueueStep === "choose" ? (
-              <>
-                <header className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <h2
-                      id="share-queue-modal-title"
-                      className="text-base font-semibold text-slate-900 dark:text-white"
-                    >
-                      Share queue display
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      Do you want to lock the screen with a password before showing the queue to customers?
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShareQueueStep("closed")}
-                    aria-label="Close share queue dialog"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-[#172A46]"
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
-                </header>
-
-                <div className="mt-5 space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLockError("");
-                      setShareQueueStep("password");
-                    }}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-left transition hover:bg-blue-50 dark:border-blue-500/30 dark:bg-blue-500/10 dark:hover:bg-blue-500/20"
-                  >
-                    <Lock size={18} className="shrink-0 text-blue-600 dark:text-blue-300" aria-hidden="true" />
-                    <span>
-                      <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-                        Lock with password
-                      </span>
-                      <span className="block text-xs text-slate-500 dark:text-slate-400">
-                        Require your password to exit back to settings.
-                      </span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={openShareQueueUnlocked}
-                    className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-left transition hover:bg-slate-50 dark:border-[#253247] dark:hover:bg-[#172A46]"
-                  >
-                    <Unlock size={18} className="shrink-0 text-slate-500 dark:text-slate-300" aria-hidden="true" />
-                    <span>
-                      <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-                        Open without lock
-                      </span>
-                      <span className="block text-xs text-slate-500 dark:text-slate-400">
-                        Visit the live queue display directly.
-                      </span>
-                    </span>
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <header className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <h2
-                      id="share-queue-modal-title"
-                      className="text-base font-semibold text-slate-900 dark:text-white"
-                    >
-                      Set unlock password
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      Enter and confirm a password to lock the queue display on this device.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={lockBusy}
-                    onClick={() => setShareQueueStep("closed")}
-                    aria-label="Close set password dialog"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-[#172A46]"
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
-                </header>
-
-                <form onSubmit={handleSaveQueueLockAndOpen} className="mt-5 space-y-3.5">
-                  <label className="block">
-                    <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Password
-                    </span>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={4}
-                      value={lockPassword}
-                      onChange={(event) => {
-                        setLockPassword(event.target.value);
-                        setLockError("");
-                      }}
-                      placeholder="Enter password"
-                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Confirm password
-                    </span>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={4}
-                      value={lockPasswordConfirm}
-                      onChange={(event) => {
-                        setLockPasswordConfirm(event.target.value);
-                        setLockError("");
-                      }}
-                      placeholder="Re-enter password"
-                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white"
-                    />
-                  </label>
-
-                  {lockError && (
-                    <p role="alert" className="text-xs text-red-600 dark:text-red-300">
-                      {lockError}
-                    </p>
-                  )}
-
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={lockBusy}
-                      onClick={() => setShareQueueStep("choose")}
-                      className="min-h-11 flex-1 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#253247] dark:text-slate-200 dark:hover:bg-[#172A46]"
-                    >
-                      Back
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={lockBusy || !lockPassword || !lockPasswordConfirm}
-                      className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      <Lock size={14} aria-hidden="true" />
-                      {lockBusy ? "Saving..." : "Lock & open"}
-                    </button>
-                  </div>
-                </form>
-              </>
             )}
           </section>
         </div>

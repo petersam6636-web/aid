@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 
 const imagePurposes = new Set([
   "business-logo",
+  "profile-photo",
   "service-image",
   "debt-image",
   "ghana-card",

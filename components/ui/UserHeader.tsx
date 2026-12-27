@@ -16,6 +16,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { INBOX_RETURN_PATH_KEY } from "@/components/NavigationHistoryTracker";
+import { getSafeProfileImageUrl } from "@/lib/profile/validation";
 
 export type SearchQuickRoute = {
   label: string;
@@ -104,9 +105,10 @@ export default function UserHeader({
   const desktopSearchRef = useRef<HTMLDivElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
   const displayUserName =
-    userName ?? authenticatedProfile?.name ?? "My Profile";
-  const displayProfileImage =
-    profileImage ?? authenticatedProfile?.photo ?? null;
+    authenticatedProfile?.name?.trim() || userName || "My Profile";
+  const displayProfileImage = authenticatedProfile
+    ? authenticatedProfile.photo
+    : getSafeProfileImageUrl(profileImage);
   const inboxIsActive = pathname === inboxHref;
   const profileIsActive = pathname === profileHref;
 
@@ -380,9 +382,10 @@ export default function UserHeader({
           ) ?? null;
       if (active) {
         setAuthenticatedProfile({
-          photo:
+          photo: getSafeProfileImageUrl(
             profile?.photo ??
-            metadataValue(["avatar_url", "picture", "photo_url", "image_url"]),
+              metadataValue(["avatar_url", "picture", "photo_url", "image_url"]),
+          ),
           name:
             profile?.user_name?.trim() ||
             metadataValue(["full_name", "name", "display_name"]),
@@ -492,6 +495,16 @@ export default function UserHeader({
       });
     };
     const onLocalUnreadChange = () => refreshUnreadCount();
+    const onProfileUpdated = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ name?: string; photo?: string | null }>
+      ).detail;
+      if (!active || !detail) return;
+      setAuthenticatedProfile({
+        name: detail.name?.trim() || null,
+        photo: getSafeProfileImageUrl(detail.photo),
+      });
+    };
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(() => {
@@ -500,6 +513,7 @@ export default function UserHeader({
     });
 
     window.addEventListener("buzaid:unread-messages-changed", onLocalUnreadChange);
+    window.addEventListener("buzaid:profile-updated", onProfileUpdated);
     refreshUnreadCount();
 
     return () => {
@@ -508,6 +522,7 @@ export default function UserHeader({
         "buzaid:unread-messages-changed",
         onLocalUnreadChange,
       );
+      window.removeEventListener("buzaid:profile-updated", onProfileUpdated);
       subscription.unsubscribe();
       removeChannel();
     };

@@ -4,32 +4,7 @@ import { redirect } from "next/navigation";
 import { UserWorkspaceProvider } from "@/components/UserWorkspaceProvider";
 import UserWorkspaceChrome from "@/components/UserWorkspaceChrome";
 import { createClient } from "@/lib/supabase/server";
-
-function getMetadataText(
-  metadata: Record<string, unknown>,
-  keys: string[]
-): string | null {
-  for (const key of keys) {
-    const value = metadata[key];
-    if (typeof value === "string" && value.trim()) {
-      return value.trim();
-    }
-  }
-
-  return null;
-}
-
-function getSafeImageUrl(value: string | null): string | null {
-  if (!value) return null;
-
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch (error) {
-    if (error instanceof TypeError) return null;
-    throw error;
-  }
-}
+import { getMetadataText, getSafeProfileImageUrl } from "@/lib/profile/validation";
 
 export default function UserLayout({
   children,
@@ -69,7 +44,7 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
 
   const { data: role, error: roleError } = await supabase
     .from("roles")
-    .select("role")
+    .select("role, user_name, photo")
     .eq("user_id", user.id)
     .maybeSingle();
 
@@ -87,7 +62,8 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
     ?.replace(/[._-]+/g, " ")
     .trim();
   const userName =
-    getMetadataText(metadata, ["full_name", "name", "display_name"]) ??
+    role.user_name?.trim() ||
+    getMetadataText(metadata, ["full_name", "name", "display_name"]) ||
     (emailName
       ? `${emailName.charAt(0).toUpperCase()}${emailName.slice(1)}`
       : "User");
@@ -98,14 +74,15 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
       : genderValue === "female" || genderValue === "woman"
         ? "female"
         : null;
-  const profileImage = getSafeImageUrl(
-    getMetadataText(metadata, [
-      "avatar_url",
-      "picture",
-      "photo_url",
-      "profile_image",
-      "image_url",
-    ])
+  const profileImage = getSafeProfileImageUrl(
+    role.photo ??
+      getMetadataText(metadata, [
+        "avatar_url",
+        "picture",
+        "photo_url",
+        "profile_image",
+        "image_url",
+      ]),
   );
 
   return (

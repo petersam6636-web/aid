@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { ErrorBanner } from "@/components/ui/ErrorState";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
+import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0B1220]";
@@ -86,6 +87,8 @@ export default function ProfilePage() {
       </header>
 
       <div className="mt-7 space-y-6">
+        <ProfileSettingsCard />
+
         {/* Appearance */}
         <section
           aria-labelledby="appearance-heading"

@@ -25,6 +25,7 @@ import type {
   SavedBusinessPreview,
 } from "./types";
 import CustomerDashboard from "./CustomerDashboard";
+import { formatQueueCustomers } from "@/lib/queue/format-customers";
 
 type DashboardData = Omit<
   CustomerDashboardProps,
@@ -767,49 +768,15 @@ export default function CustomerDashboardLive() {
   const [previewMode, setPreviewMode] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const queueCustomers = useMemo<QueueCustomerPreview[]>(() => {
-    const customerById = new Map(
-      customers.data.map((customer) => [customer.user_id, customer]),
-    );
-    const serviceById = new Map(
-      services.data.map((service) => [service.id, service.service_name]),
-    );
-
-    return [...people.data]
-      .sort(
-        (left, right) =>
-          new Date(left.created_at).getTime() -
-          new Date(right.created_at).getTime(),
-      )
-      .map((person) => {
-        const customer = person.user_id
-          ? customerById.get(person.user_id)
-          : undefined;
-        const status: QueueCustomerPreview["status"] = person.called_at
-          ? "called"
-          : "waiting";
-        return {
-          id: person.id,
-          userId: person.user_id,
-          projectId: person.project_id,
-          customerName:
-            person.userMode === "phoneless"
-              ? person.name || "Customer"
-              : customer?.user_name || person.name || "Customer",
-          photoUrl:
-            person.userMode === "phoneless" ? null : customer?.photo ?? null,
-          phoneNumber:
-            person.userMode === "phoneless"
-              ? null
-              : customer?.phone_number ?? null,
-          userMode: person.userMode,
-          serviceName: serviceById.get(person.service_id) ?? "Service",
-          joinedAt: person.created_at,
-          served: person.served,
-          status,
-        };
-      });
-  }, [customers.data, people.data, services.data]);
+  const queueCustomers = useMemo<QueueCustomerPreview[]>(
+    () =>
+      formatQueueCustomers({
+        people: people.data,
+        customers: customers.data,
+        services: services.data,
+      }),
+    [customers.data, people.data, services.data],
+  );
   const queueCustomersLoading = [
     people.status,
     customers.status,
@@ -1042,10 +1009,30 @@ export default function CustomerDashboardLive() {
       }
     };
 
+    const onProfileUpdated = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ name?: string; photo?: string | null }>
+      ).detail;
+      if (!active || !detail) return;
+      setDashboard((current) =>
+        current
+          ? {
+              ...current,
+              profile: {
+                name: detail.name?.trim() || current.profile.name,
+                photo: detail.photo ?? null,
+              },
+            }
+          : current,
+      );
+    };
+
+    window.addEventListener("buzaid:profile-updated", onProfileUpdated);
     void start();
 
     return () => {
       active = false;
+      window.removeEventListener("buzaid:profile-updated", onProfileUpdated);
       if (refreshTimeout) clearTimeout(refreshTimeout);
       if (channel) void supabase.removeChannel(channel);
     };
