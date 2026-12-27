@@ -24,10 +24,10 @@ import {
 
 import { createClient } from "@/lib/supabase/client";
 import { uploadToCloudinary } from "@/lib/cloudinary/client";
+import { useApp } from "@/lib/useApp";
 import LoadingState from "@/components/ui/LoadingState";
 import ProfilePhotoCropModal from "@/components/profile/ProfilePhotoCropModal";
 import {
-  getMetadataText,
   getProfileInitials,
   getSafeProfileImageUrl,
   validateProfileInput,
@@ -43,12 +43,6 @@ export type ProfileUpdatedDetail = {
 
 type ProfileSettingsCardProps = {
   embedded?: boolean;
-};
-
-type ProfileSnapshot = {
-  displayName: string;
-  phoneNumber: string;
-  photoUrl: string | null;
 };
 
 const inputClass =
@@ -72,21 +66,34 @@ export default function ProfileSettingsCard({
   embedded = false,
 }: ProfileSettingsCardProps) {
   const supabase = useMemo(() => createClient(), []);
+  const {
+    userId: appUserId,
+    authReady,
+    profile,
+    profileLoading,
+    profileError,
+    setProfile,
+  } = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [email, setEmail] = useState<string>("");
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Saved profile values shown in the compact summary card.
-  const [savedProfile, setSavedProfile] = useState<ProfileSnapshot>({
-    displayName: "",
-    phoneNumber: "",
-    photoUrl: null,
-  });
+  const userId = profile?.userId || appUserId || null;
+  const email = profile?.email ?? "";
+  const savedProfile = useMemo(
+    () => ({
+      displayName: profile?.displayName ?? "",
+      phoneNumber: profile?.phoneNumber ?? "",
+      photoUrl: profile?.photoUrl ?? null,
+    }),
+    [profile],
+  );
+  const loading = !authReady || (Boolean(appUserId) && !profile && profileLoading);
+  const loadError =
+    authReady && !appUserId
+      ? "Sign in to view and update your profile."
+      : profileError;
 
   // Draft values edited inside the centered popup modal.
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -116,99 +123,6 @@ export default function ProfileSettingsCard({
       }
     };
   }, [previewObjectUrl]);
-
-  useEffect(() => {
-    let active = true;
-
-    const loadProfile = async () => {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
-        if (authError) throw authError;
-        if (!user) {
-          if (active) {
-            setLoadError("Sign in to view and update your profile.");
-          }
-          return;
-        }
-
-        const { data: roleRow, error: roleError } = await supabase
-          .from("roles")
-          .select("id, user_name, photo, phone_number")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
-        if (roleError) throw roleError;
-
-        const metadata = user.user_metadata as Record<string, unknown>;
-        const initialName =
-          roleRow?.user_name?.trim() ||
-          getMetadataText(metadata, ["full_name", "name", "display_name"]) ||
-          "";
-        const initialPhone =
-          roleRow?.phone_number?.trim() ||
-          getMetadataText(metadata, ["phone_number", "phone"]) ||
-          "";
-        // Always prefer the saved database profile image over Google/OAuth metadata.
-        const dbPhoto = getSafeProfileImageUrl(roleRow?.photo);
-        const metadataPhoto = getSafeProfileImageUrl(
-          getMetadataText(metadata, [
-            "avatar_url",
-            "picture",
-            "photo_url",
-            "profile_image",
-            "image_url",
-          ]),
-        );
-        const initialPhoto = dbPhoto ?? metadataPhoto;
-
-        if (!active) return;
-        setUserId(user.id);
-        setEmail(user.email ?? "");
-        setSavedProfile({
-          displayName: initialName,
-          phoneNumber: initialPhone,
-          photoUrl: initialPhoto,
-        });
-      } catch (error) {
-        console.error("Could not load profile details:", error);
-        if (active) {
-          setLoadError(
-            getErrorMessage(
-              error,
-              "Your profile details could not be loaded.",
-            ),
-          );
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void loadProfile();
-
-    const handleProfileSync = (event: Event) => {
-      const detail = (event as CustomEvent<ProfileUpdatedDetail>).detail;
-      if (!detail) return;
-      const syncedPhoto = getSafeProfileImageUrl(detail.photo);
-      setSavedProfile({
-        displayName: detail.name,
-        phoneNumber: detail.phoneNumber ?? "",
-        photoUrl: syncedPhoto,
-      });
-      setFailedSummaryPhoto(null);
-    };
-
-    window.addEventListener("buzaid:profile-updated", handleProfileSync);
-    return () => {
-      active = false;
-      window.removeEventListener("buzaid:profile-updated", handleProfileSync);
-    };
-  }, [supabase]);
 
   const openEditModal = () => {
     setDraftName(savedProfile.displayName);
@@ -364,7 +278,9 @@ export default function ProfileSettingsCard({
       const savedPhone = updatedRow.phone_number?.trim() ?? null;
       const savedPhoto = getSafeProfileImageUrl(updatedRow.photo);
 
-      setSavedProfile({
+      setProfile({
+        userId,
+        email,
         displayName: savedName,
         phoneNumber: savedPhone ?? "",
         photoUrl: savedPhoto,

@@ -130,3 +130,45 @@ export function getProfileInitials(name: string): string {
     .join("")
     .toUpperCase();
 }
+
+export function resolveProfileSnapshot({
+  roleRow,
+  metadata,
+}: {
+  roleRow: {
+    user_name?: string | null;
+    phone_number?: string | null;
+    photo?: string | null;
+  } | null;
+  metadata: Record<string, unknown> | null | undefined;
+}): {
+  displayName: string;
+  phoneNumber: string;
+  photoUrl: string | null;
+} {
+  const displayName =
+    roleRow?.user_name?.trim() ||
+    getMetadataText(metadata, ["full_name", "name", "display_name"]) ||
+    "";
+  const phoneNumber =
+    roleRow?.phone_number?.trim() ||
+    getMetadataText(metadata, ["phone_number", "phone"]) ||
+    "";
+  // Always prefer the saved database profile image over Google/OAuth metadata.
+  const dbPhoto = getSafeProfileImageUrl(roleRow?.photo);
+  const metadataPhoto = getSafeProfileImageUrl(
+    getMetadataText(metadata, [
+      "avatar_url",
+      "picture",
+      "photo_url",
+      "profile_image",
+      "image_url",
+    ]),
+  );
+
+  return {
+    displayName,
+    phoneNumber,
+    photoUrl: dbPhoto ?? metadataPhoto,
+  };
+}

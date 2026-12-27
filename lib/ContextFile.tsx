@@ -1,10 +1,20 @@
 
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AppContext } from "@/lib/appContext";
-import type { ThemePreference } from "@/lib/appContext";
+import type { AppUserProfile, ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
+import {
+  getSafeProfileImageUrl,
+  resolveProfileSnapshot,
+} from "@/lib/profile/validation";
 
 const THEME_STORAGE_KEY = "buzaid-theme";
 const themeListeners = new Set<() => void>();
@@ -52,6 +62,20 @@ function updateTheme(theme: ThemePreference) {
   themeListeners.forEach((listener) => listener());
 }
 
+function getErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message.trim()
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export default function AppProvider({
   children,
 }: {
@@ -59,6 +83,9 @@ export default function AppProvider({
 }) {
   const [userId, setUserId] = useState("");
   const [authReady, setAuthReady] = useState(false);
+  const [profile, setProfileState] = useState<AppUserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const theme = useSyncExternalStore(
     subscribeToTheme,
     getThemeSnapshot,
@@ -66,16 +93,108 @@ export default function AppProvider({
   );
   const themeTimeout = useRef<number | null>(null);
   const hasAppliedTheme = useRef(false);
+  const loadedProfileUserIdRef = useRef<string | null>(null);
+  const inFlightProfileUserIdRef = useRef<string | null>(null);
+
+  const setProfile = useCallback((nextProfile: AppUserProfile | null) => {
+    loadedProfileUserIdRef.current = nextProfile?.userId ?? null;
+    setProfileState(nextProfile);
+    if (nextProfile) {
+      setProfileError(null);
+      setProfileLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const supabase = createClient();
+    let active = true;
     let receivedAuthEvent = false;
+
+    const loadUserProfileOnce = async (sessionUser: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown> | null;
+    }) => {
+      const targetUserId = sessionUser.id;
+      if (!targetUserId) return;
+      if (
+        loadedProfileUserIdRef.current === targetUserId ||
+        inFlightProfileUserIdRef.current === targetUserId
+      ) {
+        return;
+      }
+
+      inFlightProfileUserIdRef.current = targetUserId;
+      setProfileLoading(true);
+      setProfileError(null);
+
+      try {
+        const { data: roleRow, error: roleError } = await supabase
+          .from("roles")
+          .select("id, user_name, photo, phone_number")
+          .eq("user_id", targetUserId)
+          .maybeSingle();
+
+        if (roleError) throw roleError;
+        if (!active || inFlightProfileUserIdRef.current !== targetUserId) return;
+
+        const snapshot = resolveProfileSnapshot({
+          roleRow,
+          metadata: sessionUser.user_metadata ?? null,
+        });
+
+        loadedProfileUserIdRef.current = targetUserId;
+        setProfileState({
+          userId: targetUserId,
+          email: sessionUser.email ?? "",
+          displayName: snapshot.displayName,
+          phoneNumber: snapshot.phoneNumber,
+          photoUrl: snapshot.photoUrl,
+        });
+      } catch (error) {
+        if (!active || inFlightProfileUserIdRef.current !== targetUserId) return;
+        console.error("Could not load profile details:", error);
+        setProfileError(
+          getErrorMessage(error, "Your profile details could not be loaded."),
+        );
+      } finally {
+        if (inFlightProfileUserIdRef.current === targetUserId) {
+          inFlightProfileUserIdRef.current = null;
+        }
+        if (active) setProfileLoading(false);
+      }
+    };
+
+    const handleSessionUser = (
+      sessionUser: {
+        id: string;
+        email?: string | null;
+        user_metadata?: Record<string, unknown> | null;
+      } | null,
+    ) => {
+      const nextUserId = sessionUser?.id ?? "";
+      setUserId(nextUserId);
+      setAuthReady(true);
+
+      if (!sessionUser) {
+        loadedProfileUserIdRef.current = null;
+        inFlightProfileUserIdRef.current = null;
+        setProfileState(null);
+        setProfileError(null);
+        setProfileLoading(false);
+        return;
+      }
+
+      if (loadedProfileUserIdRef.current !== nextUserId) {
+        void loadUserProfileOnce(sessionUser);
+      }
+    };
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       receivedAuthEvent = true;
-      setUserId(session?.user.id ?? "");
-      setAuthReady(true);
+      handleSessionUser(session?.user ?? null);
     });
 
     void supabase.auth.getSession().then(({ data, error }) => {
@@ -86,12 +205,47 @@ export default function AppProvider({
       }
 
       if (!receivedAuthEvent) {
-        setUserId(data.session?.user.id ?? "");
-        setAuthReady(true);
+        handleSessionUser(data.session?.user ?? null);
       }
     });
 
-    return () => subscription.unsubscribe();
+    const handleProfileSync = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          userId?: string;
+          name?: string;
+          photo?: string | null;
+          phoneNumber?: string | null;
+        }>
+      ).detail;
+      if (!detail?.userId) return;
+      const syncedUserId = detail.userId;
+      loadedProfileUserIdRef.current = syncedUserId;
+      setProfileState((current) => ({
+        userId: syncedUserId,
+        email: current?.userId === syncedUserId ? current.email : "",
+        displayName:
+          detail.name?.trim() ??
+          (current?.userId === syncedUserId ? current.displayName : ""),
+        phoneNumber:
+          detail.phoneNumber?.trim() ??
+          (current?.userId === syncedUserId ? current.phoneNumber : ""),
+        photoUrl:
+          detail.photo === undefined
+            ? (current?.userId === syncedUserId ? current.photoUrl : null)
+            : getSafeProfileImageUrl(detail.photo),
+      }));
+      setProfileError(null);
+      setProfileLoading(false);
+    };
+
+    window.addEventListener("buzaid:profile-updated", handleProfileSync);
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+      window.removeEventListener("buzaid:profile-updated", handleProfileSync);
+    };
   }, []);
 
   useEffect(() => {
@@ -133,7 +287,17 @@ export default function AppProvider({
 
   return (
     <AppContext.Provider
-      value={{ userId, setUserId, authReady, theme, setTheme: updateTheme }}
+      value={{
+        userId,
+        setUserId,
+        authReady,
+        profile,
+        profileLoading,
+        profileError,
+        setProfile,
+        theme,
+        setTheme: updateTheme,
+      }}
     >
       {children}
     </AppContext.Provider>

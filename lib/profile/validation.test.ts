@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   getProfileInitials,
   getSafeProfileImageUrl,
+  resolveProfileSnapshot,
   validateProfileInput,
   validateProfilePhotoFile,
   validateRequiredQueuePhone,
@@ -97,4 +98,41 @@ test("validateRequiredQueuePhone requires a valid phone number", () => {
   assert.equal(validateRequiredQueuePhone("   ").ok, false);
   assert.equal(validateRequiredQueuePhone("12345").ok, false);
   assert.equal(validateRequiredQueuePhone("call-me-now").ok, false);
+});
+
+test("resolveProfileSnapshot prefers roles values over OAuth metadata", () => {
+  assert.deepEqual(
+    resolveProfileSnapshot({
+      roleRow: {
+        user_name: "Ama DB",
+        phone_number: "+233 24 111 2222",
+        photo: "https://res.cloudinary.com/demo/image/upload/ama-db.jpg",
+      },
+      metadata: {
+        full_name: "Ama Google",
+        phone_number: "+233 20 000 0000",
+        avatar_url: "https://lh3.googleusercontent.com/ama-google.jpg",
+      },
+    }),
+    {
+      displayName: "Ama DB",
+      phoneNumber: "+233 24 111 2222",
+      photoUrl: "https://res.cloudinary.com/demo/image/upload/ama-db.jpg",
+    },
+  );
+
+  assert.deepEqual(
+    resolveProfileSnapshot({
+      roleRow: { user_name: null, phone_number: "", photo: null },
+      metadata: {
+        name: "Kojo Google",
+        picture: "https://lh3.googleusercontent.com/kojo.jpg",
+      },
+    }),
+    {
+      displayName: "Kojo Google",
+      phoneNumber: "",
+      photoUrl: "https://lh3.googleusercontent.com/kojo.jpg",
+    },
+  );
 });
