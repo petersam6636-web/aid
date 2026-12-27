@@ -311,8 +311,7 @@ export function UserWorkspaceProvider({
         const { data, error } = await getClient()
           .from("roles")
           .select("id, user_id, role, user_name, photo, phone_number")
-          .in("user_id", customerIds)
-          .eq("role", "customer");
+          .in("user_id", customerIds);
         if (error) throw error;
 
         customersLoadedRef.current = true;

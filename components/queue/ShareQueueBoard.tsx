@@ -54,6 +54,51 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function getSafeAvatarUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function QueueCustomerAvatar({
+  photoUrl,
+  customerName,
+}: {
+  photoUrl: string | null | undefined;
+  customerName: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const safeUrl = getSafeAvatarUrl(photoUrl);
+  const showImage = Boolean(safeUrl && failedUrl !== safeUrl);
+
+  return (
+    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-xs font-bold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+      {showImage && safeUrl ? (
+        <Image
+          src={safeUrl}
+          alt={customerName}
+          width={44}
+          height={44}
+          unoptimized
+          onError={() => setFailedUrl(safeUrl)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        getInitials(customerName) || <UserRound size={18} />
+      )}
+    </div>
+  );
+}
+
 export default function ShareQueueBoard({ projectId }: { projectId: string }) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -511,20 +556,10 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
                       {index + 1}
                     </span>
 
-                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-xs font-bold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                      {customer.photoUrl ? (
-                        <Image
-                          src={customer.photoUrl}
-                          alt=""
-                          width={44}
-                          height={44}
-                          unoptimized
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        getInitials(customer.customerName) || <UserRound size={18} />
-                      )}
-                    </div>
+                    <QueueCustomerAvatar
+                      photoUrl={customer.photoUrl}
+                      customerName={customer.customerName}
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

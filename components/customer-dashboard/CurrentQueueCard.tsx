@@ -86,6 +86,21 @@ function formatJoinedAt(value: string) {
   });
 }
 
+function getSafeAvatarUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function QueueCustomerRow({
   customer,
   index,
@@ -93,6 +108,9 @@ function QueueCustomerRow({
   customer: QueueCustomerPreview;
   index: number;
 }) {
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const safePhotoUrl = getSafeAvatarUrl(customer.photoUrl);
+  const showPhoto = Boolean(safePhotoUrl && failedPhotoUrl !== safePhotoUrl);
   const phoneHref = customer.phoneNumber?.replace(/[^\d+]/g, "");
   const statusClass =
     customer.status === "called"
@@ -112,13 +130,14 @@ function QueueCustomerRow({
       </span>
 
       <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-xs font-bold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-        {customer.photoUrl ? (
+        {showPhoto && safePhotoUrl ? (
           <Image
-            src={customer.photoUrl}
-            alt=""
+            src={safePhotoUrl}
+            alt={customer.customerName}
             width={40}
             height={40}
             unoptimized
+            onError={() => setFailedPhotoUrl(safePhotoUrl)}
             className="h-full w-full object-cover"
           />
         ) : (

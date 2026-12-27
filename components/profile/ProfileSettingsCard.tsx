@@ -15,6 +15,7 @@ import {
   Check,
   LoaderCircle,
   Minus,
+  Pencil,
   Phone,
   Plus,
   RotateCcw,
@@ -347,7 +348,7 @@ function AvatarCropModal({
 
   return (
     <div
-      className="fixed inset-0 z-[320] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[340] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
       onClick={() => {
         if (!isUploading) onCancel();
       }}
@@ -356,7 +357,7 @@ function AvatarCropModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="avatar-crop-title"
-        className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#253247] dark:bg-[#111C2E]"
+        className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#253247] dark:bg-[#101827]"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-[#253247]">
@@ -531,6 +532,9 @@ export default function ProfileSettingsCard({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [profile, setProfile] = useState<ProfileState | null>(null);
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+
+  const [editorOpen, setEditorOpen] = useState(false);
 
   const [userName, setUserName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -555,6 +559,30 @@ export default function ProfileSettingsCard({
       revokeCropUrl(cropSourceUrl);
     };
   }, [cropSourceUrl, revokeCropUrl]);
+
+  // Lock page scroll and allow Escape to close the centered editor modal
+  useEffect(() => {
+    if (!editorOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !cropSourceUrl &&
+        !uploadingPhoto &&
+        !savingDetails
+      ) {
+        setEditorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [cropSourceUrl, editorOpen, savingDetails, uploadingPhoto]);
 
   useEffect(() => {
     let active = true;
@@ -639,6 +667,22 @@ export default function ProfileSettingsCard({
     };
   }, [supabase]);
 
+  const openEditor = () => {
+    if (!profile) return;
+    setUserName(profile.userName);
+    setPhoneNumber(profile.phoneNumber);
+    setDetailsFeedback("");
+    setDetailsError("");
+    setPhotoFeedback("");
+    setPhotoError("");
+    setEditorOpen(true);
+  };
+
+  const closeEditor = () => {
+    if (uploadingPhoto || savingDetails || removingPhoto || cropSourceUrl) return;
+    setEditorOpen(false);
+  };
+
   const handleOpenFilePicker = () => {
     setPhotoError("");
     setPhotoFeedback("");
@@ -712,6 +756,7 @@ export default function ProfileSettingsCard({
         ]).catch(() => undefined);
       }
 
+      setFailedPhotoUrl(null);
       setProfile((current) =>
         current ? { ...current, photo: uploaded.secureUrl } : current,
       );
@@ -759,6 +804,7 @@ export default function ProfileSettingsCard({
         ]).catch(() => undefined);
       }
 
+      setFailedPhotoUrl(null);
       setProfile((current) => (current ? { ...current, photo: null } : current));
       setPhotoFeedback("Profile photo removed.");
       notifyProfileChanged();
@@ -831,17 +877,69 @@ export default function ProfileSettingsCard({
     }
   };
 
-  const content = loading ? (
-    <div className="flex items-center gap-2.5 py-6 text-sm text-slate-500 dark:text-slate-400">
+  const showAvatarImage = Boolean(
+    profile?.photo && failedPhotoUrl !== profile.photo,
+  );
+
+  const previewRow = loading ? (
+    <div className="flex items-center gap-2.5 py-2 text-sm text-slate-500 dark:text-slate-400">
       <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-      <span>Loading profile details…</span>
+      <span>Loading profile…</span>
     </div>
   ) : loadError || !profile ? (
     <p role="alert" className="text-sm text-red-600 dark:text-red-300">
       {loadError || "Profile details are unavailable right now."}
     </p>
   ) : (
-    <div className="space-y-6">
+    <>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+          <button
+            type="button"
+            onClick={openEditor}
+            aria-label="Open profile editor"
+            className="group relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-blue-600 text-lg font-bold text-white shadow-sm ring-2 ring-slate-200 transition hover:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-[#111C2E] dark:ring-[#253247] dark:hover:ring-blue-400 sm:h-18 sm:w-18"
+          >
+            {showAvatarImage && profile.photo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={profile.photo}
+                alt={profile.userName || "Profile photo"}
+                onError={() => setFailedPhotoUrl(profile.photo)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span aria-hidden="true">
+                {getInitials(profile.userName, profile.email)}
+              </span>
+            )}
+          </button>
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white sm:text-base">
+                {profile.userName || "Add your name"}
+              </p>
+              <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                {getRoleLabel(profile.role)}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+              {profile.phoneNumber || profile.email || "Tap edit to update your profile"}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={openEditor}
+          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+        >
+          <Pencil size={14} aria-hidden="true" />
+          Edit
+        </button>
+      </div>
+
       {/* Hidden file picker */}
       <input
         ref={fileInputRef}
@@ -851,176 +949,235 @@ export default function ProfileSettingsCard({
         className="hidden"
       />
 
-      {/* WhatsApp-style circular avatar header */}
-      <div className="flex flex-col items-center gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-5 dark:border-[#253247] dark:bg-[#0B1220] sm:flex-row sm:items-center sm:gap-6">
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenFilePicker}
-            aria-label="Choose profile photo"
-            className="group relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-blue-600 text-2xl font-bold text-white shadow-sm ring-2 ring-slate-200 transition hover:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-[#111C2E] dark:ring-[#253247] dark:hover:ring-blue-400 sm:h-28 sm:w-28"
+      {/* Full-viewport centered profile editor popup matching CurrentQueueCard view-all dialog */}
+      {editorOpen && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-md transition-opacity duration-200 sm:p-4"
+          onClick={closeEditor}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-profile-dialog-title"
+            className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-3xl dark:border-[#253247] dark:bg-[#101827]"
+            onClick={(event) => event.stopPropagation()}
           >
-            {profile.photo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={profile.photo}
-                alt={profile.userName || "Profile photo"}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <span aria-hidden="true">
-                {getInitials(profile.userName, profile.email)}
-              </span>
-            )}
-            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/55 text-[11px] font-semibold uppercase tracking-wide text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
-              <Camera size={18} aria-hidden="true" />
-              Edit
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleOpenFilePicker}
-            aria-label="Upload new profile photo"
-            className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-[#0B1220]"
-          >
-            <Camera size={16} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="min-w-0 flex-1 text-center sm:text-left">
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-            <h3 className="truncate text-lg font-semibold text-slate-900 dark:text-white">
-              {profile.userName || "Add your name"}
-            </h3>
-            <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-              {getRoleLabel(profile.role)}
-            </span>
-          </div>
-          {profile.email && (
-            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-              {profile.email}
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-            <button
-              type="button"
-              onClick={handleOpenFilePicker}
-              disabled={uploadingPhoto || removingPhoto}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-60"
-            >
-              <Camera size={14} aria-hidden="true" />
-              {profile.photo ? "Change photo" : "Add photo"}
-            </button>
-            {profile.photo && (
+            <header className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6 dark:border-[#253247]">
+              <div className="min-w-0">
+                <h2
+                  id="edit-profile-dialog-title"
+                  className="text-base font-bold text-slate-900 dark:text-white sm:text-lg"
+                >
+                  Edit profile
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Update your photo, display name and phone number shown in queues and chats.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => void handleRemovePhoto()}
-                disabled={uploadingPhoto || removingPhoto}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-60 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                disabled={uploadingPhoto || savingDetails || removingPhoto}
+                onClick={closeEditor}
+                aria-label="Close profile editor"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-[#172A46]"
               >
-                {removingPhoto ? (
-                  <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Trash2 size={14} aria-hidden="true" />
-                )}
-                Remove
+                <X size={18} aria-hidden="true" />
               </button>
-            )}
-          </div>
-        </div>
-      </div>
+            </header>
 
-      {photoFeedback && (
-        <p role="status" className="text-sm text-green-700 dark:text-green-400">
-          {photoFeedback}
-        </p>
+            <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6 sm:py-6">
+              {/* WhatsApp-style circular avatar section */}
+              <div className="flex flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 dark:border-[#253247] dark:bg-[#0B1220] sm:flex-row sm:gap-6">
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleOpenFilePicker}
+                    aria-label="Choose profile photo"
+                    className="group relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-blue-600 text-2xl font-bold text-white shadow-sm ring-2 ring-slate-200 transition hover:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-[#111C2E] dark:ring-[#253247] dark:hover:ring-blue-400 sm:h-28 sm:w-28"
+                  >
+                    {showAvatarImage && profile.photo ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={profile.photo}
+                        alt={profile.userName || "Profile photo"}
+                        onError={() => setFailedPhotoUrl(profile.photo)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span aria-hidden="true">
+                        {getInitials(profile.userName, profile.email)}
+                      </span>
+                    )}
+                    <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/55 text-[11px] font-semibold uppercase tracking-wide text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <Camera size={18} aria-hidden="true" />
+                      Edit
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenFilePicker}
+                    aria-label="Upload new profile photo"
+                    className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:border-[#0B1220]"
+                  >
+                    <Camera size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="min-w-0 flex-1 text-center sm:text-left">
+                  <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                    <h3 className="truncate text-lg font-semibold text-slate-900 dark:text-white">
+                      {profile.userName || "Add your name"}
+                    </h3>
+                    <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                      {getRoleLabel(profile.role)}
+                    </span>
+                  </div>
+                  {profile.email && (
+                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                      {profile.email}
+                    </p>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                    <button
+                      type="button"
+                      onClick={handleOpenFilePicker}
+                      disabled={uploadingPhoto || removingPhoto}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-60"
+                    >
+                      <Camera size={14} aria-hidden="true" />
+                      {profile.photo ? "Change photo" : "Add photo"}
+                    </button>
+                    {profile.photo && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemovePhoto()}
+                        disabled={uploadingPhoto || removingPhoto}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-60 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                      >
+                        {removingPhoto ? (
+                          <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 size={14} aria-hidden="true" />
+                        )}
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {photoFeedback && (
+                <p role="status" className="mt-3 text-sm text-green-700 dark:text-green-400">
+                  {photoFeedback}
+                </p>
+              )}
+              {photoError && !cropSourceUrl && (
+                <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">
+                  {photoError}
+                </p>
+              )}
+
+              {/* Name & phone form */}
+              <form
+                id="edit-profile-form"
+                onSubmit={handleSaveDetails}
+                className="mt-5 space-y-4"
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <UserRound
+                        size={14}
+                        className="text-blue-600 dark:text-blue-400"
+                        aria-hidden="true"
+                      />
+                      Display name
+                    </span>
+                    <input
+                      type="text"
+                      value={userName}
+                      maxLength={MAX_NAME_LENGTH}
+                      onChange={(event) => {
+                        setUserName(event.target.value);
+                        setDetailsFeedback("");
+                        setDetailsError("");
+                      }}
+                      placeholder="Your name"
+                      autoComplete="name"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <Phone
+                        size={14}
+                        className="text-blue-600 dark:text-blue-400"
+                        aria-hidden="true"
+                      />
+                      Phone number
+                    </span>
+                    <input
+                      type="tel"
+                      value={phoneNumber}
+                      maxLength={MAX_PHONE_LENGTH}
+                      onChange={(event) => {
+                        setPhoneNumber(event.target.value);
+                        setDetailsFeedback("");
+                        setDetailsError("");
+                      }}
+                      placeholder="+233 24 123 4567"
+                      autoComplete="tel"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500"
+                    />
+                  </label>
+                </div>
+
+                {detailsFeedback && (
+                  <p role="status" className="text-sm text-green-700 dark:text-green-400">
+                    {detailsFeedback}
+                  </p>
+                )}
+                {detailsError && (
+                  <p role="alert" className="text-sm text-red-600 dark:text-red-300">
+                    {detailsError}
+                  </p>
+                )}
+              </form>
+            </div>
+
+            <footer className="flex items-center justify-end gap-2.5 border-t border-slate-100 px-5 py-4 sm:px-6 dark:border-[#253247]">
+              <button
+                type="button"
+                disabled={uploadingPhoto || savingDetails || removingPhoto}
+                onClick={closeEditor}
+                className="min-h-10 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-[#253247] dark:text-slate-200 dark:hover:bg-[#172A46]"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                form="edit-profile-form"
+                disabled={!isDirty || savingDetails}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {savingDetails ? (
+                  <>
+                    <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    Save profile
+                  </>
+                )}
+              </button>
+            </footer>
+          </section>
+        </div>
       )}
-      {photoError && !cropSourceUrl && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-300">
-          {photoError}
-        </p>
-      )}
-
-      {/* Name & phone form */}
-      <form onSubmit={handleSaveDetails} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <UserRound size={14} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              Display name
-            </span>
-            <input
-              type="text"
-              value={userName}
-              maxLength={MAX_NAME_LENGTH}
-              onChange={(event) => {
-                setUserName(event.target.value);
-                setDetailsFeedback("");
-                setDetailsError("");
-              }}
-              placeholder="Your name"
-              autoComplete="name"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500"
-            />
-          </label>
-
-          <label className="block">
-            <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <Phone size={14} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              Phone number
-            </span>
-            <input
-              type="tel"
-              value={phoneNumber}
-              maxLength={MAX_PHONE_LENGTH}
-              onChange={(event) => {
-                setPhoneNumber(event.target.value);
-                setDetailsFeedback("");
-                setDetailsError("");
-              }}
-              placeholder="+233 24 123 4567"
-              autoComplete="tel"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-[#253247] dark:bg-[#0B1220] dark:text-white dark:placeholder:text-slate-500"
-            />
-          </label>
-        </div>
-
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Your name, photo and phone number help customers and businesses recognize you in chats and queues.
-        </p>
-
-        {detailsFeedback && (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {detailsFeedback}
-          </p>
-        )}
-        {detailsError && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-300">
-            {detailsError}
-          </p>
-        )}
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={!isDirty || savingDetails}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {savingDetails ? (
-              <>
-                <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
-                Saving...
-              </>
-            ) : (
-              <>
-                <Check size={15} aria-hidden="true" />
-                Save profile
-              </>
-            )}
-          </button>
-        </div>
-      </form>
 
       {cropSourceUrl && (
         <AvatarCropModal
@@ -1031,11 +1188,11 @@ export default function ProfileSettingsCard({
           onSave={handleSaveCroppedPhoto}
         />
       )}
-    </div>
+    </>
   );
 
   if (embedded) {
-    return content;
+    return previewRow;
   }
 
   return (
@@ -1043,18 +1200,15 @@ export default function ProfileSettingsCard({
       aria-labelledby="customer-profile-settings-heading"
       className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#253247] dark:bg-[#111C2E] sm:p-5"
     >
-      <div className="mb-4">
+      <div className="mb-3">
         <h2
           id="customer-profile-settings-heading"
           className="text-sm font-semibold text-slate-900 dark:text-white"
         >
           Profile &amp; contact
         </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Update your profile photo, display name and phone number.
-        </p>
       </div>
-      {content}
+      {previewRow}
     </section>
   );
 }
