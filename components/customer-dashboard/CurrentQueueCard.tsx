@@ -28,6 +28,7 @@ import { hashQueuePin } from "@/lib/queue/pin";
 import { validateRequiredQueuePhone } from "@/lib/profile/validation";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
+import { getQueuePositionStatus } from "@/lib/queue/format-customers";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview, QueueServiceOption } from "./types";
@@ -113,10 +114,17 @@ function QueueCustomerRow({
   const safePhotoUrl = getSafeAvatarUrl(customer.photoUrl);
   const showPhoto = Boolean(safePhotoUrl && failedPhotoUrl !== safePhotoUrl);
   const phoneHref = customer.phoneNumber?.replace(/[^\d+]/g, "");
-  const statusClass =
-    customer.status === "called"
-      ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-      : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300";
+  const positionStatus = getQueuePositionStatus(index, customer.status);
+  const statusBadgeStyles = {
+    turn: "bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300",
+    prepare: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
+    ready:
+      "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
+    called: "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300",
+    waiting:
+      "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
+  } as const;
+  const statusClass = statusBadgeStyles[positionStatus.tone];
 
   return (
     <li className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-100 bg-slate-50/60 p-2.5 transition-colors hover:border-blue-200 hover:bg-blue-50/50 sm:gap-3 dark:border-slate-800 dark:bg-slate-900/30 dark:hover:border-blue-500/30 dark:hover:bg-blue-500/5">
@@ -148,13 +156,13 @@ function QueueCustomerRow({
 
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="max-w-full truncate text-xs font-bold text-slate-900 dark:text-white">
+          <p className="max-w-full truncate text-xs font-extrabold text-slate-950 dark:text-white sm:text-sm">
             {customer.customerName}
           </p>
           <span
             className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${statusClass}`}
           >
-            {customer.status === "called" ? "Called" : "Waiting"}
+            {positionStatus.label}
           </span>
         </div>
 
@@ -170,7 +178,7 @@ function QueueCustomerRow({
           {phoneHref && (
             <a
               href={`tel:${phoneHref}`}
-              className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+              className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 font-bold text-blue-700 hover:bg-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
               aria-label={`Call ${customer.customerName}`}
             >
               <Phone size={11} />

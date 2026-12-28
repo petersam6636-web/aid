@@ -25,6 +25,7 @@ import type { QueueCustomerPreview } from "@/components/customer-dashboard/types
 import { getSafeProfileImageUrl } from "@/lib/profile/validation";
 import {
   formatQueueCustomers,
+  getQueuePositionStatus,
   type QueueCustomerRoleInput,
   type QueuePersonInput,
   type QueueServiceInput,
@@ -524,23 +525,23 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
             <ol className="space-y-3" aria-label="All active queue customers">
               {customers.map((customer, index) => {
                 const isFirst = index === 0;
-                const isThird = index === 2;
-                const statusClass =
-                  customer.status === "called"
-                    ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-                    : isFirst
-                      ? "bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300"
-                      : isThird
-                        ? "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
-                        : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300";
-                const statusText =
-                  customer.status === "called"
-                    ? "Called"
-                    : isFirst
-                      ? "Your turn"
-                      : isThird
-                        ? "Get ready"
-                        : "Waiting";
+                const positionStatus = getQueuePositionStatus(
+                  index,
+                  customer.status,
+                );
+                const statusBadgeStyles = {
+                  turn: "bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300",
+                  prepare:
+                    "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
+                  ready:
+                    "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
+                  called:
+                    "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300",
+                  waiting:
+                    "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
+                } as const;
+                const statusClass = statusBadgeStyles[positionStatus.tone];
+                const statusText = positionStatus.label;
 
                 return (
                   <li
@@ -568,7 +569,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className="max-w-full truncate text-sm font-bold text-slate-900 dark:text-white">
+                        <p className="max-w-full truncate text-sm font-extrabold tracking-tight text-slate-950 dark:text-white sm:text-base">
                           {customer.customerName}
                         </p>
                         <span
@@ -580,13 +581,13 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
                       <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                         {customer.serviceName}
                       </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1">
                           <Clock3 size={12} aria-hidden="true" />
                           Joined {formatJoinedAt(customer.joinedAt)}
                         </span>
                         {customer.phoneNumber && (
-                          <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800 dark:bg-blue-500/15 dark:text-blue-200">
                             <Phone size={12} aria-hidden="true" />
                             {customer.phoneNumber}
                           </span>

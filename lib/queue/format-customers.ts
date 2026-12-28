@@ -24,6 +24,22 @@ export type QueueCustomerRoleInput = Pick<
 
 export type QueueServiceInput = Pick<Service, "id" | "service_name">;
 
+export type QueuePositionStatus = {
+  label: "Your turn" | "Prepare" | "Get ready" | "Called" | "Waiting";
+  tone: "turn" | "prepare" | "ready" | "called" | "waiting";
+};
+
+export function getQueuePositionStatus(
+  index: number,
+  status: QueueCustomerPreview["status"],
+): QueuePositionStatus {
+  if (index === 0) return { label: "Your turn", tone: "turn" };
+  if (index === 1) return { label: "Prepare", tone: "prepare" };
+  if (index === 2) return { label: "Get ready", tone: "ready" };
+  if (status === "called") return { label: "Called", tone: "called" };
+  return { label: "Waiting", tone: "waiting" };
+}
+
 export function formatQueueCustomers({
   people,
   customers,
@@ -53,19 +69,18 @@ export function formatQueueCustomers({
       const status: QueueCustomerPreview["status"] = person.called_at
         ? "called"
         : "waiting";
-      const isPhoneless = person.userMode === "phoneless";
 
       return {
         id: person.id,
         userId: person.user_id,
         projectId: person.project_id,
-        customerName: isPhoneless
-          ? person.name || "Customer"
-          : customer?.user_name?.trim() || person.name || "Customer",
+        customerName:
+          customer?.user_name?.trim() || person.name?.trim() || "Customer",
         photoUrl: getSafeProfileImageUrl(customer?.photo),
         phoneNumber:
           person.phone_number?.trim() ||
-          (isPhoneless ? null : customer?.phone_number?.trim() || null),
+          customer?.phone_number?.trim() ||
+          null,
         userMode: person.userMode,
         serviceName: serviceById.get(person.service_id) ?? "Service",
         joinedAt: person.created_at,

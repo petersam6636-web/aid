@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatQueueCustomers } from "./format-customers";
+import { formatQueueCustomers, getQueuePositionStatus } from "./format-customers";
 
 test("formatQueueCustomers sorts earliest joiners first and maps phone vs phoneless entries", () => {
   const result = formatQueueCustomers({
@@ -168,5 +168,33 @@ test("formatQueueCustomers returns valid roles.photo even when userMode is phone
     result[0].photoUrl,
     "https://res.cloudinary.com/demo/image/upload/yaa.jpg",
   );
+  assert.equal(result[0].customerName, "Yaa Asantewaa");
   assert.equal(result[1].photoUrl, null);
+});
+
+test("getQueuePositionStatus maps 1st, 2nd, 3rd and remaining positions", () => {
+  assert.deepEqual(getQueuePositionStatus(0, "waiting"), {
+    label: "Your turn",
+    tone: "turn",
+  });
+  assert.deepEqual(getQueuePositionStatus(0, "called"), {
+    label: "Your turn",
+    tone: "turn",
+  });
+  assert.deepEqual(getQueuePositionStatus(1, "waiting"), {
+    label: "Prepare",
+    tone: "prepare",
+  });
+  assert.deepEqual(getQueuePositionStatus(2, "waiting"), {
+    label: "Get ready",
+    tone: "ready",
+  });
+  assert.deepEqual(getQueuePositionStatus(3, "called"), {
+    label: "Called",
+    tone: "called",
+  });
+  assert.deepEqual(getQueuePositionStatus(3, "waiting"), {
+    label: "Waiting",
+    tone: "waiting",
+  });
 });

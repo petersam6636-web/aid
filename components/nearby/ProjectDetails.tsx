@@ -369,8 +369,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
   const [selectedService, setSelectedService] = useState<ServicesRow | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [authenticatedCustomerName, setAuthenticatedCustomerName] = useState("");
-  const [authenticatedCustomerPhone, setAuthenticatedCustomerPhone] = useState("");
   const [customerPin, setCustomerPin] = useState("");
   const [checkingJoinAuth, setCheckingJoinAuth] = useState(false);
   const [joinDialogClosing, setJoinDialogClosing] = useState(false);
@@ -408,32 +406,6 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     [],
   );
 
-  useEffect(() => {
-    if (!authReady || !appUserId) {
-      setAuthenticatedCustomerName("");
-      setAuthenticatedCustomerPhone("");
-      return;
-    }
-    let active = true;
-    void supabase
-      .from("roles")
-      .select("user_name,phone_number")
-      .eq("user_id", appUserId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
-          console.error("Could not load the authenticated customer profile:", error.message);
-          return;
-        }
-        setAuthenticatedCustomerName(data?.user_name?.trim() || "");
-        setAuthenticatedCustomerPhone(data?.phone_number?.trim() || "");
-      });
-    return () => {
-      active = false;
-    };
-  }, [appUserId, authReady, supabase]);
-
   const copyQueueCode = async () => {
     if (!queueTicket) return;
     setQueueCodeCopyError("");
@@ -466,6 +438,9 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     setJoinDialogClosing(true);
     window.setTimeout(() => {
       setJoinDialogClosing(false);
+      setCustomerName("");
+      setCustomerPhone("");
+      setCustomerPin("");
       setSelectedService(null);
     }, 50);
   };
@@ -866,8 +841,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
 
       setCheckingJoinAuth(true);
       try {
-        setCustomerName(authenticatedCustomerName);
-        setCustomerPhone(authenticatedCustomerPhone);
+        setCustomerName("");
+        setCustomerPhone("");
         setCustomerPin("");
         setSelectedService(service);
         return true;
@@ -882,9 +857,8 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       }
     },
     [
-      appUserId, authenticatedCustomerName, authenticatedCustomerPhone,
-      checkingProjectQueue, hasActiveProjectQueue, pathname, projectHref,
-      projectId, projectQueueCheckError, router,
+      appUserId, checkingProjectQueue, hasActiveProjectQueue, pathname,
+      projectHref, projectId, projectQueueCheckError, router,
     ],
   );
 
