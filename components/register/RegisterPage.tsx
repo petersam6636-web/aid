@@ -6,7 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { getFriendlyErrorMessage } from "@/lib/errors";
+import { getFriendlyErrorMessage, isSessionError } from "@/lib/errors";
 import { getSafeCustomerRedirect } from "@/lib/auth/customer-redirect";
 import {
   AlertCircle,
@@ -91,14 +91,20 @@ export default function RegisterPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const reason = params.get("reason");
     const callbackError = getCallbackErrorMessage(
       params.get("error"),
       params.get("message"),
     );
-    if (!callbackError) return;
+    const notice =
+      callbackError ||
+      (reason === "session_expired"
+        ? "Your session has expired. Please sign in again to continue."
+        : "");
+    if (!notice) return;
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) setError(callbackError);
+      if (active) setError(notice);
     });
     return () => {
       active = false;
@@ -129,7 +135,16 @@ export default function RegisterPage() {
         error: authError,
       } = await supabase.auth.getUser();
 
-      if (authError && authError.name !== "AuthSessionMissingError") {
+      if (authError) {
+        if (
+          authError.name === "AuthSessionMissingError" ||
+          isSessionError(authError)
+        ) {
+          if (isSessionError(authError)) {
+            await supabase.auth.signOut({ scope: "local" }).catch(() => null);
+          }
+          return;
+        }
         throw authError;
       }
 

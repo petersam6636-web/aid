@@ -8,9 +8,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useRouter } from "next/navigation";
 import { AppContext } from "@/lib/appContext";
 import type { AppUserProfile, ThemePreference } from "@/lib/appContext";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage, isSessionError } from "@/lib/errors";
+import {
+  buildRegisterRedirectUrl,
+  isAuthRoute,
+  isProtectedAppRoute,
+  SESSION_EXPIRED_EVENT,
+} from "@/lib/auth/session-recovery";
 import {
   getSafeProfileImageUrl,
   resolveProfileSnapshot,
@@ -62,25 +70,12 @@ function updateTheme(theme: ThemePreference) {
   themeListeners.forEach((listener) => listener());
 }
 
-function getErrorMessage(error: unknown, fallback: string) {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string" &&
-    error.message.trim()
-  ) {
-    return error.message;
-  }
-  return fallback;
-}
-
 export default function AppProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [userId, setUserId] = useState("");
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfileState] = useState<AppUserProfile | null>(null);
@@ -95,6 +90,8 @@ export default function AppProvider({
   const hasAppliedTheme = useRef(false);
   const loadedProfileUserIdRef = useRef<string | null>(null);
   const inFlightProfileUserIdRef = useRef<string | null>(null);
+  const hadActiveSessionRef = useRef(false);
+  const redirectingToRegisterRef = useRef(false);
 
   const setProfile = useCallback((nextProfile: AppUserProfile | null) => {
     loadedProfileUserIdRef.current = nextProfile?.userId ?? null;
@@ -109,6 +106,37 @@ export default function AppProvider({
     const supabase = createClient();
     let active = true;
     let receivedAuthEvent = false;
+
+    const redirectForExpiredSession = (reason: "session_expired" | "sign_in") => {
+      if (typeof window === "undefined") return;
+      const currentPath = window.location.pathname;
+      if (isAuthRoute(currentPath) || redirectingToRegisterRef.current) return;
+
+      redirectingToRegisterRef.current = true;
+      hadActiveSessionRef.current = false;
+      loadedProfileUserIdRef.current = null;
+      inFlightProfileUserIdRef.current = null;
+      setUserId("");
+      setProfileState(null);
+      setProfileError(null);
+      setProfileLoading(false);
+      setAuthReady(true);
+
+      const destination = buildRegisterRedirectUrl({
+        reason: reason === "session_expired" ? "session_expired" : undefined,
+        nextPath: `${currentPath}${window.location.search}`,
+      });
+
+      void supabase.auth
+        .signOut({ scope: "local" })
+        .catch(() => null)
+        .finally(() => {
+          router.replace(destination);
+          window.setTimeout(() => {
+            redirectingToRegisterRef.current = false;
+          }, 1_500);
+        });
+    };
 
     const loadUserProfileOnce = async (sessionUser: {
       id: string;
@@ -153,9 +181,16 @@ export default function AppProvider({
         });
       } catch (error) {
         if (!active || inFlightProfileUserIdRef.current !== targetUserId) return;
-        console.error("Could not load profile details:", error);
+        if (isSessionError(error)) {
+          redirectForExpiredSession("session_expired");
+          return;
+        }
         setProfileError(
-          getErrorMessage(error, "Your profile details could not be loaded."),
+          getFriendlyErrorMessage(
+            error,
+            "Your profile details could not be loaded.",
+            "AppProviderProfile",
+          ),
         );
       } finally {
         if (inFlightProfileUserIdRef.current === targetUserId) {
@@ -185,6 +220,9 @@ export default function AppProvider({
         return;
       }
 
+      hadActiveSessionRef.current = true;
+      redirectingToRegisterRef.current = false;
+
       if (loadedProfileUserIdRef.current !== nextUserId) {
         void loadUserProfileOnce(sessionUser);
       }
@@ -192,13 +230,32 @@ export default function AppProvider({
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       receivedAuthEvent = true;
+      const hadSession = hadActiveSessionRef.current;
       handleSessionUser(session?.user ?? null);
+
+      if (
+        event === "SIGNED_OUT" &&
+        hadSession &&
+        typeof window !== "undefined" &&
+        isProtectedAppRoute(window.location.pathname) &&
+        !isAuthRoute(window.location.pathname)
+      ) {
+        redirectForExpiredSession("sign_in");
+      }
     });
 
     void supabase.auth.getSession().then(({ data, error }) => {
       if (error) {
+        if (isSessionError(error)) {
+          const currentPath =
+            typeof window !== "undefined" ? window.location.pathname : "/";
+          if (isProtectedAppRoute(currentPath) || hadActiveSessionRef.current) {
+            redirectForExpiredSession("session_expired");
+            return;
+          }
+        }
         console.error("Unable to restore the current Supabase session:", error);
         setAuthReady(true);
         return;
@@ -208,6 +265,10 @@ export default function AppProvider({
         handleSessionUser(data.session?.user ?? null);
       }
     });
+
+    const handleSessionExpiredEvent = () => {
+      redirectForExpiredSession("session_expired");
+    };
 
     const handleProfileSync = (event: Event) => {
       const detail = (
@@ -240,13 +301,18 @@ export default function AppProvider({
     };
 
     window.addEventListener("buzaid:profile-updated", handleProfileSync);
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpiredEvent);
 
     return () => {
       active = false;
       subscription.unsubscribe();
       window.removeEventListener("buzaid:profile-updated", handleProfileSync);
+      window.removeEventListener(
+        SESSION_EXPIRED_EVENT,
+        handleSessionExpiredEvent,
+      );
     };
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     const applyTheme = (preference: ThemePreference, animate: boolean) => {

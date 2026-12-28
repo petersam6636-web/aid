@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -21,6 +21,7 @@ import {
   isSessionError,
   isSessionExpiredMessage,
 } from "@/lib/errors";
+import { dispatchSessionExpired } from "@/lib/auth/session-recovery";
 
 type SignOutActionButtonProps = {
   label?: string;
@@ -126,6 +127,12 @@ export function ErrorState({
       isSessionExpiredMessage(description),
   );
   const isNetworkError = details?.kind === "network";
+
+  useEffect(() => {
+    if (sessionExpired) {
+      dispatchSessionExpired();
+    }
+  }, [sessionExpired]);
 
   const resolvedTitle = sessionExpired
     ? "Session expired"
@@ -277,6 +284,13 @@ export function ErrorBanner({
   const sessionExpired = Boolean(
     showSignOut || isSessionError(error) || isSessionExpiredMessage(message),
   );
+
+  useEffect(() => {
+    if (sessionExpired) {
+      dispatchSessionExpired();
+    }
+  }, [sessionExpired]);
+
   const safeMessage =
     error !== undefined
       ? getAppErrorDetails(error, message).message

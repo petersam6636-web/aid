@@ -9,6 +9,7 @@ import PushNotificationListener from "@/components/PushNotificationListener";
 import QueueServiceApprovalListener from "@/components/customer/QueueServiceApprovalListener";
 import NavigationHistoryTracker from "@/components/NavigationHistoryTracker";
 import PWARegister from "@/components/pwa/PWARegister";
+import GoogleOneTap from "@/components/auth/GoogleOneTap";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -59,6 +60,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <AppProvider>
           <PWARegister />
+          <Suspense fallback={null}>
+            <GoogleOneTap />
+          </Suspense>
           <InboxMemberPrefetcher />
           <PushNotificationListener />
           <QueueServiceApprovalListener />
