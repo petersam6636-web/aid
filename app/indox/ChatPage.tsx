@@ -30,6 +30,7 @@ import {
   Store,
   MapPin,
   LoaderCircle,
+  LogIn,
   MessageSquareText,
   CircleAlert,
 } from "lucide-react";
@@ -1969,6 +1970,31 @@ export default function ChatPage() {
   // PAGE
   // =========================================
 
+  if (!loading && authRequired) {
+    return (
+      <main className="flex min-h-[100dvh] w-full items-center justify-center bg-[#F8FAFC] px-4 py-12 dark:bg-[#0B1220] sm:px-6">
+        <section className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 text-center shadow-sm dark:border-[#253247] dark:bg-[#111C2E] sm:p-10">
+          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-600 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400">
+            <MessageCircle size={30} strokeWidth={1.9} aria-hidden="true" />
+          </div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+            You are not logged in
+          </h1>
+          <p className="mx-auto mt-2.5 max-w-xs text-sm leading-6 text-slate-600 dark:text-slate-400">
+            Log in to view your messages and conversations.
+          </p>
+          <Link
+            href={`/register?next=${encodeURIComponent(inboxHref)}`}
+            className="mt-7 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111C2E]"
+          >
+            <LogIn size={17} aria-hidden="true" />
+            Log in
+          </Link>
+        </section>
+      </main>
+    );
+  }
+
   return (
 
     <main
@@ -2210,7 +2236,7 @@ export default function ChatPage() {
             )}
 
 
-            {!loading && !error && members.length === 0 && (
+            {!loading && !error && !authRequired && members.length === 0 && (
 
               <div className="flex flex-col items-center px-6 py-20 text-center">
 
