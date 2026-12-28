@@ -75,7 +75,7 @@ export function formatQueueCustomers({
         userId: person.user_id,
         projectId: person.project_id,
         customerName:
-          customer?.user_name?.trim() || person.name?.trim() || "Customer",
+          person.name?.trim() || customer?.user_name?.trim() || "Customer",
         photoUrl: getSafeProfileImageUrl(customer?.photo),
         phoneNumber:
           person.phone_number?.trim() ||

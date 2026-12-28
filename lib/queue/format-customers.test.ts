@@ -41,7 +41,11 @@ test("formatQueueCustomers sorts earliest joiners first and maps phone vs phonel
 
   assert.equal(result.length, 2);
   assert.equal(result[0].id, "q1");
-  assert.equal(result[0].customerName, "Ama Osei");
+  assert.equal(result[0].customerName, "Ticket Name");
+  assert.equal(
+    result[0].photoUrl,
+    "https://res.cloudinary.com/demo/image/upload/ama.jpg",
+  );
   assert.equal(result[0].phoneNumber, "+233241234567");
   assert.equal(result[0].status, "called");
   assert.equal(result[0].serviceName, "Standard Haircut");
@@ -168,8 +172,37 @@ test("formatQueueCustomers returns valid roles.photo even when userMode is phone
     result[0].photoUrl,
     "https://res.cloudinary.com/demo/image/upload/yaa.jpg",
   );
-  assert.equal(result[0].customerName, "Yaa Asantewaa");
+  assert.equal(result[0].customerName, "Yaa");
   assert.equal(result[1].photoUrl, null);
+});
+
+test("formatQueueCustomers falls back to roles.user_name when service_queues.name is blank", () => {
+  const result = formatQueueCustomers({
+    people: [
+      {
+        id: "q8",
+        user_id: "u4",
+        name: "   ",
+        project_id: "p1",
+        service_id: "s1",
+        userMode: "phone",
+        served: false,
+        created_at: "2026-12-27T12:20:00.000Z",
+        called_at: null,
+      },
+    ],
+    customers: [
+      {
+        user_id: "u4",
+        user_name: "Profile Fallback Name",
+        photo: null,
+        phone_number: null,
+      },
+    ],
+    services: [{ id: "s1", service_name: "Trim" }],
+  });
+
+  assert.equal(result[0].customerName, "Profile Fallback Name");
 });
 
 test("getQueuePositionStatus maps 1st, 2nd, 3rd and remaining positions", () => {
