@@ -13,8 +13,6 @@ const PROTECTED_ROUTE_PREFIXES = [
   "/inbox",
 ];
 
-const ONE_TAP_EXCLUDED_PREFIXES = ["/qrcode", "/share-queue", "/auth", "/forget"];
-
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   const normalized = pathname.trim() || "/";
   return prefixes.some(
@@ -28,11 +26,6 @@ export function isAuthRoute(pathname: string): boolean {
 
 export function isProtectedAppRoute(pathname: string): boolean {
   return matchesPrefix(pathname, PROTECTED_ROUTE_PREFIXES);
-}
-
-export function shouldShowOneTapOnPath(pathname: string): boolean {
-  if (!pathname) return true;
-  return !matchesPrefix(pathname, ONE_TAP_EXCLUDED_PREFIXES);
 }
 
 export function sanitizeNextPath(rawPath: string | null | undefined): string | null {
@@ -71,23 +64,4 @@ export function buildRegisterRedirectUrl({
 export function dispatchSessionExpired(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
-}
-
-export async function createOneTapNonce(): Promise<{
-  rawNonce: string;
-  hashedNonce: string;
-}> {
-  const randomBytes = new Uint8Array(32);
-  crypto.getRandomValues(randomBytes);
-  const rawNonce = Array.from(randomBytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
-  const encoded = new TextEncoder().encode(rawNonce);
-  const digestBuffer = await crypto.subtle.digest("SHA-256", encoded);
-  const hashedNonce = Array.from(new Uint8Array(digestBuffer), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
-  return { rawNonce, hashedNonce };
 }

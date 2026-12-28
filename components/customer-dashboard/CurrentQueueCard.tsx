@@ -1178,13 +1178,16 @@ export default function CurrentQueueCard({
                   downloadCenteredA4QrSheet({
                     container: qrServeContainerRef.current,
                     fileName: "buzaid-serve-qr-a4",
+                    heading: "Scan to serve",
                   });
                   setQrDownloadFeedback("A4 QR sheet downloaded.");
                 } catch (downloadError) {
                   setQrDownloadError(
-                    downloadError instanceof Error
-                      ? downloadError.message
-                      : "Could not download the A4 QR sheet.",
+                    getFriendlyErrorMessage(
+                      downloadError,
+                      "Could not download the A4 QR sheet.",
+                      "CurrentQueueQRDownload",
+                    ),
                   );
                 }
               }}
