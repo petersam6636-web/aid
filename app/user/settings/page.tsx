@@ -31,6 +31,7 @@ import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
 import LoadingState from "@/components/ui/LoadingState";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import {
   clearShareQueueLock,
   saveShareQueueLock,
@@ -276,9 +277,11 @@ export default function UserSettingsPage() {
       setShareError("");
     } catch (error) {
       setShareError(
-        error instanceof Error
-          ? `Could not download the A4 QR sheet: ${error.message}`
-          : "Could not download the A4 QR sheet.",
+        getFriendlyErrorMessage(
+          error,
+          "Could not download the A4 QR sheet right now. Please try again.",
+          "UserSettingsQRDownload",
+        ),
       );
     }
   };
@@ -297,7 +300,11 @@ export default function UserSettingsPage() {
       router.refresh();
     } catch (error) {
       setSignOutError(
-        error instanceof Error ? error.message : "The sign-out request failed.",
+        getFriendlyErrorMessage(
+          error,
+          "We couldn't sign you out right now. Please try again.",
+          "UserSettingsSignOut",
+        ),
       );
       setIsSigningOut(false);
     }

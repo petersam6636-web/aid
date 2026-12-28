@@ -555,12 +555,15 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
       setQueueWarning(hasQueueWarning);
       setActivityWarning(hasActivityWarning);
     } catch (loadError) {
-      console.error("Project details loading error:", loadError);
       if (cached) {
         setRefreshWarning("Could not refresh these details. The saved version is still shown.");
       } else {
         setError(
-          loadError instanceof Error ? loadError.message : "This business could not be loaded.",
+          getFriendlyErrorMessage(
+            loadError,
+            "This business could not be loaded right now. Please try again.",
+            "ProjectDetails",
+          ),
         );
       }
     } finally {
@@ -1204,6 +1207,7 @@ export default function ProjectDetails({ projectId }: ProjectDetailsProps) {
     return (
       <ErrorState
         compact
+        error={error ?? undefined}
         title={error ? "We couldn't load this business" : "Business not found"}
         description={
           error

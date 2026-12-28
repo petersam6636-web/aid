@@ -18,6 +18,7 @@ export default function AdminError({
 
   return (
     <ErrorState
+      error={error}
       showBrand
       title="Admin view couldn't load"
       description="Something went wrong while loading this dashboard. Please try again, or return to the home page."

@@ -18,6 +18,7 @@ export default function InboxError({
 
   return (
     <ErrorState
+      error={error}
       title="Messages couldn't load"
       description="We had trouble opening your inbox right now. Please try again in a moment."
       onRetry={() => startTransition(() => reset())}

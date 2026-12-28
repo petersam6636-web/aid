@@ -17,6 +17,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 
 import {
   MAX_CROP_ZOOM,
@@ -272,9 +273,11 @@ export default function ProfilePhotoCropModal({
       onConfirm(croppedFile);
     } catch (cropError) {
       setError(
-        cropError instanceof Error
-          ? cropError.message
-          : "Could not process the selected photo.",
+        getFriendlyErrorMessage(
+          cropError,
+          "Could not process the selected photo. Please try a different image.",
+          "ProfilePhotoCropModal",
+        ),
       );
       setProcessing(false);
     }

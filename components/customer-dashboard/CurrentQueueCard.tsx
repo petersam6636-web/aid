@@ -29,6 +29,8 @@ import { validateRequiredQueuePhone } from "@/lib/profile/validation";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
 import { getQueuePositionStatus } from "@/lib/queue/format-customers";
+import { getFriendlyErrorMessage } from "@/lib/errors";
+import { ErrorBanner } from "@/components/ui/ErrorState";
 import { createClient } from "@/lib/supabase/client";
 import type { QueueServiceRequestStatus } from "@/types";
 import type { QueueCustomerPreview, QueueServiceOption } from "./types";
@@ -739,9 +741,13 @@ export default function CurrentQueueCard({
             ))}
           </div>
         ) : error ? (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-4 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
-            Could not load the queue: {error}
-          </p>
+          <ErrorBanner
+            error={error}
+            message={getFriendlyErrorMessage(
+              error,
+              "We couldn't load the queue right now. Please try again in a moment.",
+            )}
+          />
         ) : visibleCustomers.length === 0 ? (
           <div className="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 text-center dark:border-slate-700">
             <Users size={22} className="text-slate-400" />

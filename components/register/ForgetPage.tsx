@@ -101,7 +101,13 @@ export default function ForgetPage() {
           .then(({ data: sessionData, error: sessionError }) => {
             if (!active) return;
             if (sessionError) {
-              setError(sessionError.message);
+              setError(
+                getFriendlyErrorMessage(
+                  sessionError,
+                  "Your reset link may have expired. Please request a new one.",
+                  "ForgetPageSession",
+                ),
+              );
             } else if (sessionData.session) {
               setRecovery(true);
             }
@@ -110,9 +116,11 @@ export default function ForgetPage() {
       .catch((clientError: unknown) => {
         if (active) {
           setError(
-            clientError instanceof Error
-              ? clientError.message
-              : "Authentication is currently unavailable.",
+            getFriendlyErrorMessage(
+              clientError,
+              "Authentication is currently unavailable. Please try again shortly.",
+              "ForgetPageInit",
+            ),
           );
         }
       });

@@ -11,6 +11,7 @@ import {
 import { postQueueServiceApproval } from "@/lib/queue/approval";
 import { cleanupServedQueue } from "@/lib/queue/served-cleanup";
 import { createClient } from "@/lib/supabase/client";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { useApp } from "@/lib/useApp";
 import type {
   QueueServiceRequestsRow,
@@ -104,11 +105,12 @@ export default function QueueServiceApprovalListener() {
       );
       setError(null);
     } catch (loadError) {
-      console.error("Could not load queue service approval requests:", loadError);
       setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Could not load the service approval request.",
+        getFriendlyErrorMessage(
+          loadError,
+          "Could not load the service approval request. Please try again.",
+          "QueueServiceApprovalLoad",
+        ),
       );
     }
   }, [supabase, userId]);
@@ -224,11 +226,12 @@ export default function QueueServiceApprovalListener() {
         1_500,
       );
     } catch (responseError) {
-      console.error("Could not respond to queue service request:", responseError);
       setError(
-        responseError instanceof Error
-          ? responseError.message
-          : "Your response could not be sent. Please try again.",
+        getFriendlyErrorMessage(
+          responseError,
+          "Your response could not be sent. Please try again.",
+          "QueueServiceApprovalRespond",
+        ),
       );
     } finally {
       setResponding(false);

@@ -22,12 +22,13 @@ import {
   LoaderCircle,
   LogIn,
   MessageCircle,
-  RefreshCw,
   Store,
   Ticket,
   Users,
   X,
 } from "lucide-react";
+import { getFriendlyErrorMessage } from "@/lib/errors";
+import { ErrorBanner } from "@/components/ui/ErrorState";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCustomerQueueRecords, type CustomerQueueRecord } from "@/lib/customer/queue-records";
 
@@ -205,11 +206,12 @@ export default function CustomerQueueRecords({
       setSignedIn(true);
       setRecords(nextRecords);
     } catch (loadError) {
-      console.error("Could not load customer queue records:", loadError);
       setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Your queue records could not be loaded.",
+        getFriendlyErrorMessage(
+          loadError,
+          "Your queue records could not be loaded. Please try again in a moment.",
+          "CustomerQueueRecords",
+        ),
       );
     } finally {
       setLoading(false);
@@ -483,26 +485,16 @@ export default function CustomerQueueRecords({
       )}
 
       {error && !loading && (
-        <section
-          role="alert"
-          className="mt-5 flex items-start gap-3 rounded-3xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
-        >
-          <AlertCircle size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="break-words">{error}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setLoading(true);
-                void loadRecords();
-              }}
-              className={`${focusClass} mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-4 font-semibold text-white hover:bg-red-700`}
-            >
-              <RefreshCw size={15} aria-hidden="true" />
-              Try again
-            </button>
-          </div>
-        </section>
+        <ErrorBanner
+          className="mt-5 rounded-3xl p-5"
+          message={error}
+          signOutLabel="Sign out & log in again"
+          onRetry={() => {
+            setLoading(true);
+            void loadRecords();
+          }}
+          retryLabel="Try again"
+        />
       )}
 
       {cancelSuccess && mode === "active" && (

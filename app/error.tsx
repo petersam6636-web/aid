@@ -18,6 +18,7 @@ export default function AppError({
 
   return (
     <ErrorState
+      error={error}
       showBrand
       title="We hit a snag"
       description="Something didn't load properly on our side. Please try again, or head back to the home page."

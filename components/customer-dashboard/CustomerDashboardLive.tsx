@@ -27,6 +27,7 @@ import type {
 import CustomerDashboard from "./CustomerDashboard";
 import { formatQueueCustomers } from "@/lib/queue/format-customers";
 import LoadingState from "@/components/ui/LoadingState";
+import { ErrorState } from "@/components/ui/ErrorState";
 
 type DashboardData = Omit<
   CustomerDashboardProps,
@@ -1115,28 +1116,22 @@ export default function CustomerDashboardLive() {
 
   if (error && !dashboard) {
     return (
-      <main className="flex min-h-[70vh] flex-col items-center justify-center px-4 text-center">
-        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-          We couldn’t load your dashboard
-        </h1>
-        <p className="mt-2 max-w-lg text-sm text-rose-600 dark:text-rose-400">
-          {error}
-        </p>
-        <button
-          type="button"
-          onClick={async () => {
-            setLoading(true);
-            setError(null);
-            if (isBusinessDashboard) {
-              await loadProject(true);
-            }
-            setAttempt((value) => value + 1);
-          }}
-          className="mt-5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-        >
-          Try again
-        </button>
-      </main>
+      <ErrorState
+        compact
+        title="We couldn’t load your dashboard"
+        description={error}
+        onRetry={async () => {
+          setLoading(true);
+          setError(null);
+          if (isBusinessDashboard) {
+            await loadProject(true);
+          }
+          setAttempt((value) => value + 1);
+        }}
+        retryLabel="Try again"
+        homeHref="/home"
+        homeLabel="Go to home"
+      />
     );
   }
 

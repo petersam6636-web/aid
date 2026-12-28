@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import {
-  Inbox,
   ListChecks,
+  MessageCircle,
   Settings,
   TrendingUp,
   Wrench,
@@ -38,7 +38,7 @@ const businessQuickRoutes: SearchQuickRoute[] = [
     label: "Inbox",
     href: "/user/inbox",
     description: "Chat with your customers and announcements",
-    icon: Inbox,
+    icon: MessageCircle,
     keywords: ["chat", "messages", "customers", "unread", "notifications"],
   },
   {

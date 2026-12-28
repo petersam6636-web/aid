@@ -30,6 +30,12 @@ import {
   type QueuePersonInput,
   type QueueServiceInput,
 } from "@/lib/queue/format-customers";
+import {
+  getAppErrorDetails,
+  isSessionError,
+  type AppErrorDetails,
+} from "@/lib/errors";
+import { ErrorBanner } from "@/components/ui/ErrorState";
 
 const rankStyles = [
   "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
@@ -98,7 +104,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
   const [customers, setCustomers] = useState<QueueCustomerPreview[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppErrorDetails | null>(null);
   const [live, setLive] = useState(false);
 
   // Lock state loaded from localStorage
@@ -148,7 +154,13 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
       const normalizedProjectId = projectId.trim();
       if (!normalizedProjectId) {
         setCustomers([]);
-        setError("Missing business ID for this queue display.");
+        setError({
+          kind: "not_found",
+          title: "Queue link unavailable",
+          message:
+            "This queue display link is missing business details. Please go back and open Share Queue again.",
+          isSessionError: false,
+        });
         setLoading(false);
         return;
       }
@@ -181,6 +193,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
         if (requestId !== requestIdRef.current) return;
         if (queuesRes.error) throw queuesRes.error;
         if (servicesRes.error) {
+          if (isSessionError(servicesRes.error)) throw servicesRes.error;
           console.warn(
             "Could not load service names for shared queue board:",
             servicesRes.error,
@@ -214,6 +227,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
 
         if (requestId !== requestIdRef.current) return;
         if (rolesRes.error) {
+          if (isSessionError(rolesRes.error)) throw rolesRes.error;
           console.warn(
             "Could not load customer profile details for shared queue board:",
             rolesRes.error,
@@ -230,13 +244,13 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
         setError(null);
       } catch (loadError) {
         if (requestId !== requestIdRef.current) return;
-        console.error("Could not load shared queue board:", loadError);
-        if (!silent) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Could not load the queue display right now.",
-          );
+        const details = getAppErrorDetails(
+          loadError,
+          "We couldn't load the queue display right now. Please try again in a moment.",
+          "ShareQueueBoard",
+        );
+        if (!silent || details.isSessionError) {
+          setError(details);
         }
       } finally {
         if (requestId === requestIdRef.current) {
@@ -308,15 +322,16 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
       scheduleRefresh(40);
     };
 
+    const normalizedProjectId = projectId.trim();
     const channel = supabase
-      .channel(`share-queue-board:${projectId}`)
+      .channel(`share-queue-board:${normalizedProjectId || "empty"}`)
       .on(
         "postgres_changes",
         {
           event: "INSERT",
           schema: "public",
           table: "service_queues",
-          filter: `project_id=eq.${projectId}`,
+          filter: `project_id=eq.${normalizedProjectId}`,
         },
         handleQueueChange,
       )
@@ -326,7 +341,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
           event: "UPDATE",
           schema: "public",
           table: "service_queues",
-          filter: `project_id=eq.${projectId}`,
+          filter: `project_id=eq.${normalizedProjectId}`,
         },
         handleQueueChange,
       )
@@ -345,7 +360,7 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
           event: "*",
           schema: "public",
           table: "services",
-          filter: `project_id=eq.${projectId}`,
+          filter: `project_id=eq.${normalizedProjectId}`,
         },
         () => scheduleRefresh(80),
       )
@@ -508,9 +523,14 @@ export default function ShareQueueBoard({ projectId }: { projectId: string }) {
               ))}
             </div>
           ) : error ? (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-5 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
-              Could not load the queue: {error}
-            </div>
+            <ErrorBanner
+              title={error.title}
+              message={error.message}
+              showSignOut={error.isSessionError}
+              signOutLabel="Sign out & log in again"
+              onRetry={() => void loadBoardData(false)}
+              retryLabel="Try again"
+            />
           ) : customers.length === 0 ? (
             <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 text-center dark:border-slate-700">
               <Users size={28} className="text-slate-400" />

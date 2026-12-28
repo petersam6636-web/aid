@@ -3,12 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { History, Home, Inbox, ListChecks, Settings } from "lucide-react";
+import {
+  History,
+  Home,
+  ListChecks,
+  MessageCircle,
+  Settings,
+} from "lucide-react";
 
 const navigationItems = [
   { name: "Home", href: "/home", icon: Home },
   { name: "Queue", href: "/queue", icon: ListChecks },
-  { name: "Inbox", href: "/indox", icon: Inbox },
+  { name: "Inbox", href: "/indox", icon: MessageCircle },
   { name: "History", href: "/history", icon: History },
   { name: "Settings", href: "/settings", icon: Settings },
 ];

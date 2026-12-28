@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Check, LoaderCircle, ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { postQueueServiceApproval } from "@/lib/queue/approval";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 
 export default function QRCodeServeForm({
   projectId,
@@ -55,12 +56,13 @@ export default function QRCodeServeForm({
       setServed(true);
       window.setTimeout(() => router.replace("/home"), 1_600);
     } catch (serveError) {
-      console.error("Could not verify and serve the customer:", serveError);
       setConfirmationOpen(false);
       setError(
-        serveError instanceof Error
-          ? serveError.message
-          : "The customer could not be verified and served.",
+        getFriendlyErrorMessage(
+          serveError,
+          "The customer could not be verified and served. Please check the details and try again.",
+          "QRCodeServeForm",
+        ),
       );
     } finally {
       setBusy(false);

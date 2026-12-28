@@ -18,6 +18,7 @@ export default function UserWorkspaceError({
 
   return (
     <ErrorState
+      error={error}
       compact
       title="Unable to load your workspace"
       description="We ran into an unexpected problem loading this section. Please try again in a moment."

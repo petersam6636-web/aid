@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Inbox,
   ListChecks,
+  MessageCircle,
   Settings,
   TrendingUp,
   Wrench,
@@ -16,7 +16,7 @@ const navigationItems = [
   { name: "Queue", href: "/user/queue", icon: ListChecks },
   { name: "Sales", href: "/user/sales", icon: TrendingUp },
   { name: "Services", href: "/user/service", icon: Wrench },
-  { name: "Inbox", href: "/user/inbox", icon: Inbox },
+  { name: "Inbox", href: "/user/inbox", icon: MessageCircle },
   { name: "Settings", href: "/user/settings", icon: Settings },
 ];
 
@@ -158,7 +158,7 @@ export default function UserNavigation() {
             )}
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-white">
-                <Inbox size={16} aria-hidden="true" />
+                <MessageCircle size={16} aria-hidden="true" />
                 <span className="truncate">Unread inbox</span>
               </div>
               {inbox.data.unreadCount > 0 && (
