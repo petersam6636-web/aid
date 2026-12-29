@@ -1039,12 +1039,12 @@ export default function BuzaidAiAssistant() {
             <div
               className={
                 isSending
-                  ? "buzaid-ai-input-glow transition-shadow duration-300"
-                  : "rounded-[1.08rem] p-[2px]"
+                  ? "buzaid-ai-input-glow transition-all duration-300"
+                  : "rounded-[1.125rem] p-[2px] transition-all duration-300"
               }
             >
               <div
-                className={`flex items-end gap-2 rounded-2xl p-1.5 pl-3.5 transition ${
+                className={`flex items-end gap-2 rounded-[1rem] p-1.5 pl-3.5 transition ${
                   isSending
                     ? "bg-white dark:bg-[#0B1220]"
                     : "border border-slate-200 bg-slate-50/80 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]"
