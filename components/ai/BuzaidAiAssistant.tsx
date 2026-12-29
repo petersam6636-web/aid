@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -12,6 +13,7 @@ import {
 } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   Check,
@@ -209,7 +211,15 @@ function PendingActionCard({
 }
 
 export default function BuzaidAiAssistant() {
+  const router = useRouter();
   const { project, loadProject } = useUserWorkspace();
+  const handleBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.push("/user/queue");
+  }, [router]);
   const [settings, setSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
   const [status, setStatus] = useState<AiStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -651,40 +661,81 @@ export default function BuzaidAiAssistant() {
 
   if (project.status === "idle" || project.status === "loading") {
     return (
-      <LoadingState
-        variant="section"
-        label="Loading BuzAid AI"
-        description="Connecting to your business workspace…"
-        className="min-h-[65vh]"
-      />
+      <main className="flex min-h-dvh flex-col bg-slate-50 dark:bg-[#0B1220]">
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Go back"
+            className="shrink-0 rounded-full p-2 text-slate-600 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-[#253247]"
+          >
+            <ArrowLeft size={21} aria-hidden="true" />
+          </button>
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            BuzAid AI
+          </span>
+        </header>
+        <LoadingState
+          variant="section"
+          label="Loading BuzAid AI"
+          description="Connecting to your business workspace…"
+          className="flex-1"
+        />
+      </main>
     );
   }
 
   if (project.status === "error" || !project.data) {
     return (
-      <ErrorState
-        compact
-        title="We couldn't open BuzAid AI"
-        description={
-          project.error ??
-          "Your business profile isn't available right now. Please try again."
-        }
-        onRetry={() => void loadProject(true)}
-        retryLabel="Try again"
-        homeHref="/user"
-        homeLabel="Dashboard"
-      />
+      <main className="flex min-h-dvh flex-col bg-slate-50 dark:bg-[#0B1220]">
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Go back"
+            className="shrink-0 rounded-full p-2 text-slate-600 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-[#253247]"
+          >
+            <ArrowLeft size={21} aria-hidden="true" />
+          </button>
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            BuzAid AI
+          </span>
+        </header>
+        <div className="flex flex-1 items-center justify-center p-4">
+          <ErrorState
+            compact
+            title="We couldn't open BuzAid AI"
+            description={
+              project.error ??
+              "Your business profile isn't available right now. Please try again."
+            }
+            onRetry={() => void loadProject(true)}
+            retryLabel="Try again"
+            homeHref="/user"
+            homeLabel="Dashboard"
+          />
+        </div>
+      </main>
     );
   }
 
   const aiUnconfigured = !statusLoading && status !== null && !status.configured;
 
   return (
-    <main className="mx-auto flex h-[calc(100dvh-132px)] min-h-[540px] max-w-5xl flex-col py-3 sm:py-5 lg:h-[calc(100dvh-100px)]">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] sm:rounded-3xl">
+    <main className="flex h-dvh w-full flex-col bg-slate-50 dark:bg-[#0B1220] lg:items-center lg:justify-center lg:p-4">
+      <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white dark:bg-[#111C2E] lg:max-w-5xl lg:rounded-3xl lg:border lg:border-slate-200/80 lg:shadow-sm lg:dark:border-[#253247]">
         {/* Top Bar */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 dark:border-[#253247] sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={handleBack}
+              aria-label="Go back"
+              title="Go back"
+              className="shrink-0 rounded-full p-2 text-slate-600 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-[#253247]"
+            >
+              <ArrowLeft size={21} aria-hidden="true" />
+            </button>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-600/20">
               <Sparkles size={19} aria-hidden="true" />
             </span>
@@ -980,7 +1031,7 @@ export default function BuzaidAiAssistant() {
         </div>
 
         {/* Composer */}
-        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 py-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5">
+        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5 lg:pb-3">
           <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
             <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-1.5 pl-3.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]">
               <textarea

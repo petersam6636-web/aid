@@ -7,7 +7,6 @@ import {
   ListChecks,
   MessageCircle,
   Settings,
-  Sparkles,
   TrendingUp,
   Wrench,
 } from "lucide-react";
@@ -17,7 +16,6 @@ const navigationItems = [
   { name: "Queue", href: "/user/queue", icon: ListChecks },
   { name: "Sales", href: "/user/sales", icon: TrendingUp },
   { name: "Services", href: "/user/service", icon: Wrench },
-  { name: "AI", href: "/user/ai", icon: Sparkles },
   { name: "Inbox", href: "/user/inbox", icon: MessageCircle },
   { name: "Settings", href: "/user/settings", icon: Settings },
 ];
@@ -224,13 +222,13 @@ export default function UserNavigation() {
       >
         <nav
           aria-label="Business navigation"
-          className="pointer-events-auto relative isolate grid h-[74px] w-full max-w-[460px] grid-cols-6 overflow-hidden rounded-[30px] border border-white/80 bg-white/80 p-1.5 shadow-[0_8px_24px_rgba(30,64,175,0.10),inset_0_1px_1px_rgba(255,255,255,0.95)] backdrop-blur-[16px] backdrop-saturate-[150%] dark:border-white/10 dark:bg-[#101B2D]/85 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)]"
+          className="pointer-events-auto relative isolate grid h-[74px] w-full max-w-[420px] grid-cols-5 overflow-hidden rounded-[30px] border border-white/80 bg-white/80 p-1.5 shadow-[0_8px_24px_rgba(30,64,175,0.10),inset_0_1px_1px_rgba(255,255,255,0.95)] backdrop-blur-[16px] backdrop-saturate-[150%] dark:border-white/10 dark:bg-[#101B2D]/85 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)]"
         >
           <div className="pointer-events-none absolute inset-x-5 top-0 h-7 rounded-full bg-gradient-to-b from-white/90 via-white/30 to-transparent blur-[5px] dark:from-white/20 dark:via-white/5" />
           <div className="pointer-events-none absolute left-8 right-8 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent dark:via-white/30" />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-[6px] top-[6px] z-20 h-[60px] w-[calc((100%-12px)/6)] transition-transform duration-300 ease-out motion-reduce:transition-none"
+            className="pointer-events-none absolute left-[6px] top-[6px] z-20 h-[60px] w-[calc((100%-12px)/5)] transition-transform duration-300 ease-out motion-reduce:transition-none"
             style={{ transform: `translateX(${activeIndex * 100}%)` }}
           >
             <div className="relative flex h-full w-full flex-col items-center justify-center gap-1 overflow-hidden rounded-[23px] border border-white/90 bg-gradient-to-b from-white/95 via-[#EFF6FF]/90 to-[#DBEAFE]/75 text-blue-700 shadow-[0_5px_18px_rgba(37,99,235,0.13),inset_0_1px_2px_white] dark:border-white/15 dark:from-[#355071]/90 dark:via-[#1C3552]/90 dark:to-[#14243A]/95 dark:text-blue-200 dark:shadow-[0_5px_20px_rgba(0,0,0,0.3),inset_0_1px_2px_rgba(255,255,255,0.15)]">

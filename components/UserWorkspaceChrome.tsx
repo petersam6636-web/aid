@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ListChecks,
@@ -71,7 +72,7 @@ export default function UserWorkspaceChrome({
 }) {
   const pathname = usePathname();
 
-  if (pathname === "/user/inbox") {
+  if (pathname === "/user/inbox" || pathname === "/user/ai" || pathname.startsWith("/user/ai/")) {
     return <>{children}</>;
   }
 
@@ -94,6 +95,16 @@ export default function UserWorkspaceChrome({
           {children}
         </div>
       </div>
+
+      <Link
+        href="/user/ai"
+        prefetch
+        aria-label="Open BuzAid AI"
+        title="BuzAid AI"
+        className="fixed bottom-[calc(102px+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-blue-600 text-white shadow-[0_10px_28px_rgba(37,99,235,0.40)] transition duration-150 hover:scale-105 hover:bg-blue-700 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:border-blue-300/20 dark:bg-blue-600 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)] lg:bottom-6 lg:right-6"
+      >
+        <Sparkles size={24} strokeWidth={2} aria-hidden="true" />
+      </Link>
     </div>
   );
 }
