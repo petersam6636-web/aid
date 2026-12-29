@@ -725,3 +725,685 @@ export function summarizeBusinessProfile(
     createdAt: project.created_at,
   };
 }
+
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+function getWeekdayName(timestamp: string | null | undefined): string | null {
+  if (!timestamp) return null;
+  const dt = new Date(timestamp);
+  if (Number.isNaN(dt.getTime())) return null;
+  return WEEKDAY_NAMES[dt.getUTCDay()];
+}
+
+function getHourLabel(timestamp: string | null | undefined): string | null {
+  if (!timestamp) return null;
+  const dt = new Date(timestamp);
+  if (Number.isNaN(dt.getTime())) return null;
+  const hour = dt.getUTCHours();
+  return `${pad2(hour)}:00 GMT`;
+}
+
+/**
+ * Resolves the natural comparison period immediately preceding a primary period.
+ */
+export function resolveComparisonRange(
+  primary: DateRange,
+  now = new Date(),
+): DateRange {
+  switch (primary.period) {
+    case "today":
+      return resolveDateRange({ period: "yesterday", now });
+    case "this_week":
+      return resolveDateRange({ period: "last_week", now });
+    case "this_month":
+      return resolveDateRange({ period: "last_month", now });
+    case "last_7_days": {
+      const startKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -7)
+        : null;
+      const endKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -1)
+        : null;
+      if (startKey && endKey) {
+        return resolveDateRange({ startDate: startKey, endDate: endKey, now });
+      }
+      return resolveDateRange({ period: "last_week", now });
+    }
+    case "last_30_days": {
+      const startKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -30)
+        : null;
+      const endKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -1)
+        : null;
+      if (startKey && endKey) {
+        return resolveDateRange({ startDate: startKey, endDate: endKey, now });
+      }
+      return resolveDateRange({ period: "last_month", now });
+    }
+    case "yesterday": {
+      const prev = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -1)
+        : null;
+      return prev
+        ? resolveDateRange({ startDate: prev, endDate: prev, now })
+        : resolveDateRange({ period: "last_week", now });
+    }
+    case "last_week": {
+      const startKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -7)
+        : null;
+      const endKey = primary.startDateKey
+        ? addUtcDays(primary.startDateKey, -1)
+        : null;
+      return startKey && endKey
+        ? resolveDateRange({ startDate: startKey, endDate: endKey, now })
+        : resolveDateRange({ period: "last_week", now });
+    }
+    default:
+      return resolveDateRange({ period: "last_month", now });
+  }
+}
+
+export type LedgerRowForAi = Pick<
+  BusinessLedgerRow,
+  "id" | "type" | "amount" | "description" | "service_mode" | "created_at"
+>;
+
+export function analyzeBusiestPeriods(
+  ledgerRows: LedgerRowForAi[],
+  queues: QueueRowForAi[],
+  range: DateRange,
+) {
+  const byDate = new Map<
+    string,
+    { date: string; weekday: string; salesAmount: number; salesCount: number; queuesJoined: number; queuesServed: number }
+  >();
+  const byWeekday = new Map<
+    string,
+    { weekday: string; salesAmount: number; salesCount: number; queuesJoined: number; queuesServed: number }
+  >();
+  const byHour = new Map<
+    string,
+    { hour: string; salesAmount: number; salesCount: number; queuesJoined: number }
+  >();
+
+  const touchDate = (ts: string) => {
+    const key = getAccraDateKey(ts);
+    if (!key) return null;
+    const weekday = getWeekdayName(ts) ?? "Unknown";
+    const entry = byDate.get(key) ?? {
+      date: key,
+      weekday,
+      salesAmount: 0,
+      salesCount: 0,
+      queuesJoined: 0,
+      queuesServed: 0,
+    };
+    byDate.set(key, entry);
+    return entry;
+  };
+
+  const touchWeekday = (ts: string) => {
+    const weekday = getWeekdayName(ts);
+    if (!weekday) return null;
+    const entry = byWeekday.get(weekday) ?? {
+      weekday,
+      salesAmount: 0,
+      salesCount: 0,
+      queuesJoined: 0,
+      queuesServed: 0,
+    };
+    byWeekday.set(weekday, entry);
+    return entry;
+  };
+
+  const touchHour = (ts: string) => {
+    const hour = getHourLabel(ts);
+    if (!hour) return null;
+    const entry = byHour.get(hour) ?? {
+      hour,
+      salesAmount: 0,
+      salesCount: 0,
+      queuesJoined: 0,
+    };
+    byHour.set(hour, entry);
+    return entry;
+  };
+
+  for (const row of ledgerRows) {
+    if (row.type !== "sale" || !isTimestampInRange(row.created_at, range)) continue;
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount)) continue;
+
+    const d = touchDate(row.created_at);
+    if (d) {
+      d.salesAmount = roundMoney(d.salesAmount + amount);
+      d.salesCount += 1;
+    }
+    const w = touchWeekday(row.created_at);
+    if (w) {
+      w.salesAmount = roundMoney(w.salesAmount + amount);
+      w.salesCount += 1;
+    }
+    const h = touchHour(row.created_at);
+    if (h) {
+      h.salesAmount = roundMoney(h.salesAmount + amount);
+      h.salesCount += 1;
+    }
+  }
+
+  for (const q of queues) {
+    if (isTimestampInRange(q.created_at, range)) {
+      const d = touchDate(q.created_at);
+      if (d) d.queuesJoined += 1;
+      const w = touchWeekday(q.created_at);
+      if (w) w.queuesJoined += 1;
+      const h = touchHour(q.created_at);
+      if (h) h.queuesJoined += 1;
+    }
+    if (q.served && isTimestampInRange(q.served_at ?? q.created_at, range)) {
+      const d = touchDate(q.served_at ?? q.created_at);
+      if (d) d.queuesServed += 1;
+      const w = touchWeekday(q.served_at ?? q.created_at);
+      if (w) w.queuesServed += 1;
+    }
+  }
+
+  const datesByActivity = [...byDate.values()].sort(
+    (a, b) =>
+      b.salesAmount - a.salesAmount ||
+      b.queuesJoined - a.queuesJoined ||
+      b.salesCount - a.salesCount,
+  );
+  const datesByTraffic = [...byDate.values()].sort(
+    (a, b) => b.queuesJoined - a.queuesJoined || b.salesAmount - a.salesAmount,
+  );
+  const weekdaysRanked = [...byWeekday.values()].sort(
+    (a, b) =>
+      b.salesAmount - a.salesAmount ||
+      b.queuesJoined - a.queuesJoined ||
+      b.salesCount - a.salesCount,
+  );
+  const hoursRanked = [...byHour.values()].sort(
+    (a, b) =>
+      b.queuesJoined + b.salesCount - (a.queuesJoined + a.salesCount) ||
+      b.salesAmount - a.salesAmount,
+  );
+
+  return {
+    period: range.label,
+    currency: "GHS",
+    calculationNote:
+      "Ranks days and hours (GMT/UTC+0) by recorded sale amounts, sale transactions, and customer queue arrivals/served counts.",
+    totalActiveDays: byDate.size,
+    busiestDayBySales:
+      datesByActivity.length > 0 && datesByActivity[0].salesAmount > 0
+        ? datesByActivity[0]
+        : null,
+    busiestDayByQueueTraffic:
+      datesByTraffic.length > 0 && datesByTraffic[0].queuesJoined > 0
+        ? datesByTraffic[0]
+        : null,
+    topDates: datesByActivity.slice(0, 7),
+    weekdayBreakdown: weekdaysRanked,
+    peakHours: hoursRanked.slice(0, 5),
+  };
+}
+
+export function analyzeServicePerformance(
+  services: Pick<
+    ServicesRow,
+    "id" | "service_name" | "category" | "description" | "price" | "created_at"
+  >[],
+  serviceSubs: Pick<ServiceSubRow, "id" | "service_id" | "name" | "price">[],
+  queues: QueueRowForAi[],
+  ledgerRows: LedgerRowForAi[],
+  range: DateRange,
+) {
+  const subsByService = new Map<string, number>();
+  for (const sub of serviceSubs) {
+    subsByService.set(sub.service_id, (subsByService.get(sub.service_id) ?? 0) + 1);
+  }
+
+  const salesInRange = ledgerRows.filter(
+    (row) => row.type === "sale" && isTimestampInRange(row.created_at, range),
+  );
+  const queuesInRange = queues.filter((q) =>
+    isTimestampInRange(q.created_at, range),
+  );
+
+  const items = services.map((service) => {
+    const svcQueues = queuesInRange.filter((q) => q.service_id === service.id);
+    const joined = svcQueues.length;
+    const served = svcQueues.filter((q) => q.served).length;
+    const cancelled = svcQueues.filter((q) => q.cancelled).length;
+    const active = svcQueues.filter((q) => !q.served && !q.cancelled).length;
+    const completionRate =
+      joined > 0 ? roundMoney((served / joined) * 100) : null;
+    const cancellationRate =
+      joined > 0 ? roundMoney((cancelled / joined) * 100) : null;
+
+    const unitPrice =
+      service.price !== null && Number.isFinite(Number(service.price)) && Number(service.price) > 0
+        ? roundMoney(Number(service.price))
+        : null;
+    const estimatedRevenueFromServed =
+      unitPrice !== null ? roundMoney(served * unitPrice) : null;
+
+    const normalizedName = service.service_name.trim().toLowerCase();
+    let keywordMatchedSalesTotal = 0;
+    let keywordMatchedSalesCount = 0;
+    if (normalizedName.length >= 3) {
+      for (const sale of salesInRange) {
+        const desc = (sale.description ?? "").toLowerCase();
+        if (desc && desc.includes(normalizedName)) {
+          keywordMatchedSalesTotal += Number(sale.amount) || 0;
+          keywordMatchedSalesCount += 1;
+        }
+      }
+    }
+
+    return {
+      id: service.id,
+      name: service.service_name,
+      category: service.category,
+      listedPrice: unitPrice,
+      subServiceCount: subsByService.get(service.id) ?? 0,
+      queueDemand: joined,
+      servedCount: served,
+      cancelledCount: cancelled,
+      activeCount: active,
+      completionRatePercent: completionRate,
+      cancellationRatePercent: cancellationRate,
+      estimatedRevenueFromServed,
+      keywordMatchedSalesTotal:
+        keywordMatchedSalesCount > 0 ? roundMoney(keywordMatchedSalesTotal) : null,
+      keywordMatchedSalesCount,
+    };
+  });
+
+  const rankedByDemand = [...items].sort(
+    (a, b) =>
+      b.queueDemand - a.queueDemand ||
+      b.servedCount - a.servedCount ||
+      (b.estimatedRevenueFromServed ?? 0) - (a.estimatedRevenueFromServed ?? 0),
+  );
+  const rankedByEstimatedRevenue = [...items].sort(
+    (a, b) =>
+      (b.estimatedRevenueFromServed ?? -1) - (a.estimatedRevenueFromServed ?? -1) ||
+      (b.keywordMatchedSalesTotal ?? -1) - (a.keywordMatchedSalesTotal ?? -1) ||
+      b.servedCount - a.servedCount,
+  );
+
+  return {
+    period: range.label,
+    currency: "GHS",
+    totalServices: services.length,
+    totalSalesInPeriod: roundMoney(
+      salesInRange.reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    ),
+    dataLimitationNote:
+      "Important: BuzAid sales ledger records are not directly linked to services. Estimated revenue uses (served queue count × listed service price), and keyword-matched sales only check if a sale description mentions the service name. Both are estimates — not exact accounting attribution.",
+    mostDemandedService:
+      rankedByDemand.length > 0 && rankedByDemand[0].queueDemand > 0
+        ? rankedByDemand[0].name
+        : null,
+    highestEstimatedRevenueService:
+      rankedByEstimatedRevenue.length > 0 &&
+      (rankedByEstimatedRevenue[0].estimatedRevenueFromServed ?? 0) > 0
+        ? rankedByEstimatedRevenue[0].name
+        : null,
+    services: rankedByDemand.slice(0, 20),
+    servicesTruncated: rankedByDemand.length > 20,
+  };
+}
+
+export function analyzeBusinessInsights(
+  ledgerRows: LedgerRowForAi[],
+  debts: DebtRowForAi[],
+  payments: Pick<DebtPaymentsRow, "id" | "debt_id" | "amount" | "payment_method" | "note" | "created_at">[],
+  queues: QueueRowForAi[],
+  services: Pick<
+    ServicesRow,
+    "id" | "service_name" | "category" | "description" | "price" | "created_at"
+  >[],
+  range: DateRange,
+  previousRange: DateRange,
+  now = new Date(),
+) {
+  const financeComparison = compareLedgerPeriods(ledgerRows, range, previousRange);
+  const currentQueues = summarizeQueues(queues, services, range, {
+    includeWaitingList: false,
+  });
+  const previousQueues = summarizeQueues(queues, services, previousRange, {
+    includeWaitingList: false,
+  });
+  const debtSummary = summarizeDebts(debts, payments, {
+    statusFilter: "outstanding",
+    limit: 5,
+    now,
+  });
+  const busiest = analyzeBusiestPeriods(ledgerRows, queues, range);
+  const servicePerf = analyzeServicePerformance(
+    services,
+    [],
+    queues,
+    ledgerRows,
+    range,
+  );
+
+  const servedDelta =
+    currentQueues.periodActivity.servedCount -
+    previousQueues.periodActivity.servedCount;
+  const joinedDelta =
+    currentQueues.periodActivity.joinedCount -
+    previousQueues.periodActivity.joinedCount;
+  const cancellationRate =
+    currentQueues.periodActivity.joinedCount > 0
+      ? roundMoney(
+          (currentQueues.periodActivity.cancelledCount /
+            currentQueues.periodActivity.joinedCount) *
+            100,
+        )
+      : null;
+
+  const debtToRevenueRatioPercent =
+    financeComparison.current.revenue > 0
+      ? roundMoney(
+          (debtSummary.summary.totalOutstandingBalance /
+            financeComparison.current.revenue) *
+            100,
+        )
+      : null;
+  const debtCollectionRatePercent =
+    debtSummary.summary.totalOriginalAmount > 0
+      ? roundMoney(
+          (debtSummary.summary.totalPaidOnDebts /
+            debtSummary.summary.totalOriginalAmount) *
+            100,
+        )
+      : null;
+
+  const observedFacts: string[] = [];
+  const attentionAreas: string[] = [];
+
+  if (financeComparison.comparison.salesPercentChange !== null) {
+    const dir = financeComparison.comparison.salesDelta >= 0 ? "up" : "down";
+    observedFacts.push(
+      `Sales are ${dir} ${Math.abs(financeComparison.comparison.salesPercentChange)}% (${formatGhs(Math.abs(financeComparison.comparison.salesDelta))}) compared to the previous period.`,
+    );
+  }
+  if (busiest.busiestDayBySales) {
+    observedFacts.push(
+      `Highest sales day was ${busiest.busiestDayBySales.weekday} (${busiest.busiestDayBySales.date}) with ${formatGhs(busiest.busiestDayBySales.salesAmount)} across ${busiest.busiestDayBySales.salesCount} sale(s).`,
+    );
+  }
+  if (servicePerf.mostDemandedService) {
+    observedFacts.push(
+      `Most requested service in queues was ${servicePerf.mostDemandedService}.`,
+    );
+  }
+  if (servedDelta !== 0) {
+    observedFacts.push(
+      `Customers served changed by ${servedDelta > 0 ? `+${servedDelta}` : servedDelta} vs previous period.`,
+    );
+  }
+
+  if (debtSummary.summary.overdueCount > 0) {
+    attentionAreas.push(
+      `${debtSummary.summary.overdueCount} customer debt record(s) are past their due date.`,
+    );
+  }
+  if (
+    debtToRevenueRatioPercent !== null &&
+    debtToRevenueRatioPercent >= 40
+  ) {
+    attentionAreas.push(
+      `Outstanding debts (${formatGhs(debtSummary.summary.totalOutstandingBalance)}) represent ${debtToRevenueRatioPercent}% of recorded revenue for this period.`,
+    );
+  }
+  if (
+    financeComparison.current.totalExpenses >
+      financeComparison.current.revenue &&
+    financeComparison.current.totalExpenses > 0
+  ) {
+    attentionAreas.push(
+      `Recorded expenses (${formatGhs(financeComparison.current.totalExpenses)}) exceeded revenue (${formatGhs(financeComparison.current.revenue)}) in this period.`,
+    );
+  }
+  if (cancellationRate !== null && cancellationRate >= 25) {
+    attentionAreas.push(
+      `Queue cancellation rate is ${cancellationRate}% (${currentQueues.periodActivity.cancelledCount} of ${currentQueues.periodActivity.joinedCount} joined).`,
+    );
+  }
+
+  return {
+    period: range.label,
+    comparisonPeriod: previousRange.label,
+    currency: "GHS",
+    finance: financeComparison,
+    queues: {
+      live: currentQueues.liveQueue,
+      currentPeriod: currentQueues.periodActivity,
+      previousPeriod: previousQueues.periodActivity,
+      joinedDelta,
+      servedDelta,
+      cancellationRatePercent: cancellationRate,
+    },
+    debts: {
+      ...debtSummary.summary,
+      debtToRevenueRatioPercent,
+      debtCollectionRatePercent,
+      topDebtors: debtSummary.records.slice(0, 5),
+    },
+    busiestDayBySales: busiest.busiestDayBySales,
+    busiestDayByQueueTraffic: busiest.busiestDayByQueueTraffic,
+    topServices: servicePerf.services.slice(0, 5),
+    observedFacts,
+    attentionAreas,
+    calculationNotes: [
+      "Revenue = sales + other income.",
+      "Net cash = sales + other income − recorded expenses (does not include unrecorded unit/stock costs).",
+      "Exact per-service sales are unavailable because sales records are not directly linked to services; service revenue values are estimates from served queues × listed prices.",
+    ],
+  };
+}
+
+export function groupLedgerByDimension(
+  ledgerRows: LedgerRowForAi[],
+  range: DateRange,
+  groupBy: "day" | "weekday" | "hour" | "type" | "service_mode",
+  options?: { entryType?: string | null; searchText?: string | null; limit?: number },
+) {
+  const limit = Math.min(Math.max(options?.limit ?? 15, 1), 31);
+  const search = options?.searchText?.trim().toLowerCase() ?? "";
+
+  const filtered = ledgerRows.filter((row) => {
+    if (!isTimestampInRange(row.created_at, range)) return false;
+    if (options?.entryType && row.type !== options.entryType) return false;
+    if (search && !(row.description ?? "").toLowerCase().includes(search)) return false;
+    return true;
+  });
+
+  const groups = new Map<string, { group: string; count: number; totalAmount: number; averageAmount: number }>();
+
+  for (const row of filtered) {
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount)) continue;
+
+    let key = "Unspecified";
+    if (groupBy === "day") key = getAccraDateKey(row.created_at) ?? "Unknown";
+    else if (groupBy === "weekday") key = getWeekdayName(row.created_at) ?? "Unknown";
+    else if (groupBy === "hour") key = getHourLabel(row.created_at) ?? "Unknown";
+    else if (groupBy === "type") key = row.type;
+    else if (groupBy === "service_mode") key = row.service_mode?.trim() || "Unspecified";
+
+    const current = groups.get(key) ?? {
+      group: key,
+      count: 0,
+      totalAmount: 0,
+      averageAmount: 0,
+    };
+    current.count += 1;
+    current.totalAmount = roundMoney(current.totalAmount + amount);
+    current.averageAmount = roundMoney(current.totalAmount / current.count);
+    groups.set(key, current);
+  }
+
+  const rows = [...groups.values()].sort((a, b) =>
+    groupBy === "day"
+      ? b.group.localeCompare(a.group)
+      : b.totalAmount - a.totalAmount,
+  );
+
+  return {
+    period: range.label,
+    currency: "GHS",
+    groupBy,
+    filters: {
+      entryType: options?.entryType ?? "all",
+      searchText: options?.searchText ?? null,
+    },
+    matchingRecords: filtered.length,
+    grandTotal: roundMoney(
+      filtered.reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    ),
+    groups: rows.slice(0, limit),
+    groupsTruncated: rows.length > limit,
+  };
+}
+
+export function groupQueuesByDimension(
+  queues: QueueRowForAi[],
+  services: Pick<ServicesRow, "id" | "service_name">[],
+  range: DateRange,
+  groupBy: "day" | "weekday" | "hour" | "service" | "status" | "mode",
+  options?: { limit?: number },
+) {
+  const limit = Math.min(Math.max(options?.limit ?? 15, 1), 31);
+  const serviceById = new Map(services.map((s) => [s.id, s.service_name]));
+  const filtered = queues.filter((q) => isTimestampInRange(q.created_at, range));
+
+  const groups = new Map<
+    string,
+    { group: string; joined: number; served: number; cancelled: number; active: number }
+  >();
+
+  for (const q of filtered) {
+    let key = "Unspecified";
+    if (groupBy === "day") key = getAccraDateKey(q.created_at) ?? "Unknown";
+    else if (groupBy === "weekday") key = getWeekdayName(q.created_at) ?? "Unknown";
+    else if (groupBy === "hour") key = getHourLabel(q.created_at) ?? "Unknown";
+    else if (groupBy === "service") key = serviceById.get(q.service_id) ?? "Unknown service";
+    else if (groupBy === "mode") key = q.userMode;
+    else if (groupBy === "status") {
+      key = q.served
+        ? "served"
+        : q.cancelled
+          ? "cancelled"
+          : q.called_at
+            ? "called"
+            : "waiting";
+    }
+
+    const current = groups.get(key) ?? {
+      group: key,
+      joined: 0,
+      served: 0,
+      cancelled: 0,
+      active: 0,
+    };
+    current.joined += 1;
+    if (q.served) current.served += 1;
+    else if (q.cancelled) current.cancelled += 1;
+    else current.active += 1;
+    groups.set(key, current);
+  }
+
+  const rows = [...groups.values()].sort((a, b) =>
+    groupBy === "day" ? b.group.localeCompare(a.group) : b.joined - a.joined,
+  );
+
+  return {
+    period: range.label,
+    groupBy,
+    totalQueuesInPeriod: filtered.length,
+    groups: rows.slice(0, limit),
+    groupsTruncated: rows.length > limit,
+  };
+}
+
+export function groupDebtsByDimension(
+  debts: DebtRowForAi[],
+  payments: Pick<DebtPaymentsRow, "id" | "debt_id" | "amount" | "payment_method" | "note" | "created_at">[],
+  groupBy: "status" | "payment_method" | "overdue",
+  now = new Date(),
+) {
+  const todayKey = getAccraDateKey(now) ?? "1970-01-01";
+
+  if (groupBy === "payment_method") {
+    const byMethod = new Map<string, { group: string; count: number; totalCollected: number }>();
+    for (const p of payments) {
+      const method = p.payment_method?.trim() || "Unspecified";
+      const entry = byMethod.get(method) ?? {
+        group: method,
+        count: 0,
+        totalCollected: 0,
+      };
+      entry.count += 1;
+      entry.totalCollected = roundMoney(entry.totalCollected + (Number(p.amount) || 0));
+      byMethod.set(method, entry);
+    }
+    return {
+      currency: "GHS",
+      groupBy,
+      note: "Payment method breakdown applies to recorded debt repayments only (regular sales do not store payment method).",
+      groups: [...byMethod.values()].sort((a, b) => b.totalCollected - a.totalCollected),
+    };
+  }
+
+  const groups = new Map<string, { group: string; count: number; originalTotal: number; paidTotal: number; outstandingTotal: number }>();
+  for (const debt of debts) {
+    const balance = computeDebtBalance(debt);
+    const isOverdue = Boolean(balance > 0 && debt.due_date && debt.due_date.slice(0, 10) < todayKey);
+    const key =
+      groupBy === "overdue"
+        ? balance <= 0
+          ? "paid"
+          : isOverdue
+            ? "overdue"
+            : debt.due_date
+              ? "upcoming_due"
+              : "no_due_date"
+        : debt.status;
+
+    const entry = groups.get(key) ?? {
+      group: key,
+      count: 0,
+      originalTotal: 0,
+      paidTotal: 0,
+      outstandingTotal: 0,
+    };
+    entry.count += 1;
+    entry.originalTotal = roundMoney(entry.originalTotal + (Number(debt.amount) || 0));
+    entry.paidTotal = roundMoney(entry.paidTotal + (Number(debt.amount_paid) || 0));
+    entry.outstandingTotal = roundMoney(entry.outstandingTotal + balance);
+    groups.set(key, entry);
+  }
+
+  return {
+    currency: "GHS",
+    groupBy,
+    groups: [...groups.values()].sort((a, b) => b.outstandingTotal - a.outstandingTotal),
+  };
+}
+

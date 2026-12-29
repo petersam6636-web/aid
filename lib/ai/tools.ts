@@ -3,9 +3,16 @@ import "server-only";
 import crypto from "node:crypto";
 import type { AuthorizedBusinessContext } from "./auth";
 import {
+  analyzeBusiestPeriods,
+  analyzeBusinessInsights,
+  analyzeServicePerformance,
   compareLedgerPeriods,
   computeDebtBalance,
   formatGhs,
+  groupDebtsByDimension,
+  groupLedgerByDimension,
+  groupQueuesByDimension,
+  resolveComparisonRange,
   resolveDateRange,
   summarizeBusinessProfile,
   summarizeDebts,
@@ -14,6 +21,7 @@ import {
   summarizeServices,
   type QueueRowForAi,
 } from "./analytics";
+import { inspectDatabaseCapabilities } from "./schema-map";
 import type { AiPendingAction } from "./config";
 import {
   sanitizeUserText,
@@ -276,6 +284,109 @@ export const BUZAID_AI_TOOLS = [
             "last_7_days",
             "last_30_days",
           ],
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    name: "run_business_analytics",
+    description:
+      "Reusable read-only cross-table analytics engine. Use this whenever a question needs reasoning across tables, rankings, groupings, busiest days/hours, service performance/estimated revenue, payment method breakdown for debt repayments, debt overdue status breakdown, or executive business insights (with period comparison).",
+    parameters: {
+      type: "object",
+      properties: {
+        analysis_type: {
+          type: "string",
+          enum: [
+            "business_insights",
+            "busiest_periods",
+            "service_performance",
+            "group_ledger",
+            "group_queues",
+            "group_debts",
+          ],
+          description:
+            "Choose 'business_insights' for 'How is my business doing?' / 'What should I pay attention to?', 'busiest_periods' for busiest days/hours, 'service_performance' for best/highest-earning/most-demanded services, or group_* for flexible aggregations.",
+        },
+        period: {
+          type: "string",
+          enum: [
+            "today",
+            "yesterday",
+            "this_week",
+            "last_week",
+            "this_month",
+            "last_month",
+            "last_7_days",
+            "last_30_days",
+            "all_time",
+          ],
+          description: "Primary period in Ghana time (GMT/UTC+0). Defaults to this_month for insights/busiest/services.",
+        },
+        start_date: {
+          type: "string",
+          description: "Optional custom start date in YYYY-MM-DD format.",
+        },
+        end_date: {
+          type: "string",
+          description: "Optional custom end date in YYYY-MM-DD format.",
+        },
+        compare_period: {
+          type: "string",
+          enum: [
+            "yesterday",
+            "last_week",
+            "last_month",
+            "last_7_days",
+            "last_30_days",
+          ],
+          description: "Optional comparison period for business_insights.",
+        },
+        group_by: {
+          type: "string",
+          enum: [
+            "day",
+            "weekday",
+            "hour",
+            "type",
+            "service_mode",
+            "service",
+            "status",
+            "mode",
+            "payment_method",
+            "overdue",
+          ],
+          description: "Grouping dimension for group_ledger, group_queues, or group_debts.",
+        },
+        entry_type: {
+          type: "string",
+          enum: ["sale", "income", "expense", "capital", "debt"],
+          description: "Optional ledger entry type filter for group_ledger.",
+        },
+        search_text: {
+          type: "string",
+          description: "Optional keyword filter on transaction description for group_ledger.",
+        },
+        limit: {
+          type: "integer",
+          description: "Maximum grouped rows to return (1-31).",
+        },
+      },
+      required: ["analysis_type"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "inspect_database_capabilities",
+    description:
+      "Inspect what business data, calculation rules, relationships, and limitations exist in BuzAid. Call this when asked a novel question that may depend on missing fields (such as stock/inventory, unit costs/profit, staff metrics, exact per-service revenue, or payment methods on regular sales) or when explaining how BuzAid calculates a metric.",
+    parameters: {
+      type: "object",
+      properties: {
+        topic: {
+          type: "string",
+          description: "Optional keyword such as 'profit', 'service', 'inventory', 'debt', 'payment', or 'queue'.",
         },
       },
     },
@@ -909,6 +1020,203 @@ export async function executeBuzaidTool(
               topThree: services.services.slice(0, 3),
             },
           },
+        };
+      }
+
+      case "run_business_analytics": {
+        const analysisType = asString(args.analysis_type) ?? "business_insights";
+        const defaultPeriod =
+          analysisType === "business_insights" ||
+          analysisType === "busiest_periods" ||
+          analysisType === "service_performance"
+            ? "this_month"
+            : "this_month";
+        const range = resolveDateRange({
+          period: asString(args.period) ?? defaultPeriod,
+          startDate: asString(args.start_date),
+          endDate: asString(args.end_date),
+        });
+        const limit = asInt(args.limit, 15, 1, 31);
+
+        if (analysisType === "busiest_periods") {
+          const [ledgerRes, queueRes] = await Promise.all([
+            fetchLedgerRows(
+              ctx,
+              { startIso: range.startIso, endIso: range.endIso, entryType: "sale" },
+              cache,
+            ),
+            fetchQueuesAndServices(ctx, { includeSubServices: false }, cache),
+          ]);
+          return {
+            status: "ok",
+            output: {
+              ...analyzeBusiestPeriods(ledgerRes.rows, queueRes.queues, range),
+              datasetTruncated: ledgerRes.truncated || queueRes.queuesTruncated,
+            },
+          };
+        }
+
+        if (analysisType === "service_performance") {
+          const [ledgerRes, queueRes] = await Promise.all([
+            fetchLedgerRows(
+              ctx,
+              { startIso: range.startIso, endIso: range.endIso, entryType: "sale" },
+              cache,
+            ),
+            fetchQueuesAndServices(ctx, { includeSubServices: true }, cache),
+          ]);
+          return {
+            status: "ok",
+            output: {
+              ...analyzeServicePerformance(
+                queueRes.services,
+                queueRes.serviceSubs,
+                queueRes.queues,
+                ledgerRes.rows,
+                range,
+              ),
+              datasetTruncated: ledgerRes.truncated || queueRes.queuesTruncated,
+            },
+          };
+        }
+
+        if (analysisType === "group_ledger") {
+          const groupRaw = asString(args.group_by) ?? "day";
+          const groupBy =
+            groupRaw === "weekday" ||
+            groupRaw === "hour" ||
+            groupRaw === "type" ||
+            groupRaw === "service_mode"
+              ? groupRaw
+              : "day";
+          const entryRaw = asString(args.entry_type);
+          const entryType =
+            entryRaw === "sale" ||
+            entryRaw === "income" ||
+            entryRaw === "expense" ||
+            entryRaw === "capital" ||
+            entryRaw === "debt"
+              ? entryRaw
+              : null;
+          const ledgerRes = await fetchLedgerRows(
+            ctx,
+            {
+              startIso: range.startIso,
+              endIso: range.endIso,
+              entryType,
+            },
+            cache,
+          );
+          return {
+            status: "ok",
+            output: {
+              ...groupLedgerByDimension(ledgerRes.rows, range, groupBy, {
+                entryType,
+                searchText: asString(args.search_text),
+                limit,
+              }),
+              datasetTruncated: ledgerRes.truncated,
+            },
+          };
+        }
+
+        if (analysisType === "group_queues") {
+          const groupRaw = asString(args.group_by) ?? "day";
+          const groupBy =
+            groupRaw === "weekday" ||
+            groupRaw === "hour" ||
+            groupRaw === "service" ||
+            groupRaw === "status" ||
+            groupRaw === "mode"
+              ? groupRaw
+              : "day";
+          const queueRes = await fetchQueuesAndServices(
+            ctx,
+            { includeSubServices: false },
+            cache,
+          );
+          return {
+            status: "ok",
+            output: {
+              ...groupQueuesByDimension(
+                queueRes.queues,
+                queueRes.services,
+                range,
+                groupBy,
+                { limit },
+              ),
+              datasetTruncated: queueRes.queuesTruncated,
+            },
+          };
+        }
+
+        if (analysisType === "group_debts") {
+          const groupRaw = asString(args.group_by) ?? "status";
+          const groupBy =
+            groupRaw === "payment_method" || groupRaw === "overdue"
+              ? groupRaw
+              : "status";
+          const debtRes = await fetchDebtsAndPayments(
+            ctx,
+            { includePayments: groupBy === "payment_method" },
+            cache,
+          );
+          return {
+            status: "ok",
+            output: groupDebtsByDimension(
+              debtRes.debts,
+              debtRes.payments,
+              groupBy,
+            ),
+          };
+        }
+
+        // Default: business_insights combining finance, comparison, debts, queues, busiest days, and services
+        const compareRaw = asString(args.compare_period);
+        const previousRange = compareRaw
+          ? resolveDateRange({ period: compareRaw })
+          : resolveComparisonRange(range);
+        const earliestIso =
+          range.startIso && previousRange.startIso
+            ? range.startIso < previousRange.startIso
+              ? range.startIso
+              : previousRange.startIso
+            : null;
+        const latestIso =
+          range.endIso && previousRange.endIso
+            ? range.endIso > previousRange.endIso
+              ? range.endIso
+              : previousRange.endIso
+            : null;
+
+        const [ledgerRes, debtRes, queueRes] = await Promise.all([
+          fetchLedgerRows(ctx, { startIso: earliestIso, endIso: latestIso }, cache),
+          fetchDebtsAndPayments(ctx, { includePayments: true }, cache),
+          fetchQueuesAndServices(ctx, { includeSubServices: false }, cache),
+        ]);
+
+        return {
+          status: "ok",
+          output: {
+            business: summarizeBusinessProfile(ctx.project),
+            ...analyzeBusinessInsights(
+              ledgerRes.rows,
+              debtRes.debts,
+              debtRes.payments,
+              queueRes.queues,
+              queueRes.services,
+              range,
+              previousRange,
+            ),
+            datasetTruncated: ledgerRes.truncated || queueRes.queuesTruncated,
+          },
+        };
+      }
+
+      case "inspect_database_capabilities": {
+        return {
+          status: "ok",
+          output: inspectDatabaseCapabilities(asString(args.topic)),
         };
       }
 

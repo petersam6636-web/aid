@@ -2,6 +2,8 @@
 
 import { Fragment, type ReactNode } from "react";
 
+type TableAlign = "left" | "center" | "right";
+
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return tokens.map((token, index) => {
@@ -34,6 +36,51 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   });
 }
 
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("-") || !trimmed.includes("|")) {
+    return /^:?-{2,}:?$/.test(trimmed);
+  }
+  const cells = splitTableRow(trimmed);
+  return (
+    cells.length >= 2 &&
+    cells.every((cell) => /^:?-{2,}:?$/.test(cell))
+  );
+}
+
+function isTableHeaderStart(lines: string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false;
+  const headerLine = lines[index].trim();
+  const sepLine = lines[index + 1].trim();
+  if (!headerLine.includes("|") || !isTableSeparatorLine(sepLine)) return false;
+  const headerCells = splitTableRow(headerLine);
+  const sepCells = splitTableRow(sepLine);
+  return headerCells.length >= 2 && sepCells.length >= 2;
+}
+
+function parseAlignments(sepLine: string, columnCount: number): TableAlign[] {
+  const sepCells = splitTableRow(sepLine);
+  return Array.from({ length: columnCount }, (_, idx) => {
+    const raw = (sepCells[idx] ?? "").trim();
+    const left = raw.startsWith(":");
+    const right = raw.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
+}
+
+function alignClass(align: TableAlign): string {
+  if (align === "right") return "text-right tabular-nums";
+  if (align === "center") return "text-center";
+  return "text-left";
+}
+
 export default function SafeMarkdown({ content }: { content: string }) {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
@@ -45,6 +92,67 @@ export default function SafeMarkdown({ content }: { content: string }) {
 
     if (!line) {
       index += 1;
+      continue;
+    }
+
+    // Markdown table (Header | Header / --- | ---: / rows)
+    if (isTableHeaderStart(lines, index)) {
+      const startIndex = index;
+      const headerCells = splitTableRow(lines[index]);
+      const alignments = parseAlignments(lines[index + 1], headerCells.length);
+      index += 2;
+
+      const bodyRows: string[][] = [];
+      while (index < lines.length) {
+        const candidate = lines[index].trim();
+        if (!candidate || !candidate.includes("|")) break;
+        if (/^(#{1,3})\s+/.test(candidate)) break;
+        const cells = splitTableRow(candidate);
+        if (cells.length === 1 && !cells[0]) break;
+        bodyRows.push(
+          Array.from({ length: headerCells.length }, (_, col) => cells[col] ?? ""),
+        );
+        index += 1;
+      }
+
+      blocks.push(
+        <div
+          key={`tbl-${startIndex}`}
+          className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-[#253247] dark:bg-[#111C2E]"
+        >
+          <table className="w-full min-w-[260px] border-collapse text-xs sm:text-[13px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-100/80 dark:border-[#253247] dark:bg-[#0B1220]/80">
+                {headerCells.map((cell, colIdx) => (
+                  <th
+                    key={`th-${startIndex}-${colIdx}`}
+                    className={`whitespace-nowrap px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 ${alignClass(alignments[colIdx] ?? "left")}`}
+                  >
+                    {renderInline(cell, `th-${startIndex}-${colIdx}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-[#253247]/80">
+              {bodyRows.map((row, rowIdx) => (
+                <tr
+                  key={`tr-${startIndex}-${rowIdx}`}
+                  className="transition-colors hover:bg-blue-50/50 dark:hover:bg-[#172A46]/60"
+                >
+                  {row.map((cell, colIdx) => (
+                    <td
+                      key={`td-${startIndex}-${rowIdx}-${colIdx}`}
+                      className={`px-3 py-2 align-top text-slate-700 dark:text-slate-200 ${alignClass(alignments[colIdx] ?? "left")}`}
+                    >
+                      {renderInline(cell, `td-${startIndex}-${rowIdx}-${colIdx}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 
@@ -65,6 +173,30 @@ export default function SafeMarkdown({ content }: { content: string }) {
         </p>,
       );
       index += 1;
+      continue;
+    }
+
+    // Blockquote / Note callout
+    if (line.startsWith(">")) {
+      const quoteLines: string[] = [];
+      const startIndex = index;
+      while (index < lines.length && lines[index].trim().startsWith(">")) {
+        quoteLines.push(lines[index].trim().replace(/^>\s?/, ""));
+        index += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`bq-${startIndex}`}
+          className="my-2 rounded-r-xl border-l-3 border-blue-500 bg-blue-50/60 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:border-blue-400 dark:bg-blue-500/10 dark:text-slate-200 sm:text-[13px]"
+        >
+          {quoteLines.map((qLine, qIdx) => (
+            <Fragment key={`bql-${startIndex}-${qIdx}`}>
+              {qIdx > 0 && <br />}
+              {renderInline(qLine, `bql-${startIndex}-${qIdx}`)}
+            </Fragment>
+          ))}
+        </blockquote>,
+      );
       continue;
     }
 
@@ -132,7 +264,9 @@ export default function SafeMarkdown({ content }: { content: string }) {
     while (
       index < lines.length &&
       lines[index].trim() &&
+      !isTableHeaderStart(lines, index) &&
       !/^(#{1,3})\s+/.test(lines[index].trim()) &&
+      !lines[index].trim().startsWith(">") &&
       !/^[-*•]\s+/.test(lines[index].trim()) &&
       !/^\d+\.\s+/.test(lines[index].trim()) &&
       !/^---+$/.test(lines[index].trim())

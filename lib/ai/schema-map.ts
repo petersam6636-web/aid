@@ -1,0 +1,359 @@
+/**
+ * Reusable database understanding layer for BuzAid ai.
+ * Grounded strictly in types.d.ts and existing BuzAid queries/business rules.
+ * Never invents tables, columns, or relationships, and never exposes private fields.
+ */
+
+export type BusinessTableInfo = {
+  table: string;
+  businessLabel: string;
+  purpose: string;
+  ownerScope: string;
+  safeColumns: readonly string[];
+  excludedPrivateColumns: readonly string[];
+  relationships: readonly string[];
+  notes: readonly string[];
+};
+
+export type SchemaGapInfo = {
+  topic: string;
+  existsInDatabase: boolean;
+  canEstimateFromExistingData: boolean;
+  missingPiece: string;
+  recommendedUserAction: string;
+};
+
+export const BUZAID_FINANCIAL_RULES = [
+  "Total sales = sum of business_ledger.amount where type = 'sale' within the requested GMT/UTC+0 date range.",
+  "Other income = sum of business_ledger.amount where type = 'income' within the date range.",
+  "Total revenue = total sales + other income.",
+  "Total expenses = sum of business_ledger.amount where type = 'expense' within the date range.",
+  "Net cash (operating surplus) = total sales + other income - total expenses. Note: BuzAid does NOT track cost-of-goods-sold (COGS), unit costs, or supplier inventory costs, so never present net cash as true accounting profit without stating that limitation.",
+  "Capital = sum of business_ledger.amount where type = 'capital' (tracked separately from sales/revenue).",
+  "Debt repayments = sum of debt_payments.amount linked to this business's debts (tracked separately from sales to avoid double-counting unless recorded as income).",
+  "Outstanding debt balance = sum of business_debts.balance (falling back to amount - amount_paid, clamped at >= 0) where remaining balance > 0.",
+  "Dates use Ghana GMT (UTC+0) with no daylight saving time.",
+] as const;
+
+export const BUZAID_BUSINESS_SCHEMA: readonly BusinessTableInfo[] = [
+  {
+    table: "project",
+    businessLabel: "Business profile",
+    purpose: "Stores the owner's business name, category, location, description, and working hours.",
+    ownerScope: "project.user_id equals authenticated owner user ID.",
+    safeColumns: [
+      "id",
+      "business_name",
+      "category",
+      "description",
+      "working_hours",
+      "country",
+      "city",
+      "town",
+      "village",
+      "suburb",
+      "created_at",
+    ],
+    excludedPrivateColumns: ["latitude", "longitude"],
+    relationships: ["One-to-many with business_ledger, business_debts, services, service_queues."],
+    notes: ["Table name is singular (project), not projects."],
+  },
+  {
+    table: "business_ledger",
+    businessLabel: "Sales & financial ledger",
+    purpose: "Tracks daily sales, other income, expenses, capital injections, and debt ledger entries.",
+    ownerScope: "business_ledger.project_id equals the authenticated owner's project.id.",
+    safeColumns: ["id", "type", "amount", "description", "service_mode", "created_at"],
+    excludedPrivateColumns: ["user_id"],
+    relationships: ["Belongs to project via project_id."],
+    notes: [
+      "Allowed entry types: sale, income, expense, debt, capital.",
+      "Does NOT have a service_id foreign key, so exact per-service sales revenue cannot be joined directly from this table.",
+    ],
+  },
+  {
+    table: "business_debts",
+    businessLabel: "Customer debts",
+    purpose: "Tracks debt records owed to the business, partial repayments, due dates, and statuses.",
+    ownerScope: "business_debts.project_id equals the authenticated owner's project.id.",
+    safeColumns: [
+      "id",
+      "full_name",
+      "phone_number",
+      "amount",
+      "amount_paid",
+      "balance",
+      "description",
+      "due_date",
+      "status",
+      "created_at",
+      "paid_at",
+    ],
+    excludedPrivateColumns: ["image_url", "ghana_card_image"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "One-to-many with debt_payments via debt_payments.debt_id.",
+    ],
+    notes: [
+      "Statuses: pending, partially_paid, paid.",
+      "Creating a new debt requires attaching a mandatory debt evidence photo in Sales -> Create debt.",
+    ],
+  },
+  {
+    table: "debt_payments",
+    businessLabel: "Debt repayments",
+    purpose: "Tracks individual repayment installments applied toward business_debts records.",
+    ownerScope: "Filtered strictly to debt_id values belonging to the owner's business_debts.",
+    safeColumns: ["id", "debt_id", "amount", "payment_method", "note", "created_at"],
+    excludedPrivateColumns: [],
+    relationships: ["Belongs to business_debts via debt_id."],
+    notes: ["Often includes payment_method (e.g. Cash, Mobile Money) when provided."],
+  },
+  {
+    table: "services",
+    businessLabel: "Business services",
+    purpose: "Lists the services offered by the business with category, description, and optional listed price.",
+    ownerScope: "services.project_id equals the authenticated owner's project.id.",
+    safeColumns: ["id", "service_name", "category", "description", "price", "created_at"],
+    excludedPrivateColumns: ["image_url"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "One-to-many with service_sub via service_id.",
+      "One-to-many with service_queues via service_id.",
+    ],
+    notes: ["There is no separate products/inventory stock table yet; the Products screen manages services."],
+  },
+  {
+    table: "service_sub",
+    businessLabel: "Service options",
+    purpose: "Optional sub-service variants or packages under a service.",
+    ownerScope: "Filtered strictly to service_id values belonging to the owner's services.",
+    safeColumns: ["id", "service_id", "name", "price"],
+    excludedPrivateColumns: ["image_url"],
+    relationships: ["Belongs to services via service_id."],
+    notes: [],
+  },
+  {
+    table: "service_queues",
+    businessLabel: "Customer queues",
+    purpose: "Tracks customers waiting, called, served, or cancelled for each business service.",
+    ownerScope: "service_queues.project_id equals the authenticated owner's project.id.",
+    safeColumns: [
+      "id",
+      "name",
+      "phone_number",
+      "service_id",
+      "served",
+      "served_at",
+      "created_at",
+      "cancelled",
+      "cancelled_at",
+      "called_at",
+      "userMode",
+    ],
+    excludedPrivateColumns: ["pin_hash", "queue_code"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "Belongs to services via service_id.",
+    ],
+    notes: [
+      "Active queue entries have served = false and cancelled = false.",
+      "Called entries have called_at populated while still not served/cancelled.",
+      "userMode is 'phone' or 'phoneless'.",
+    ],
+  },
+] as const;
+
+export const BUZAID_KNOWN_SCHEMA_GAPS: readonly SchemaGapInfo[] = [
+  {
+    topic: "Exact revenue per service",
+    existsInDatabase: false,
+    canEstimateFromExistingData: true,
+    missingPiece:
+      "Sales records in the financial ledger are not directly linked to individual services.",
+    recommendedUserAction:
+      "BuzAid ai can estimate service revenue using served queue counts × listed service price and scan sale descriptions for service names (clearly marked as estimates). Linking sales to services would require adding an optional service link in a reviewed future migration.",
+  },
+  {
+    topic: "True gross or net profit (with cost of goods / unit costs)",
+    existsInDatabase: false,
+    canEstimateFromExistingData: true,
+    missingPiece:
+      "Unit costs / cost-of-goods-sold (COGS) and automatic depreciation/tax fields are not recorded.",
+    recommendedUserAction:
+      "BuzAid ai calculates net cash (sales + other income − recorded expenses) and explains that unrecorded costs are excluded.",
+  },
+  {
+    topic: "Products & inventory stock quantities",
+    existsInDatabase: false,
+    canEstimateFromExistingData: false,
+    missingPiece:
+      "There is no separate products, stock count, purchase order, or stock adjustment table yet.",
+    recommendedUserAction:
+      "Use the Services / Products screen for service listings and prices. Stock tracking requires a dedicated inventory schema migration if needed later.",
+  },
+  {
+    topic: "Creating a brand-new debt record via chat",
+    existsInDatabase: true,
+    canEstimateFromExistingData: false,
+    missingPiece:
+      "Recording a new debt requires attaching a mandatory evidence photo (and optional Ghana Card document), which chat confirmation cards do not capture.",
+    recommendedUserAction:
+      "Use Sales -> Create debt to upload the required evidence photo and register the debt securely.",
+  },
+  {
+    topic: "Customer loyalty profiles / cross-visit IDs",
+    existsInDatabase: false,
+    canEstimateFromExistingData: true,
+    missingPiece:
+      "Walk-in/phoneless queue entries and ledger sales do not share a unified customer_id ledger key.",
+    recommendedUserAction:
+      "BuzAid ai can still count queue visits and match debts by customer name or phone number where recorded, noting exact limitations.",
+  },
+  {
+    topic: "Payment method breakdown on regular sales",
+    existsInDatabase: false,
+    canEstimateFromExistingData: false,
+    missingPiece:
+      "Payment method (e.g. Cash vs Mobile Money) is stored on debt repayments, not on regular sales/ledger entries.",
+    recommendedUserAction:
+      "BuzAid ai can break down payment methods for debt repayments only, unless a payment method field is added to ledger entries later.",
+  },
+  {
+    topic: "Staff / employee performance metrics",
+    existsInDatabase: false,
+    canEstimateFromExistingData: false,
+    missingPiece:
+      "Queue serves and ledger entries are scoped to the business owner rather than individual staff members.",
+    recommendedUserAction:
+      "Add staff accounts and staff assignment fields via a reviewed migration if multi-staff tracking is needed.",
+  },
+] as const;
+
+export function inspectDatabaseCapabilities(topic?: string | null) {
+  const query = (topic ?? "").trim().toLowerCase();
+
+  const matchingTables = query
+    ? BUZAID_BUSINESS_SCHEMA.filter(
+        (entry) =>
+          entry.table.toLowerCase().includes(query) ||
+          entry.businessLabel.toLowerCase().includes(query) ||
+          entry.purpose.toLowerCase().includes(query) ||
+          entry.safeColumns.some((col) => col.toLowerCase().includes(query)),
+      )
+    : [...BUZAID_BUSINESS_SCHEMA];
+
+  const matchingGaps = query
+    ? BUZAID_KNOWN_SCHEMA_GAPS.filter(
+        (gap) =>
+          gap.topic.toLowerCase().includes(query) ||
+          gap.missingPiece.toLowerCase().includes(query) ||
+          gap.recommendedUserAction.toLowerCase().includes(query),
+      )
+    : [...BUZAID_KNOWN_SCHEMA_GAPS];
+
+  return {
+    query: query || "all",
+    calculationRules: [...BUZAID_FINANCIAL_RULES],
+    availableSources: (matchingTables.length > 0
+      ? matchingTables
+      : [...BUZAID_BUSINESS_SCHEMA]
+    ).map((entry) => ({
+      area: entry.businessLabel,
+      purpose: entry.purpose,
+      relationships: entry.relationships,
+      notes: entry.notes,
+      availableFields: entry.safeColumns,
+    })),
+    knownLimitations: matchingGaps,
+    securityBoundary:
+      "All queries are read-only for analytics, scoped automatically to the authenticated owner's business, never execute arbitrary SQL, and never expose private documents, PIN hashes, or credentials.",
+  };
+}
+
+export function buildSchemaAwarenessPromptBlock(): string {
+  return [
+    "DATABASE UNDERSTANDING & CALCULATION RULES (internal knowledge — never print raw table or column names to business owners):",
+    "- Business profile: name, category, location, description, working hours.",
+    "- Sales & financial ledger: types are sale, income (other income), expense, capital, debt. Has amount, description, service mode, and date (NO service link, NO payment method, NO unit cost/COGS).",
+    "- Customer debts: original amount, amount paid, remaining balance, due date, status (pending / partially_paid / paid), phone number, customer name. Evidence photos & Ghana Card paths are strictly private.",
+    "- Debt repayments: amount, payment method (e.g. Cash / Mobile Money), note, date linked to each customer debt.",
+    "- Services & sub-service options: name, category, description, optional listed price (no separate products/inventory stock table yet).",
+    "- Customer queues: customer name, service, phone/phoneless mode, joined/called/served/cancelled timestamps (active = not served and not cancelled).",
+    "- Exact formulas: Revenue = sales + other income. Net cash = sales + other income - expenses (NOT true accounting profit because COGS/unit costs are not recorded). Capital and debt repayments are separate from sales. Always use Ghana time (GMT/UTC+0) and GH₵ formatting.",
+  ].join("\n");
+}
+
+export type ConversationContextHint = {
+  lastPeriodHint: string | null;
+  lastTopicHint: string | null;
+};
+
+const PERIOD_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: "yesterday", regex: /\byesterday\b/i },
+  { label: "today", regex: /\btoday\b|\bthis morning\b|\bright now\b/i },
+  { label: "last week", regex: /\blast week\b|\bprevious week\b/i },
+  { label: "this week", regex: /\bthis week\b/i },
+  { label: "last month", regex: /\blast month\b|\bprevious month\b/i },
+  { label: "this month", regex: /\bthis month\b/i },
+  { label: "last 7 days", regex: /\blast\s*7\s*days\b|\bpast week\b/i },
+  { label: "last 30 days", regex: /\blast\s*30\s*days\b|\bpast month\b/i },
+  { label: "all time", regex: /\ball time\b|\bever\b|\bsince start\b/i },
+];
+
+const TOPIC_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: "sales comparison", regex: /\bcompar|versus|\bvs\b|\bmore than\b|\bless than\b/i },
+  { label: "sales/revenue", regex: /\bsales?\b|\bmoney\b|\bmade\b|\brevenue\b|\bincome\b|\bearned\b/i },
+  { label: "expenses", regex: /\bexpense|\bspent\b|\bcost/i },
+  { label: "debts/repayments", regex: /\bdebt|\bowe|\bowing\b|\brepay|\bcredit\b/i },
+  { label: "queues/customers", regex: /\bqueue|\bwaiting\b|\bserved\b|\bbusiest\b|\bcustomer/i },
+  { label: "services", regex: /\bservice|\bpopular\b|\bbest\b|\btop\b/i },
+];
+
+/**
+ * Extracts compact topic & period context from recent turns so follow-up questions
+ * ("What about last week?", "Which service contributed the most?") resolve accurately.
+ */
+export function extractConversationContext(
+  history: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
+): ConversationContextHint {
+  let lastPeriodHint: string | null = null;
+  let lastTopicHint: string | null = null;
+
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const text = history[i].content;
+    if (!lastPeriodHint) {
+      for (const pattern of PERIOD_PATTERNS) {
+        if (pattern.regex.test(text)) {
+          lastPeriodHint = pattern.label;
+          break;
+        }
+      }
+    }
+    if (!lastTopicHint) {
+      for (const pattern of TOPIC_PATTERNS) {
+        if (pattern.regex.test(text)) {
+          lastTopicHint = pattern.label;
+          break;
+        }
+      }
+    }
+    if (lastPeriodHint && lastTopicHint) break;
+  }
+
+  return { lastPeriodHint, lastTopicHint };
+}
+
+/**
+ * Determines whether a prompt benefits from deeper multi-step reasoning effort.
+ */
+export function isComplexAnalyticalQuestion(message: string): boolean {
+  const text = message.trim();
+  if (text.length >= 90) return true;
+  if (/\b(more|less|better|worse|higher|lower)\b.*\bthan\b/i.test(text)) {
+    return true;
+  }
+  return /\b(compar|versus|vs\b|why|trend|insight|busiest|attention|focus|doing|perform|most money|best service|profit|overview|summari[sz]e|analy[sz]e|calculate|missing|recommend|advice|pattern|breakdown|combine)\b/i.test(
+    text,
+  );
+}

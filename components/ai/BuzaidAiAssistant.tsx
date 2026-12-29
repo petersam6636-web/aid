@@ -375,12 +375,15 @@ export default function BuzaidAiAssistant() {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, streamingContent, statusLabel, streamingActions.length]);
 
-  // Auto-resize composer textarea
+  // Auto-resize composer textarea based on content, capping height with a scrollbar
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const maxHeight = 160;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${Math.max(nextHeight, 40)}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [input]);
 
   // Cancel any in-flight stream on unmount
@@ -1063,7 +1066,7 @@ export default function BuzaidAiAssistant() {
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
-                  className="max-h-32 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
+                  className="chat-scrollbar max-h-[160px] min-h-[40px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 pr-1 text-sm leading-5 text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
                 />
                 <button
                   type="submit"

@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  analyzeBusiestPeriods,
+  analyzeBusinessInsights,
+  analyzeServicePerformance,
   compareLedgerPeriods,
   computeDebtBalance,
   formatGhs,
   formatWorkingHours,
+  groupDebtsByDimension,
+  groupLedgerByDimension,
+  groupQueuesByDimension,
+  resolveComparisonRange,
   resolveDateRange,
   summarizeDebts,
   summarizeLedger,
@@ -229,3 +236,144 @@ test("formatWorkingHours parses ProjectWorkingHours cleanly", () => {
     sunday: "Closed",
   });
 });
+
+test("analyzeBusiestPeriods, analyzeServicePerformance, and analyzeBusinessInsights combine cross-table data", () => {
+  const services = [
+    { id: "s1", service_name: "Haircut", category: "Hair", description: null, price: 50, created_at: null },
+    { id: "s2", service_name: "Braids", category: "Hair", description: null, price: 200, created_at: null },
+  ];
+  const ledger = [
+    { id: "l1", type: "sale" as const, amount: 150, description: "Haircut fade", service_mode: "in_person", created_at: "2026-12-28T10:00:00.000Z" },
+    { id: "l2", type: "sale" as const, amount: 400, description: "Braids style", service_mode: "in_person", created_at: "2026-12-26T14:00:00.000Z" },
+    { id: "l3", type: "expense" as const, amount: 120, description: "Hair cream", service_mode: null, created_at: "2026-12-26T09:00:00.000Z" },
+    { id: "l4", type: "sale" as const, amount: 250, description: "November sale", service_mode: null, created_at: "2026-11-20T10:00:00.000Z" },
+  ];
+  const queues = [
+    {
+      id: "q1",
+      name: "Ama",
+      phone_number: null,
+      service_id: "s2",
+      served: true,
+      served_at: "2026-12-26T14:30:00.000Z",
+      created_at: "2026-12-26T14:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phone" as const,
+    },
+    {
+      id: "q2",
+      name: "Yaw",
+      phone_number: null,
+      service_id: "s1",
+      served: true,
+      served_at: "2026-12-28T10:30:00.000Z",
+      created_at: "2026-12-28T10:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phoneless" as const,
+    },
+    {
+      id: "q3",
+      name: "Esi",
+      phone_number: null,
+      service_id: "s1",
+      served: false,
+      served_at: null,
+      created_at: "2026-12-28T11:00:00.000Z",
+      cancelled: true,
+      cancelled_at: "2026-12-28T11:20:00.000Z",
+      called_at: null,
+      userMode: "phone" as const,
+    },
+  ];
+  const debts = [
+    {
+      id: "d1",
+      full_name: "Kojo",
+      phone_number: null,
+      amount: 500,
+      amount_paid: 100,
+      balance: 400,
+      description: null,
+      due_date: "2026-12-10",
+      status: "partially_paid" as const,
+      created_at: "2026-12-01T10:00:00.000Z",
+      paid_at: null,
+    },
+  ];
+  const payments = [
+    {
+      id: "p1",
+      debt_id: "d1",
+      amount: 100,
+      payment_method: "Mobile Money",
+      note: null,
+      created_at: "2026-12-05T10:00:00.000Z",
+    },
+  ];
+
+  const decRange = resolveDateRange({ period: "this_month", now: FIXED_NOW });
+  const prevRange = resolveComparisonRange(decRange, FIXED_NOW);
+  assert.equal(prevRange.period, "last_month");
+
+  const busiest = analyzeBusiestPeriods(ledger, queues, decRange);
+  assert.equal(busiest.busiestDayBySales?.date, "2026-12-26");
+  assert.equal(busiest.busiestDayByQueueTraffic?.date, "2026-12-28");
+
+  const svcPerf = analyzeServicePerformance(services, [], queues, ledger, decRange);
+  assert.equal(svcPerf.mostDemandedService, "Haircut");
+  assert.equal(svcPerf.highestEstimatedRevenueService, "Braids");
+  assert.equal(svcPerf.services.find((s) => s.id === "s2")?.keywordMatchedSalesTotal, 400);
+  assert.ok(svcPerf.dataLimitationNote.includes("estimates"));
+
+  const insights = analyzeBusinessInsights(ledger, debts, payments, queues, services, decRange, prevRange, FIXED_NOW);
+  assert.equal(insights.finance.comparison.salesDelta, 300);
+  assert.equal(insights.debts.overdueCount, 1);
+  assert.ok(insights.observedFacts.length >= 2);
+  assert.ok(insights.attentionAreas.some((item) => item.includes("past their due date")));
+});
+
+test("groupLedgerByDimension, groupQueuesByDimension, and groupDebtsByDimension aggregate cleanly", () => {
+  const services = [
+    { id: "s1", service_name: "Haircut" },
+  ];
+  const ledger = [
+    { id: "1", type: "sale" as const, amount: 100, description: "Haircut A", service_mode: "in_person", created_at: "2026-12-28T09:00:00.000Z" },
+    { id: "2", type: "expense" as const, amount: 40, description: "Soap", service_mode: null, created_at: "2026-12-28T10:00:00.000Z" },
+    { id: "3", type: "sale" as const, amount: 50, description: "Haircut B", service_mode: "home", created_at: "2026-12-29T09:00:00.000Z" },
+  ];
+  const queues = [
+    { id: "q1", name: "A", phone_number: null, service_id: "s1", served: true, served_at: null, created_at: "2026-12-28T09:00:00.000Z", cancelled: false, cancelled_at: null, called_at: null, userMode: "phone" as const },
+    { id: "q2", name: "B", phone_number: null, service_id: "s1", served: false, served_at: null, created_at: "2026-12-29T10:00:00.000Z", cancelled: false, cancelled_at: null, called_at: null, userMode: "phoneless" as const },
+  ];
+  const debts = [
+    { id: "d1", full_name: "A", phone_number: null, amount: 300, amount_paid: 100, balance: 200, description: null, due_date: "2026-12-15", status: "partially_paid" as const, created_at: "2026-12-01T00:00:00.000Z", paid_at: null },
+  ];
+  const payments = [
+    { id: "p1", debt_id: "d1", amount: 100, payment_method: "Cash", note: null, created_at: "2026-12-10T00:00:00.000Z" },
+  ];
+
+  const range = resolveDateRange({ period: "this_month", now: FIXED_NOW });
+  const byType = groupLedgerByDimension(ledger, range, "type");
+  assert.equal(byType.grandTotal, 190);
+  assert.equal(byType.groups[0].group, "sale");
+  assert.equal(byType.groups[0].totalAmount, 150);
+
+  const byKeyword = groupLedgerByDimension(ledger, range, "day", { entryType: "sale", searchText: "haircut" });
+  assert.equal(byKeyword.matchingRecords, 2);
+
+  const qByMode = groupQueuesByDimension(queues, services, range, "mode");
+  assert.equal(qByMode.totalQueuesInPeriod, 2);
+
+  const dByMethod = groupDebtsByDimension(debts, payments, "payment_method", FIXED_NOW);
+  assert.equal(dByMethod.groups[0].group, "Cash");
+  assert.ok("totalCollected" in dByMethod.groups[0]);
+  assert.equal(dByMethod.groups[0].totalCollected, 100);
+
+  const dByOverdue = groupDebtsByDimension(debts, payments, "overdue", FIXED_NOW);
+  assert.equal(dByOverdue.groups[0].group, "overdue");
+});
+

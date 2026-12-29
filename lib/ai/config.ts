@@ -188,6 +188,10 @@ export function getAiToolLabel(name: string): string {
       return "Loaded business profile";
     case "get_business_overview":
       return "Compiled business summary";
+    case "run_business_analytics":
+      return "Ran business analytics";
+    case "inspect_database_capabilities":
+      return "Checked available business data";
     case "propose_record_sale":
       return "Prepared sale confirmation";
     case "propose_record_ledger_entry":

@@ -20,11 +20,15 @@ import {
   executeBuzaidTool,
 } from "@/lib/ai/tools";
 import {
+  extractConversationContext,
+  isComplexAnalyticalQuestion,
+} from "@/lib/ai/schema-map";
+import {
   sanitizeConversationHistory,
   sanitizeUserText,
 } from "@/lib/ai/validation";
 
-const MAX_TOOL_ROUNDS = 5;
+const MAX_TOOL_ROUNDS = 6;
 
 function sseEvent(event: string, data: unknown): Uint8Array {
   const encoder = new TextEncoder();
@@ -99,10 +103,13 @@ export async function POST(request: Request) {
     auth.context.role.user_name?.trim() ||
     auth.context.user.email?.split("@")[0] ||
     "Owner";
+  const conversationContext = extractConversationContext(history);
+  const needsDeeperReasoning = isComplexAnalyticalQuestion(message);
   const systemInstruction = buildSystemInstruction({
     project: auth.context.project,
     userName,
     responseStyle,
+    conversationContext,
   });
 
   // Build stateless multi-turn input steps (preserving full context across turns without server retention)
@@ -157,7 +164,11 @@ export async function POST(request: Request) {
             tools: BUZAID_AI_TOOLS,
             generation_config: {
               thinking_level:
-                model === "gemini-3.5-flash-lite" ? "minimal" : "low",
+                model === "gemini-3.5-flash-lite"
+                  ? "minimal"
+                  : needsDeeperReasoning
+                    ? "medium"
+                    : "low",
             },
             store: false,
           });
