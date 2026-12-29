@@ -22,12 +22,12 @@ import {
   HandCoins,
   ListChecks,
   Loader2,
+  Plus,
   RotateCcw,
   Send,
   Settings,
   ShieldAlert,
   Sparkles,
-  Trash2,
   XCircle,
 } from "lucide-react";
 
@@ -35,6 +35,7 @@ import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import LoadingState from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import SafeMarkdown from "@/components/ai/SafeMarkdown";
+import AiSettingsModal from "@/components/ai/AiSettingsModal";
 import {
   ALLOWED_AI_MODELS,
   BUZAID_AI_WELCOME_MESSAGE,
@@ -235,6 +236,7 @@ export default function BuzaidAiAssistant() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const [historyHydratedKey, setHistoryHydratedKey] = useState<string | null>(null);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -405,7 +407,7 @@ export default function BuzaidAiAssistant() {
     }
   };
 
-  const handleClearConversation = () => {
+  const handleNewChat = () => {
     abortRef.current?.abort();
     setIsSending(false);
     setStreamingContent("");
@@ -413,9 +415,11 @@ export default function BuzaidAiAssistant() {
     setStreamingActions([]);
     setStatusLabel("");
     setMessages([]);
+    setInput("");
     if (userId && projectId) {
       clearStoredAiHistory(userId, projectId);
     }
+    textareaRef.current?.focus();
   };
 
   const sendMessage = useCallback(
@@ -758,27 +762,26 @@ export default function BuzaidAiAssistant() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClearConversation}
-                aria-label="Clear conversation"
-                title="Clear conversation"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span className="hidden sm:inline">Clear</span>
-              </button>
-            )}
-            <Link
-              href="/user/settings#ai"
+            <button
+              type="button"
+              onClick={handleNewChat}
+              aria-label="New chat"
+              title="New chat"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
+            >
+              <Plus size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">New chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
               aria-label="AI settings"
               title="AI settings"
               className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
             >
               <Settings size={14} aria-hidden="true" />
               <span className="hidden sm:inline">Settings</span>
-            </Link>
+            </button>
           </div>
         </header>
 
@@ -789,12 +792,13 @@ export default function BuzaidAiAssistant() {
             className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
           >
             <span>BuzAid ai is currently paused in your AI settings.</span>
-            <Link
-              href="/user/settings#ai"
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
               className="font-semibold underline underline-offset-2"
             >
               Re-enable in Settings
-            </Link>
+            </button>
           </div>
         )}
 
@@ -1097,6 +1101,11 @@ export default function BuzaidAiAssistant() {
           </form>
         </footer>
       </div>
+
+      <AiSettingsModal
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+      />
     </main>
   );
 }
