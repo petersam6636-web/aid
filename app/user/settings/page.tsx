@@ -16,6 +16,7 @@ import {
   Share2,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Store,
   Unlock,
   UserRound,
@@ -30,6 +31,7 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
+import AiSettingsSection from "@/components/ai/AiSettingsSection";
 import LoadingState from "@/components/ui/LoadingState";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
@@ -44,6 +46,7 @@ const cardClass =
 const navSections = [
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "business", label: "Business", icon: Store },
+  { id: "ai", label: "BuzAid AI", icon: Sparkles },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "notifications", label: "Notifications", icon: BellRing },
@@ -518,6 +521,17 @@ export default function UserSettingsPage() {
                   {shareError}
                 </p>
               )}
+            </SettingsCard>
+
+            {/* BuzAid AI */}
+            <SettingsCard
+              id="ai"
+              headingId="ai-settings-heading"
+              icon={Sparkles}
+              title="BuzAid AI assistant"
+              description="Configure your AI model, response style, conversation history and server readiness."
+            >
+              <AiSettingsSection />
             </SettingsCard>
 
             {/* Appearance */}

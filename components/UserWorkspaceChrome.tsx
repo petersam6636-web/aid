@@ -6,6 +6,7 @@ import {
   ListChecks,
   MessageCircle,
   Settings,
+  Sparkles,
   TrendingUp,
   Wrench,
 } from "lucide-react";
@@ -33,6 +34,13 @@ const businessQuickRoutes: SearchQuickRoute[] = [
     description: "Add and organize your business services",
     icon: Wrench,
     keywords: ["service", "price", "pricing", "menu", "options"],
+  },
+  {
+    label: "BuzAid AI",
+    href: "/user/ai",
+    description: "Ask questions about sales, debts, queues and services",
+    icon: Sparkles,
+    keywords: ["ai", "assistant", "gemini", "summary", "insights", "chat", "ask"],
   },
   {
     label: "Inbox",

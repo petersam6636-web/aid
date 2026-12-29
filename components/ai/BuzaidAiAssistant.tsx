@@ -1,0 +1,1028 @@
+"use client";
+
+import Link from "next/link";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  BarChart3,
+  Check,
+  CheckCircle2,
+  Copy,
+  HandCoins,
+  ListChecks,
+  Loader2,
+  RotateCcw,
+  Send,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+
+import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
+import LoadingState from "@/components/ui/LoadingState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import SafeMarkdown from "@/components/ai/SafeMarkdown";
+import {
+  ALLOWED_AI_MODELS,
+  BUZAID_AI_WELCOME_MESSAGE,
+  DEFAULT_AI_SETTINGS,
+  SUGGESTED_AI_QUESTIONS,
+  clearStoredAiHistory,
+  readStoredAiHistory,
+  readStoredAiSettings,
+  writeStoredAiHistory,
+  type AiChatMessage,
+  type AiExecutedToolMeta,
+  type AiPendingAction,
+  type AiSettings,
+  type AiStatusResponse,
+} from "@/lib/ai/config";
+import { getFriendlyErrorMessage } from "@/lib/errors";
+
+const SHORTCUT_ICONS = [BarChart3, HandCoins, ListChecks, Sparkles] as const;
+
+function createId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function parseSseBuffer(rawBuffer: string): {
+  events: Array<{ event: string; data: string }>;
+  remaining: string;
+} {
+  const blocks = rawBuffer.split("\n\n");
+  const remaining = blocks.pop() ?? "";
+  const events: Array<{ event: string; data: string }> = [];
+
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length > 0) {
+      events.push({ event: eventName, data: dataLines.join("\n") });
+    }
+  }
+
+  return { events, remaining };
+}
+
+function PendingActionCard({
+  action,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  action: AiPendingAction;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const isPending = action.status === "pending";
+  const isConfirmed = action.status === "confirmed";
+  const isCancelled = action.status === "cancelled";
+  const isFailed = action.status === "failed";
+  const expiredOrReloaded = isPending && !action.token;
+
+  return (
+    <div
+      className={`mt-3 overflow-hidden rounded-2xl border p-4 transition ${
+        isConfirmed
+          ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+          : isCancelled
+            ? "border-slate-200 bg-slate-50/80 dark:border-[#253247] dark:bg-[#0B1220]/70"
+            : isFailed
+              ? "border-red-200 bg-red-50/70 dark:border-red-500/30 dark:bg-red-500/10"
+              : "border-blue-200 bg-blue-50/60 dark:border-blue-500/30 dark:bg-blue-500/10"
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+            {isConfirmed ? (
+              <>
+                <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
+                <span className="text-emerald-700 dark:text-emerald-300">Saved</span>
+              </>
+            ) : isCancelled ? (
+              <>
+                <XCircle size={14} className="text-slate-500" />
+                <span className="text-slate-600 dark:text-slate-400">Cancelled</span>
+              </>
+            ) : isFailed ? (
+              <>
+                <AlertCircle size={14} className="text-red-600 dark:text-red-400" />
+                <span className="text-red-700 dark:text-red-300">Not saved</span>
+              </>
+            ) : (
+              <>
+                <ShieldAlert size={14} />
+                <span>Confirmation required</span>
+              </>
+            )}
+          </p>
+          <h4 className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+            {action.title}
+          </h4>
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+            {action.resultMessage ?? action.summary}
+          </p>
+        </div>
+      </div>
+
+      <dl className="mt-3 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-white px-3 py-1 text-xs dark:divide-[#253247] dark:border-[#253247] dark:bg-[#111C2E]">
+        {action.details.map((row) => (
+          <div
+            key={`${action.id}-${row.label}`}
+            className="flex items-center justify-between gap-4 py-2"
+          >
+            <dt className="text-slate-500 dark:text-slate-400">{row.label}</dt>
+            <dd className="min-w-0 truncate text-right font-semibold text-slate-900 dark:text-white">
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {isPending && !expiredOrReloaded && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onConfirm}
+            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Check size={14} aria-hidden="true" />
+            )}
+            {busy ? "Saving…" : "Confirm & save"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="inline-flex min-h-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-200 dark:hover:bg-[#172A46]"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {expiredOrReloaded && (
+        <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-300">
+          This confirmation expired after reloading. Ask BuzAid AI again if you still want to save it.
+        </p>
+      )}
+
+      {isConfirmed && (
+        <Link
+          href="/user/sales"
+          className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+        >
+          View in Sales & ledger
+          <ArrowRight size={13} aria-hidden="true" />
+        </Link>
+      )}
+    </div>
+  );
+}
+
+export default function BuzaidAiAssistant() {
+  const { project, loadProject } = useUserWorkspace();
+  const [settings, setSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
+  const [status, setStatus] = useState<AiStatusResponse | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const [statusLabel, setStatusLabel] = useState("");
+  const [streamingContent, setStreamingContent] = useState("");
+  const [streamingTools, setStreamingTools] = useState<AiExecutedToolMeta[]>([]);
+  const [streamingActions, setStreamingActions] = useState<AiPendingAction[]>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
+  const [historyHydratedKey, setHistoryHydratedKey] = useState<string | null>(null);
+
+  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const userId = project.data?.user_id ?? "";
+  const projectId = project.data?.id ?? "";
+  const scopeKey = userId && projectId ? `${userId}:${projectId}` : "";
+
+  const activeModelMeta = useMemo(
+    () =>
+      ALLOWED_AI_MODELS.find((m) => m.id === settings.model) ??
+      ALLOWED_AI_MODELS[0],
+    [settings.model],
+  );
+
+  // Load business project once
+  useEffect(() => {
+    void loadProject();
+  }, [loadProject]);
+
+  // Hydrate per-user, per-business settings and conversation history
+  useEffect(() => {
+    if (!userId || !projectId) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const loadedSettings = readStoredAiSettings(userId, projectId);
+      setSettings(loadedSettings);
+      if (loadedSettings.saveHistory) {
+        setMessages(readStoredAiHistory(userId, projectId));
+      } else {
+        setMessages([]);
+      }
+      setHistoryHydratedKey(scopeKey);
+    });
+
+    const onSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<AiSettings>).detail;
+      if (detail) {
+        setSettings(detail);
+        if (!detail.saveHistory) {
+          clearStoredAiHistory(userId, projectId);
+        }
+      }
+    };
+    window.addEventListener("buzaid:ai-settings-updated", onSettingsUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("buzaid:ai-settings-updated", onSettingsUpdated);
+    };
+  }, [projectId, scopeKey, userId]);
+
+  // Persist history only when saveHistory is enabled
+  useEffect(() => {
+    if (!userId || !projectId || historyHydratedKey !== scopeKey) return;
+    if (settings.saveHistory) {
+      writeStoredAiHistory(userId, projectId, messages);
+    } else {
+      clearStoredAiHistory(userId, projectId);
+    }
+  }, [historyHydratedKey, messages, projectId, scopeKey, settings.saveHistory, userId]);
+
+  // Check server Gemini readiness (never exposes key)
+  const checkAiStatus = useCallback(async () => {
+    setStatusLoading(true);
+    setStatusError(null);
+    try {
+      const response = await fetch("/api/ai/status", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const payload = (await response.json()) as AiStatusResponse & {
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(
+          payload.error ?? "Unable to check BuzAid AI availability right now.",
+        );
+      }
+      setStatus(payload);
+    } catch (error) {
+      setStatusError(
+        getFriendlyErrorMessage(
+          error,
+          "Unable to check BuzAid AI availability right now.",
+          "BuzaidAiStatus",
+        ),
+      );
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (project.status !== "ready" || !project.data) return;
+    let active = true;
+    const loadInitialStatus = async () => {
+      try {
+        const response = await fetch("/api/ai/status", {
+          method: "GET",
+          cache: "no-store",
+        });
+        const payload = (await response.json()) as AiStatusResponse & {
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(
+            payload.error ?? "Unable to check BuzAid AI availability right now.",
+          );
+        }
+        if (active) {
+          setStatus(payload);
+          setStatusError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setStatusError(
+            getFriendlyErrorMessage(
+              error,
+              "Unable to check BuzAid AI availability right now.",
+              "BuzaidAiStatus",
+            ),
+          );
+        }
+      } finally {
+        if (active) setStatusLoading(false);
+      }
+    };
+    void loadInitialStatus();
+    return () => {
+      active = false;
+    };
+  }, [project.data, project.status]);
+
+  // Auto-scroll when new content arrives
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, streamingContent, statusLabel, streamingActions.length]);
+
+  // Auto-resize composer textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [input]);
+
+  // Cancel any in-flight stream on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === id ? null : current));
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission denials quietly
+    }
+  };
+
+  const handleClearConversation = () => {
+    abortRef.current?.abort();
+    setIsSending(false);
+    setStreamingContent("");
+    setStreamingTools([]);
+    setStreamingActions([]);
+    setStatusLabel("");
+    setMessages([]);
+    if (userId && projectId) {
+      clearStoredAiHistory(userId, projectId);
+    }
+  };
+
+  const sendMessage = useCallback(
+    async (rawPrompt: string) => {
+      const prompt = rawPrompt.trim();
+      if (!prompt || isSending || !settings.enabled) return;
+
+      const userMessage: AiChatMessage = {
+        id: createId(),
+        role: "user",
+        content: prompt,
+        createdAt: new Date().toISOString(),
+      };
+
+      const priorHistory = messages
+        .filter((m) => !m.error)
+        .slice(-14)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      setMessages((current) => [...current, userMessage]);
+      setInput("");
+      setIsSending(true);
+      setStatusLabel("Thinking through your request…");
+      setStreamingContent("");
+      setStreamingTools([]);
+      setStreamingActions([]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      let finalText = "";
+      const collectedTools: AiExecutedToolMeta[] = [];
+      const collectedActions: AiPendingAction[] = [];
+
+      try {
+        const response = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: prompt,
+            history: priorHistory,
+            model: settings.model,
+            responseStyle: settings.responseStyle,
+          }),
+          signal: controller.signal,
+        });
+
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!response.ok || !contentType.includes("text/event-stream")) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(
+            payload?.error ??
+              "BuzAid AI couldn't answer right now. Please try again in a moment.",
+          );
+        }
+
+        if (!response.body) {
+          throw new Error("The response stream was empty. Please try again.");
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parsed = parseSseBuffer(buffer);
+          buffer = parsed.remaining;
+
+          for (const evt of parsed.events) {
+            let data: Record<string, unknown> = {};
+            try {
+              data = JSON.parse(evt.data) as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+
+            if (evt.event === "status" && typeof data.label === "string") {
+              setStatusLabel(data.label);
+            } else if (evt.event === "tool" && typeof data.name === "string") {
+              const meta: AiExecutedToolMeta = {
+                name: data.name,
+                label:
+                  typeof data.label === "string"
+                    ? data.label
+                    : "Checked business data",
+                status: data.status === "error" ? "error" : "ok",
+              };
+              collectedTools.push(meta);
+              setStreamingTools([...collectedTools]);
+            } else if (
+              evt.event === "pending_action" &&
+              typeof data.id === "string" &&
+              typeof data.token === "string"
+            ) {
+              const action = data as unknown as AiPendingAction;
+              collectedActions.push(action);
+              setStreamingActions([...collectedActions]);
+            } else if (evt.event === "delta" && typeof data.text === "string") {
+              finalText += data.text;
+              setStreamingContent(finalText);
+              setStatusLabel("");
+            } else if (evt.event === "error") {
+              throw new Error(
+                typeof data.message === "string"
+                  ? data.message
+                  : "BuzAid AI couldn't complete that request right now.",
+              );
+            } else if (evt.event === "done") {
+              if (typeof data.content === "string" && data.content.trim()) {
+                finalText = data.content;
+              }
+            }
+          }
+        }
+
+        const assistantMessage: AiChatMessage = {
+          id: createId(),
+          role: "assistant",
+          content:
+            finalText.trim() ||
+            "I finished checking your business records. Please ask if you need anything else.",
+          createdAt: new Date().toISOString(),
+          toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+          pendingActions:
+            collectedActions.length > 0 ? collectedActions : undefined,
+        };
+        setMessages((current) => [...current, assistantMessage]);
+      } catch (error) {
+        if ((error as { name?: string })?.name === "AbortError") {
+          return;
+        }
+        const friendly = getFriendlyErrorMessage(
+          error,
+          "BuzAid AI couldn't complete that request right now. Please try again.",
+          "BuzaidAiChat",
+        );
+        setMessages((current) => [
+          ...current,
+          {
+            id: createId(),
+            role: "assistant",
+            content: friendly,
+            createdAt: new Date().toISOString(),
+            error: true,
+          },
+        ]);
+      } finally {
+        abortRef.current = null;
+        setIsSending(false);
+        setStatusLabel("");
+        setStreamingContent("");
+        setStreamingTools([]);
+        setStreamingActions([]);
+      }
+    },
+    [isSending, messages, settings.enabled, settings.model, settings.responseStyle],
+  );
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void sendMessage(input);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void sendMessage(input);
+    }
+  };
+
+  const updateActionState = (
+    messageId: string,
+    actionId: string,
+    patch: Partial<AiPendingAction>,
+  ) => {
+    setMessages((current) =>
+      current.map((msg) => {
+        if (msg.id !== messageId || !msg.pendingActions) return msg;
+        return {
+          ...msg,
+          pendingActions: msg.pendingActions.map((act) =>
+            act.id === actionId ? { ...act, ...patch } : act,
+          ),
+        };
+      }),
+    );
+  };
+
+  const handleConfirmAction = async (messageId: string, action: AiPendingAction) => {
+    if (confirmingActionId || !action.token) return;
+    setConfirmingActionId(action.id);
+    try {
+      const response = await fetch("/api/ai/confirm-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: action.token }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !data?.ok) {
+        updateActionState(messageId, action.id, {
+          status: "failed",
+          resultMessage:
+            data?.error ?? "We couldn't save that change. Please try again.",
+          token: "",
+        });
+        return;
+      }
+
+      updateActionState(messageId, action.id, {
+        status: "confirmed",
+        resultMessage: data.message ?? "Saved successfully.",
+        token: "",
+      });
+    } catch (error) {
+      updateActionState(messageId, action.id, {
+        status: "failed",
+        resultMessage: getFriendlyErrorMessage(
+          error,
+          "We couldn't save that change right now. Please try again.",
+          "BuzaidAiConfirm",
+        ),
+        token: "",
+      });
+    } finally {
+      setConfirmingActionId(null);
+    }
+  };
+
+  const handleCancelAction = (messageId: string, actionId: string) => {
+    updateActionState(messageId, actionId, {
+      status: "cancelled",
+      resultMessage: "Cancelled — no changes were saved to your business records.",
+      token: "",
+    });
+  };
+
+  if (project.status === "idle" || project.status === "loading") {
+    return (
+      <LoadingState
+        variant="section"
+        label="Loading BuzAid AI"
+        description="Connecting to your business workspace…"
+        className="min-h-[65vh]"
+      />
+    );
+  }
+
+  if (project.status === "error" || !project.data) {
+    return (
+      <ErrorState
+        compact
+        title="We couldn't open BuzAid AI"
+        description={
+          project.error ??
+          "Your business profile isn't available right now. Please try again."
+        }
+        onRetry={() => void loadProject(true)}
+        retryLabel="Try again"
+        homeHref="/user"
+        homeLabel="Dashboard"
+      />
+    );
+  }
+
+  const aiUnconfigured = !statusLoading && status !== null && !status.configured;
+
+  return (
+    <main className="mx-auto flex h-[calc(100dvh-132px)] min-h-[540px] max-w-5xl flex-col py-3 sm:py-5 lg:h-[calc(100dvh-100px)]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-[#253247] dark:bg-[#111C2E] sm:rounded-3xl">
+        {/* Top Bar */}
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 dark:border-[#253247] sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-600/20">
+              <Sparkles size={19} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-base font-bold text-slate-900 dark:text-white">
+                  BuzAid AI
+                </h1>
+                <span className="hidden rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 sm:inline-block">
+                  {activeModelMeta.label}
+                </span>
+              </div>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                Intelligent assistant for {project.data.business_name}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearConversation}
+                aria-label="Clear conversation"
+                title="Clear conversation"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span className="hidden sm:inline">Clear</span>
+              </button>
+            )}
+            <Link
+              href="/user/settings#ai"
+              aria-label="AI settings"
+              title="AI settings"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
+            >
+              <Settings size={14} aria-hidden="true" />
+              <span className="hidden sm:inline">Settings</span>
+            </Link>
+          </div>
+        </header>
+
+        {/* Status Alerts */}
+        {!settings.enabled && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
+          >
+            <span>BuzAid AI is currently paused in your AI settings.</span>
+            <Link
+              href="/user/settings#ai"
+              className="font-semibold underline underline-offset-2"
+            >
+              Re-enable in Settings
+            </Link>
+          </div>
+        )}
+
+        {aiUnconfigured && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:px-6"
+          >
+            <span>
+              Server setup needed: set <code className="font-mono font-semibold">GEMINI_API_KEY</code> in your deployment environment variables to enable live AI responses.
+            </span>
+            <button
+              type="button"
+              onClick={() => void checkAiStatus()}
+              className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              Recheck
+            </button>
+          </div>
+        )}
+
+        {statusError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200 sm:px-6"
+          >
+            <span>{statusError}</span>
+            <button
+              type="button"
+              onClick={() => void checkAiStatus()}
+              className="shrink-0 font-semibold underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Messages Scroll Area */}
+        <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+          {messages.length === 0 && !isSending ? (
+            <div className="mx-auto flex max-w-2xl flex-col items-center py-6 text-center sm:py-10">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                <Sparkles size={26} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                Meet BuzAid AI
+              </h2>
+              <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                {BUZAID_AI_WELCOME_MESSAGE}
+              </p>
+
+              <div className="mt-7 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
+                {SUGGESTED_AI_QUESTIONS.map((item, idx) => {
+                  const Icon = SHORTCUT_ICONS[idx % SHORTCUT_ICONS.length];
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      disabled={!settings.enabled || aiUnconfigured}
+                      onClick={() => void sendMessage(item.prompt)}
+                      className="group flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#253247] dark:bg-[#0B1220] dark:hover:border-blue-500/40 dark:hover:bg-[#172A46]"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 shadow-sm dark:bg-[#111C2E] dark:text-blue-400">
+                        <Icon size={17} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                          {item.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
+                          {item.prompt}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-3xl space-y-5">
+              {messages.map((msg) => (
+                <article
+                  key={msg.id}
+                  className={`flex ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
+                  }`}
+                >
+                  {msg.role === "user" ? (
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:max-w-[75%]">
+                      <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
+                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                        <Sparkles size={15} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={`rounded-2xl rounded-tl-md border px-4 py-3 ${
+                            msg.error
+                              ? "border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+                              : "border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]"
+                          }`}
+                        >
+                          {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-1.5">
+                              {msg.toolsUsed.map((tool, index) => (
+                                <span
+                                  key={`${msg.id}-${tool.name}-${index}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
+                                >
+                                  <CheckCircle2
+                                    size={11}
+                                    className={
+                                      tool.status === "error"
+                                        ? "text-amber-500"
+                                        : "text-emerald-600 dark:text-emerald-400"
+                                    }
+                                    aria-hidden="true"
+                                  />
+                                  {tool.label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.error ? (
+                            <p className="text-sm leading-relaxed">{msg.content}</p>
+                          ) : (
+                            <SafeMarkdown content={msg.content} />
+                          )}
+
+                          {msg.pendingActions?.map((action) => (
+                            <PendingActionCard
+                              key={action.id}
+                              action={action}
+                              busy={confirmingActionId === action.id}
+                              onConfirm={() =>
+                                void handleConfirmAction(msg.id, action)
+                              }
+                              onCancel={() =>
+                                handleCancelAction(msg.id, action.id)
+                              }
+                            />
+                          ))}
+                        </div>
+
+                        {!msg.error && (
+                          <div className="mt-1 flex items-center gap-3 px-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              ))}
+
+              {/* Active streaming / thinking message */}
+              {isSending && (
+                <article className="flex justify-start">
+                  <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                      <Sparkles size={15} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-[#253247] dark:bg-[#0B1220]">
+                      {streamingTools.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          {streamingTools.map((tool, index) => (
+                            <span
+                              key={`stream-${tool.name}-${index}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
+                            >
+                              <CheckCircle2
+                                size={11}
+                                className="text-emerald-600 dark:text-emerald-400"
+                                aria-hidden="true"
+                              />
+                              {tool.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {streamingContent ? (
+                        <div>
+                          <SafeMarkdown content={streamingContent} />
+                          <span
+                            aria-hidden="true"
+                            className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-blue-600 align-middle"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <Loader2
+                            size={14}
+                            className="animate-spin text-blue-600 dark:text-blue-400"
+                            aria-hidden="true"
+                          />
+                          <span>{statusLabel || "Thinking…"}</span>
+                        </div>
+                      )}
+
+                      {streamingActions.map((action) => (
+                        <div
+                          key={action.id}
+                          className="mt-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-medium text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+                        >
+                          Preparing confirmation: {action.title}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </article>
+              )}
+
+              <div ref={scrollEndRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Composer */}
+        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 py-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5">
+          <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
+            <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-1.5 pl-3.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={handleKeyDown}
+                disabled={isSending || !settings.enabled}
+                maxLength={2000}
+                placeholder={
+                  !settings.enabled
+                    ? "BuzAid AI is paused — enable it in Settings"
+                    : "Ask about sales, debts, queues, services, or record a sale…"
+                }
+                aria-label="Message BuzAid AI"
+                className="max-h-32 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:text-white dark:placeholder:text-slate-500"
+              />
+              <button
+                type="submit"
+                disabled={
+                  !input.trim() ||
+                  isSending ||
+                  !settings.enabled ||
+                  aiUnconfigured
+                }
+                aria-label="Send message"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSending ? (
+                  <Loader2 size={17} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send size={17} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            <p className="mt-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
+              Answers use your live BuzAid business records. Changes always require your confirmation before saving.
+            </p>
+          </form>
+        </footer>
+      </div>
+    </main>
+  );
+}
