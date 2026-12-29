@@ -153,16 +153,19 @@ export function FinanceRealtimeProvider({
     };
   }, [notifyLedgerChange, supabase, projectId]);
 
+  const contextValue = useMemo(
+    () => ({
+      revision,
+      ledgerRevisions,
+      previewMode,
+      setPreviewMode,
+      notifyLedgerChange,
+    }),
+    [revision, ledgerRevisions, previewMode, notifyLedgerChange],
+  );
+
   return (
-    <FinanceRealtimeContext.Provider
-      value={{
-        revision,
-        ledgerRevisions,
-        previewMode,
-        setPreviewMode,
-        notifyLedgerChange,
-      }}
-    >
+    <FinanceRealtimeContext.Provider value={contextValue}>
       {children}
     </FinanceRealtimeContext.Provider>
   );

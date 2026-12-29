@@ -42,14 +42,23 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
     };
   }
 
-  const { data: roleRow, error: roleError } = await supabase
-    .from("roles")
-    .select("role, user_name, phone_number")
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const [roleResult, projectResult] = await Promise.all([
+    supabase
+      .from("roles")
+      .select("role, user_name, phone_number")
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("project")
+      .select(
+        "id, user_id, business_name, business_logo, category, description, working_hours, country, city, town, village, suburb, latitude, longitude, created_at",
+      )
+      .eq("user_id", user.id)
+      .maybeSingle(),
+  ]);
 
-  if (roleError) {
-    console.error("[BuzaidAI] Role verification failed:", roleError);
+  if (roleResult.error) {
+    console.error("[BuzaidAI] Role verification failed:", roleResult.error);
     return {
       ok: false,
       response: NextResponse.json(
@@ -59,24 +68,18 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
     };
   }
 
-  if (roleRow?.role !== "user") {
+  if (roleResult.data?.role !== "user") {
     return {
       ok: false,
       response: NextResponse.json(
-        { error: "BuzAid AI is only available to registered business owner accounts." },
+        { error: "BuzAid ai is only available to registered business owner accounts." },
         { status: 403 },
       ),
     };
   }
 
-  const { data: project, error: projectError } = await supabase
-    .from("project")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (projectError) {
-    console.error("[BuzaidAI] Business profile lookup failed:", projectError);
+  if (projectResult.error) {
+    console.error("[BuzaidAI] Business profile lookup failed:", projectResult.error);
     return {
       ok: false,
       response: NextResponse.json(
@@ -86,13 +89,13 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
     };
   }
 
-  if (!project) {
+  if (!projectResult.data) {
     return {
       ok: false,
       response: NextResponse.json(
         {
           error:
-            "No business is linked to your account yet. Complete your business setup before using BuzAid AI.",
+            "No business is linked to your account yet. Complete your business setup before using BuzAid ai.",
         },
         { status: 404 },
       ),
@@ -104,8 +107,8 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
     context: {
       supabase,
       user,
-      role: roleRow,
-      project: project as ProjectRow,
+      role: roleResult.data,
+      project: projectResult.data as ProjectRow,
     },
   };
 }

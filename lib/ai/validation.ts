@@ -251,12 +251,12 @@ export function sanitizeConversationHistory(raw: unknown): Array<{
 }> {
   if (!Array.isArray(raw)) return [];
   const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
-  for (const item of raw.slice(-16)) {
+  for (const item of raw.slice(-12)) {
     if (typeof item !== "object" || item === null) continue;
     const rec = item as Record<string, unknown>;
     const role = rec.role === "user" || rec.role === "assistant" ? rec.role : null;
     if (!role) continue;
-    const content = sanitizeUserText(rec.content, 1800);
+    const content = sanitizeUserText(rec.content, 1400);
     if (!content) continue;
     cleaned.push({ role, content });
   }

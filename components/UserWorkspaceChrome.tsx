@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -37,7 +37,7 @@ const businessQuickRoutes: SearchQuickRoute[] = [
     keywords: ["service", "price", "pricing", "menu", "options"],
   },
   {
-    label: "BuzAid AI",
+    label: "BuzAid ai",
     href: "/user/ai",
     description: "Ask questions about sales, debts, queues and services",
     icon: Sparkles,
@@ -71,8 +71,46 @@ export default function UserWorkspaceChrome({
   userGender: "male" | "female" | null;
 }) {
   const pathname = usePathname();
+  const [isScrolling, setIsScrolling] = useState(false);
 
-  if (pathname === "/user/inbox" || pathname === "/user/ai" || pathname.startsWith("/user/ai/")) {
+  const isFullScreenRoute =
+    pathname === "/user/inbox" ||
+    pathname === "/user/ai" ||
+    pathname.startsWith("/user/ai/");
+
+  useEffect(() => {
+    if (isFullScreenRoute) return;
+
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastScrollY = window.scrollY;
+
+    const handleScroll = () => {
+      const currentY = window.scrollY;
+      if (currentY <= 16) {
+        if (idleTimer) clearTimeout(idleTimer);
+        setIsScrolling(false);
+        lastScrollY = currentY;
+        return;
+      }
+
+      if (Math.abs(currentY - lastScrollY) >= 4) {
+        setIsScrolling(true);
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          setIsScrolling(false);
+        }, 480);
+      }
+      lastScrollY = currentY;
+    };
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      window.removeEventListener("scroll", handleScroll);
+    };
+  }, [isFullScreenRoute]);
+
+  if (isFullScreenRoute) {
     return <>{children}</>;
   }
 
@@ -99,9 +137,11 @@ export default function UserWorkspaceChrome({
       <Link
         href="/user/ai"
         prefetch
-        aria-label="Open BuzAid AI"
-        title="BuzAid AI"
-        className="fixed bottom-[calc(102px+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-blue-600 text-white shadow-[0_10px_28px_rgba(37,99,235,0.40)] transition duration-150 hover:scale-105 hover:bg-blue-700 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:border-blue-300/20 dark:bg-blue-600 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)] lg:bottom-6 lg:right-6"
+        aria-label="Open BuzAid ai"
+        title="BuzAid ai"
+        className={`fixed bottom-[calc(102px+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-blue-600 text-white shadow-[0_10px_28px_rgba(37,99,235,0.40)] transition-[opacity,transform,background-color] duration-200 hover:scale-105 hover:bg-blue-700 hover:opacity-100 active:scale-95 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:border-blue-300/20 dark:bg-blue-600 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)] lg:bottom-6 lg:right-6 ${
+          isScrolling ? "opacity-30" : "opacity-100"
+        }`}
       >
         <Sparkles size={24} strokeWidth={2} aria-hidden="true" />
       </Link>

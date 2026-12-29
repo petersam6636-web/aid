@@ -4,6 +4,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -351,20 +352,23 @@ export default function AppProvider({
     };
   }, [theme]);
 
+  const contextValue = useMemo(
+    () => ({
+      userId,
+      setUserId,
+      authReady,
+      profile,
+      profileLoading,
+      profileError,
+      setProfile,
+      theme,
+      setTheme: updateTheme,
+    }),
+    [userId, authReady, profile, profileLoading, profileError, setProfile, theme],
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        userId,
-        setUserId,
-        authReady,
-        profile,
-        profileLoading,
-        profileError,
-        setProfile,
-        theme,
-        setTheme: updateTheme,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );

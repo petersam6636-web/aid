@@ -132,7 +132,7 @@ export default function AiSettingsSection() {
           className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <Sparkles size={14} aria-hidden="true" />
-          Open BuzAid AI
+          Open BuzAid ai
         </Link>
       </div>
 
@@ -140,7 +140,7 @@ export default function AiSettingsSection() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-semibold text-slate-900 dark:text-white">
-            Enable BuzAid AI
+            Enable BuzAid ai
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Turn the assistant on or pause it for this business workspace.
@@ -150,7 +150,7 @@ export default function AiSettingsSection() {
           type="button"
           role="switch"
           aria-checked={settings.enabled}
-          aria-label="Enable BuzAid AI"
+          aria-label="Enable BuzAid ai"
           onClick={() => updateSettings({ enabled: !settings.enabled })}
           className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             settings.enabled ? "bg-blue-600" : "bg-slate-300 dark:bg-slate-700"
@@ -264,7 +264,7 @@ export default function AiSettingsSection() {
           Server-side API configuration
         </p>
         <p className="mt-1">
-          For security, BuzAid AI reads <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">GEMINI_API_KEY</code> (and optional <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">GEMINI_MODEL</code>) strictly from your server environment variables or deployment secrets. Secret keys are never stored in browser storage or regular database tables.
+          For security, BuzAid ai reads <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">GEMINI_API_KEY</code> (and optional <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">GEMINI_MODEL</code>) strictly from your server environment variables or deployment secrets. Secret keys are never stored in browser storage or regular database tables.
         </p>
       </div>
     </div>

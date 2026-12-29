@@ -175,6 +175,9 @@ export function AboutDeveloperCard({
                   <p className="mt-0.5 text-sm font-medium text-blue-600 dark:text-blue-400">
                     Software Developer · DevCraft
                   </p>
+                  <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Mount Zion Methodist School
+                  </p>
                 </div>
 
                 {/* Portfolio Apps */}

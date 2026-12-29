@@ -148,3 +148,68 @@ body {
   background-clip: padding-box;
 }
 
+@property --buzaid-ai-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes buzaid-ai-spin {
+  to {
+    --buzaid-ai-angle: 360deg;
+  }
+}
+
+@keyframes buzaid-ai-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.buzaid-ai-input-glow {
+  position: relative;
+  border-radius: 1.08rem;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--buzaid-ai-angle),
+    #2563eb,
+    #38bdf8,
+    #6366f1,
+    #a855f7,
+    #38bdf8,
+    #2563eb
+  );
+  box-shadow:
+    0 0 22px -6px rgb(37 99 235 / 45%),
+    0 0 14px -6px rgb(99 102 241 / 40%);
+  animation: buzaid-ai-spin 3.2s linear infinite;
+}
+
+.buzaid-ai-send-glow {
+  background-image: linear-gradient(
+    120deg,
+    #2563eb,
+    #38bdf8,
+    #6366f1,
+    #8b5cf6,
+    #2563eb
+  );
+  background-size: 240% 240%;
+  animation: buzaid-ai-shimmer 2.2s ease-in-out infinite;
+  box-shadow: 0 0 18px -2px rgb(37 99 235 / 55%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buzaid-ai-input-glow,
+  .buzaid-ai-send-glow {
+    animation: none;
+  }
+}
+
+

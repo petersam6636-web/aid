@@ -574,12 +574,35 @@ function getFinancePreviewDebts(): BusinessDebtsRow[] {
   ];
 }
 
+const LEDGER_SELECT_COLUMNS =
+  "id, project_id, user_id, type, amount, description, service_mode, created_at";
+
+const DEBTS_SELECT_COLUMNS =
+  "id, project_id, full_name, phone_number, amount, amount_paid, balance, image_url, ghana_card_image, description, due_date, status, created_at, updated_at, paid_at, service_mode";
+
+const financeLedgerCache = new Map<string, Promise<BusinessLedgerRow[]>>();
+const financeDebtsCache = new Map<string, Promise<BusinessDebtsRow[]>>();
+
+function clearStaleCacheEntries<T>(
+  cache: Map<string, Promise<T>>,
+  projectId: string,
+  activeKey: string,
+) {
+  const prefix = `${projectId}|`;
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix) && key !== activeKey) {
+      cache.delete(key);
+    }
+  }
+}
+
 function useLedger(
   projectId: string,
   ledgerType?: BusinessLedgerRow["type"],
   revisionScope: FinanceRevisionScope = "all",
 ) {
   const supabase = useMemo(() => createClient(), []);
+  const allRevision = useFinanceRevision("all");
   const previewData = useMemo(() => {
     const records = getFinancePreviewLedger();
     return ledgerType
@@ -588,39 +611,65 @@ function useLedger(
   }, [ledgerType]);
 
   const load = useCallback(async () => {
-    const query = supabase
-      .from("business_ledger")
-      .select("*")
-      .eq("project_id", projectId)
-      .order("created_at", { ascending: false });
-    const filteredQuery = ledgerType
-      ? query.eq("type", ledgerType)
-      : query;
-    const { data, error } = await filteredQuery;
+    const cacheKey = `${projectId}|${allRevision}`;
+    clearStaleCacheEntries(financeLedgerCache, projectId, cacheKey);
 
-    if (error) throw error;
+    let pending = financeLedgerCache.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const { data, error } = await supabase
+          .from("business_ledger")
+          .select(LEDGER_SELECT_COLUMNS)
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false });
 
-    return (data ?? []) as BusinessLedgerRow[];
-  }, [ledgerType, projectId, supabase]);
+        if (error) {
+          financeLedgerCache.delete(cacheKey);
+          throw error;
+        }
+        return (data ?? []) as BusinessLedgerRow[];
+      })();
+      financeLedgerCache.set(cacheKey, pending);
+    }
+
+    const allRows = await pending;
+    return ledgerType
+      ? allRows.filter((record) => record.type === ledgerType)
+      : allRows;
+  }, [allRevision, ledgerType, projectId, supabase]);
 
   return useFinanceQuery(load, previewData, revisionScope);
 }
 
 function useDebts(projectId: string) {
   const supabase = useMemo(() => createClient(), []);
+  const revision = useFinanceRevision("all");
   const previewData = useMemo(() => getFinancePreviewDebts(), []);
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("business_debts")
-      .select("*")
-      .eq("project_id", projectId)
-      .order("created_at", { ascending: false });
+    const cacheKey = `${projectId}|${revision}`;
+    clearStaleCacheEntries(financeDebtsCache, projectId, cacheKey);
 
-    if (error) throw error;
+    let pending = financeDebtsCache.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const { data, error } = await supabase
+          .from("business_debts")
+          .select(DEBTS_SELECT_COLUMNS)
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false });
 
-    return (data ?? []) as BusinessDebtsRow[];
-  }, [projectId, supabase]);
+        if (error) {
+          financeDebtsCache.delete(cacheKey);
+          throw error;
+        }
+        return (data ?? []) as BusinessDebtsRow[];
+      })();
+      financeDebtsCache.set(cacheKey, pending);
+    }
+
+    return pending;
+  }, [projectId, revision, supabase]);
 
   return useFinanceQuery(load, previewData);
 }

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -523,23 +524,39 @@ export function UserWorkspaceProvider({
     };
   }, [getClient, loadInbox, loadProject, userId]);
 
+  const contextValue = useMemo(
+    () => ({
+      project,
+      services,
+      people,
+      customers,
+      inbox,
+      inboxRealtimeError,
+      loadServices,
+      loadPeople,
+      loadCustomers,
+      loadInbox,
+      loadProject,
+      getProjectError,
+    }),
+    [
+      project,
+      services,
+      people,
+      customers,
+      inbox,
+      inboxRealtimeError,
+      loadServices,
+      loadPeople,
+      loadCustomers,
+      loadInbox,
+      loadProject,
+      getProjectError,
+    ],
+  );
+
   return (
-    <UserWorkspaceContext.Provider
-      value={{
-        project,
-        services,
-        people,
-        customers,
-        inbox,
-        inboxRealtimeError,
-        loadServices,
-        loadPeople,
-        loadCustomers,
-        loadInbox,
-        loadProject,
-        getProjectError,
-      }}
-    >
+    <UserWorkspaceContext.Provider value={contextValue}>
       {children}
     </UserWorkspaceContext.Provider>
   );

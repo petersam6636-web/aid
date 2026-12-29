@@ -14,7 +14,11 @@ import {
   getFriendlyGeminiError,
   getGeminiClient,
 } from "@/lib/ai/gemini-server";
-import { BUZAID_AI_TOOLS, executeBuzaidTool } from "@/lib/ai/tools";
+import {
+  BUZAID_AI_TOOLS,
+  createToolRequestCache,
+  executeBuzaidTool,
+} from "@/lib/ai/tools";
 import {
   sanitizeConversationHistory,
   sanitizeUserText,
@@ -67,7 +71,7 @@ export async function POST(request: Request) {
   const message = sanitizeUserText(record.message, 2000);
   if (!message) {
     return NextResponse.json(
-      { error: "Please enter a question or request for BuzAid AI." },
+      { error: "Please enter a question or request for BuzAid ai." },
       { status: 400 },
     );
   }
@@ -85,7 +89,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "BuzAid AI is not connected yet because GEMINI_API_KEY is missing on the server. Add GEMINI_API_KEY in your deployment environment variables or Settings > Secrets.",
+          "BuzAid ai is not connected yet because GEMINI_API_KEY is missing on the server. Add GEMINI_API_KEY in your deployment environment variables or Settings > Secrets.",
       },
       { status: 503 },
     );
@@ -142,6 +146,7 @@ export async function POST(request: Request) {
         );
 
         let finalAnswer = "";
+        const requestCache = createToolRequestCache();
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
           const interaction = await ai.interactions.create({
@@ -172,20 +177,38 @@ export async function POST(request: Request) {
           // Preserve all model steps (including thought signatures & tool calls)
           conversationSteps.push(...steps);
 
-          const resultSteps: InteractionInputStep[] = [];
-          for (const call of functionCalls) {
-            const callId = typeof call.id === "string" ? call.id : "";
-            const callName = typeof call.name === "string" ? call.name : "";
-            const label = getAiToolLabel(callName);
-
-            safeEnqueue(sseEvent("status", { label: `${label}…` }));
-
-            const result = await executeBuzaidTool(
-              callName,
-              call.arguments,
-              auth.context,
+          if (functionCalls.length === 1) {
+            const singleLabel = getAiToolLabel(
+              typeof functionCalls[0].name === "string"
+                ? functionCalls[0].name
+                : "",
             );
+            safeEnqueue(sseEvent("status", { label: `${singleLabel}…` }));
+          } else {
+            safeEnqueue(
+              sseEvent("status", {
+                label: `Checking ${functionCalls.length} business sources…`,
+              }),
+            );
+          }
 
+          const executed = await Promise.all(
+            functionCalls.map(async (call) => {
+              const callId = typeof call.id === "string" ? call.id : "";
+              const callName = typeof call.name === "string" ? call.name : "";
+              const label = getAiToolLabel(callName);
+              const result = await executeBuzaidTool(
+                callName,
+                call.arguments,
+                auth.context,
+                requestCache,
+              );
+              return { callId, callName, label, result };
+            }),
+          );
+
+          const resultSteps: InteractionInputStep[] = [];
+          for (const { callId, callName, label, result } of executed) {
             const toolMeta: AiExecutedToolMeta = {
               name: callName,
               label,

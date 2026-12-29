@@ -37,7 +37,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
 };
 
 export const BUZAID_AI_WELCOME_MESSAGE =
-  "Hello! I'm BuzAid AI, your business assistant. I can help you understand your sales, manage your queues, review customer debts and analyse your business performance. What would you like to know?";
+  "Hello! I'm BuzAid ai, your business assistant. I can help you understand your sales, manage your queues, review customer debts and analyse your business performance. What would you like to know?";
 
 export const SUGGESTED_AI_QUESTIONS = [
   {

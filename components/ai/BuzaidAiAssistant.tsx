@@ -193,7 +193,7 @@ function PendingActionCard({
 
       {expiredOrReloaded && (
         <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-300">
-          This confirmation expired after reloading. Ask BuzAid AI again if you still want to save it.
+          This confirmation expired after reloading. Ask BuzAid ai again if you still want to save it.
         </p>
       )}
 
@@ -429,7 +429,7 @@ export default function BuzaidAiAssistant() {
 
       const priorHistory = messages
         .filter((m) => !m.error)
-        .slice(-14)
+        .slice(-12)
         .map((m) => ({ role: m.role, content: m.content }));
 
       setMessages((current) => [...current, userMessage]);
@@ -672,12 +672,12 @@ export default function BuzaidAiAssistant() {
             <ArrowLeft size={21} aria-hidden="true" />
           </button>
           <span className="text-sm font-bold text-slate-900 dark:text-white">
-            BuzAid AI
+            BuzAid ai
           </span>
         </header>
         <LoadingState
           variant="section"
-          label="Loading BuzAid AI"
+          label="Loading BuzAid ai"
           description="Connecting to your business workspace…"
           className="flex-1"
         />
@@ -698,13 +698,13 @@ export default function BuzaidAiAssistant() {
             <ArrowLeft size={21} aria-hidden="true" />
           </button>
           <span className="text-sm font-bold text-slate-900 dark:text-white">
-            BuzAid AI
+            BuzAid ai
           </span>
         </header>
         <div className="flex flex-1 items-center justify-center p-4">
           <ErrorState
             compact
-            title="We couldn't open BuzAid AI"
+            title="We couldn't open BuzAid ai"
             description={
               project.error ??
               "Your business profile isn't available right now. Please try again."
@@ -742,7 +742,7 @@ export default function BuzaidAiAssistant() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-base font-bold text-slate-900 dark:text-white">
-                  BuzAid AI
+                  BuzAid ai
                 </h1>
                 <span className="hidden rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 sm:inline-block">
                   {activeModelMeta.label}
@@ -785,7 +785,7 @@ export default function BuzaidAiAssistant() {
             role="status"
             className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
           >
-            <span>BuzAid AI is currently paused in your AI settings.</span>
+            <span>BuzAid ai is currently paused in your AI settings.</span>
             <Link
               href="/user/settings#ai"
               className="font-semibold underline underline-offset-2"
@@ -838,7 +838,7 @@ export default function BuzaidAiAssistant() {
                 <Sparkles size={26} aria-hidden="true" />
               </div>
               <h2 className="mt-4 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                Meet BuzAid AI
+                Meet BuzAid ai
               </h2>
               <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                 {BUZAID_AI_WELCOME_MESSAGE}
@@ -1033,40 +1033,60 @@ export default function BuzaidAiAssistant() {
         {/* Composer */}
         <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5 lg:pb-3">
           <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
-            <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-1.5 pl-3.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]">
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={isSending || !settings.enabled}
-                maxLength={2000}
-                placeholder={
-                  !settings.enabled
-                    ? "BuzAid AI is paused — enable it in Settings"
-                    : "Ask about sales, debts, queues, services, or record a sale…"
-                }
-                aria-label="Message BuzAid AI"
-                className="max-h-32 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:text-white dark:placeholder:text-slate-500"
-              />
-              <button
-                type="submit"
-                disabled={
-                  !input.trim() ||
-                  isSending ||
-                  !settings.enabled ||
-                  aiUnconfigured
-                }
-                aria-label="Send message"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            <div
+              className={
+                isSending
+                  ? "buzaid-ai-input-glow transition-shadow duration-300"
+                  : "rounded-[1.08rem] p-[2px]"
+              }
+            >
+              <div
+                className={`flex items-end gap-2 rounded-2xl p-1.5 pl-3.5 transition ${
+                  isSending
+                    ? "bg-white dark:bg-[#0B1220]"
+                    : "border border-slate-200 bg-slate-50/80 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]"
+                }`}
               >
-                {isSending ? (
-                  <Loader2 size={17} className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Send size={17} aria-hidden="true" />
-                )}
-              </button>
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={isSending || !settings.enabled}
+                  maxLength={2000}
+                  placeholder={
+                    !settings.enabled
+                      ? "BuzAid ai is paused — enable it in Settings"
+                      : isSending
+                        ? "BuzAid ai is working on your request…"
+                        : "Ask about sales, debts, queues, services, or record a sale…"
+                  }
+                  aria-label="Message BuzAid ai"
+                  className="max-h-32 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    !input.trim() ||
+                    isSending ||
+                    !settings.enabled ||
+                    aiUnconfigured
+                  }
+                  aria-label="Send message"
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    isSending
+                      ? "buzaid-ai-send-glow cursor-wait"
+                      : "bg-blue-600 shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  }`}
+                >
+                  {isSending ? (
+                    <Loader2 size={17} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send size={17} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
             <p className="mt-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
               Answers use your live BuzAid business records. Changes always require your confirmation before saving.

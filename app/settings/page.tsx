@@ -5,6 +5,7 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
+import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
 
 // Cuts two half circles out of the card so it looks like a queue ticket.
 const notches =
@@ -120,6 +121,10 @@ export default function CustomerSettingsPage() {
             className="shrink-0 text-slate-400 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transition-none"
           />
         </Link>
+
+        <div className="mt-6">
+          <AboutDeveloperCard />
+        </div>
       </main>
     </CustomerAuthGate>
   );

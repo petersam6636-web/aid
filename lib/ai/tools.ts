@@ -12,6 +12,7 @@ import {
   summarizeLedger,
   summarizeQueues,
   summarizeServices,
+  type QueueRowForAi,
 } from "./analytics";
 import type { AiPendingAction } from "./config";
 import {
@@ -368,6 +369,79 @@ export type ToolExecutionResult = {
   pendingAction?: AiPendingAction;
 };
 
+type LedgerFetchResult = {
+  rows: Array<{
+    id: string;
+    type: "sale" | "income" | "expense" | "debt" | "capital";
+    amount: number;
+    description: string | null;
+    service_mode: string | null;
+    created_at: string;
+  }>;
+  truncated: boolean;
+};
+
+type DebtRowSummary = {
+  id: string;
+  full_name: string;
+  phone_number: string | null;
+  amount: number;
+  amount_paid: number;
+  balance: number;
+  description: string | null;
+  due_date: string | null;
+  status: "pending" | "partially_paid" | "paid";
+  created_at: string;
+  paid_at: string | null;
+};
+
+type DebtPaymentRowSummary = {
+  id: string;
+  debt_id: string;
+  amount: number;
+  payment_method: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+type QueueRowSummary = QueueRowForAi;
+
+type ServiceRowSummary = {
+  id: string;
+  service_name: string;
+  category: string;
+  description: string | null;
+  price: number | null;
+  created_at: string;
+};
+
+type ServiceSubRowSummary = {
+  id: string;
+  service_id: string;
+  name: string;
+  price: number | null;
+};
+
+export type ToolRequestCache = {
+  ledger: Map<string, Promise<LedgerFetchResult>>;
+  debts: Promise<DebtRowSummary[]> | null;
+  payments: Promise<DebtPaymentRowSummary[]> | null;
+  queues: Promise<{ rows: QueueRowSummary[]; truncated: boolean }> | null;
+  services: Promise<ServiceRowSummary[]> | null;
+  serviceSubs: Promise<ServiceSubRowSummary[]> | null;
+};
+
+export function createToolRequestCache(): ToolRequestCache {
+  return {
+    ledger: new Map(),
+    debts: null,
+    payments: null,
+    queues: null,
+    services: null,
+    serviceSubs: null,
+  };
+}
+
 function asObject(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -391,100 +465,170 @@ function asInt(value: unknown, fallback: number, min: number, max: number): numb
 async function fetchLedgerRows(
   ctx: AuthorizedBusinessContext,
   options?: { startIso?: string | null; endIso?: string | null; entryType?: string | null },
-) {
-  let query = ctx.supabase
-    .from("business_ledger")
-    .select("id, type, amount, description, service_mode, created_at")
-    .eq("project_id", ctx.project.id)
-    .order("created_at", { ascending: false })
-    .limit(MAX_LEDGER_ROWS);
-
-  if (options?.entryType) {
-    query = query.eq("type", options.entryType as "sale" | "income" | "expense" | "debt" | "capital");
-  }
-  if (options?.startIso) {
-    query = query.gte("created_at", options.startIso);
-  }
-  if (options?.endIso) {
-    query = query.lte("created_at", options.endIso);
+  cache?: ToolRequestCache,
+): Promise<LedgerFetchResult> {
+  const cacheKey = `${options?.entryType ?? "*"}|${options?.startIso ?? ""}|${options?.endIso ?? ""}`;
+  if (cache) {
+    const existing = cache.ledger.get(cacheKey);
+    if (existing) return existing;
   }
 
-  const { data, error } = await query;
-  if (error) throw error;
-  return {
-    rows: data ?? [],
-    truncated: (data?.length ?? 0) >= MAX_LEDGER_ROWS,
-  };
+  const promise = (async () => {
+    let query = ctx.supabase
+      .from("business_ledger")
+      .select("id, type, amount, description, service_mode, created_at")
+      .eq("project_id", ctx.project.id)
+      .order("created_at", { ascending: false })
+      .limit(MAX_LEDGER_ROWS);
+
+    if (options?.entryType) {
+      query = query.eq("type", options.entryType as "sale" | "income" | "expense" | "debt" | "capital");
+    }
+    if (options?.startIso) {
+      query = query.gte("created_at", options.startIso);
+    }
+    if (options?.endIso) {
+      query = query.lte("created_at", options.endIso);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    return {
+      rows: (data ?? []) as LedgerFetchResult["rows"],
+      truncated: (data?.length ?? 0) >= MAX_LEDGER_ROWS,
+    };
+  })();
+
+  if (cache) {
+    cache.ledger.set(cacheKey, promise);
+  }
+  return promise;
 }
 
-async function fetchDebtsAndPayments(ctx: AuthorizedBusinessContext) {
-  const { data: debts, error: debtsError } = await ctx.supabase
-    .from("business_debts")
-    .select(
-      "id, full_name, phone_number, amount, amount_paid, balance, description, due_date, status, created_at, paid_at",
-    )
-    .eq("project_id", ctx.project.id)
-    .order("created_at", { ascending: false })
-    .limit(MAX_DEBT_ROWS);
+async function fetchDebtsAndPayments(
+  ctx: AuthorizedBusinessContext,
+  options?: { includePayments?: boolean },
+  cache?: ToolRequestCache,
+): Promise<{ debts: DebtRowSummary[]; payments: DebtPaymentRowSummary[] }> {
+  const includePayments = options?.includePayments ?? true;
 
-  if (debtsError) throw debtsError;
-  const debtRows = debts ?? [];
-  const debtIds = debtRows.map((d) => d.id);
+  let debtsPromise = cache?.debts ?? null;
+  if (!debtsPromise) {
+    debtsPromise = (async () => {
+      const { data: debts, error: debtsError } = await ctx.supabase
+        .from("business_debts")
+        .select(
+          "id, full_name, phone_number, amount, amount_paid, balance, description, due_date, status, created_at, paid_at",
+        )
+        .eq("project_id", ctx.project.id)
+        .order("created_at", { ascending: false })
+        .limit(MAX_DEBT_ROWS);
 
-  if (debtIds.length === 0) {
+      if (debtsError) throw debtsError;
+      return (debts ?? []) as DebtRowSummary[];
+    })();
+    if (cache) cache.debts = debtsPromise;
+  }
+
+  const debtRows = await debtsPromise;
+  if (!includePayments || debtRows.length === 0) {
     return { debts: debtRows, payments: [] };
   }
 
-  const { data: payments, error: paymentsError } = await ctx.supabase
-    .from("debt_payments")
-    .select("id, debt_id, amount, payment_method, note, created_at")
-    .in("debt_id", debtIds)
-    .order("created_at", { ascending: false })
-    .limit(MAX_PAYMENT_ROWS);
+  let paymentsPromise = cache?.payments ?? null;
+  if (!paymentsPromise) {
+    const debtIds = debtRows.map((d) => d.id);
+    paymentsPromise = (async () => {
+      const { data: payments, error: paymentsError } = await ctx.supabase
+        .from("debt_payments")
+        .select("id, debt_id, amount, payment_method, note, created_at")
+        .in("debt_id", debtIds)
+        .order("created_at", { ascending: false })
+        .limit(MAX_PAYMENT_ROWS);
 
-  if (paymentsError) throw paymentsError;
-  return { debts: debtRows, payments: payments ?? [] };
+      if (paymentsError) throw paymentsError;
+      return (payments ?? []) as DebtPaymentRowSummary[];
+    })();
+    if (cache) cache.payments = paymentsPromise;
+  }
+
+  return { debts: debtRows, payments: await paymentsPromise };
 }
 
-async function fetchQueuesAndServices(ctx: AuthorizedBusinessContext) {
-  const [queuesResult, servicesResult] = await Promise.all([
-    ctx.supabase
-      .from("service_queues")
-      .select(
-        "id, name, phone_number, service_id, served, served_at, created_at, cancelled, cancelled_at, called_at, userMode",
-      )
-      .eq("project_id", ctx.project.id)
-      .order("created_at", { ascending: false })
-      .limit(MAX_QUEUE_ROWS),
-    ctx.supabase
-      .from("services")
-      .select("id, service_name, category, description, price, created_at")
-      .eq("project_id", ctx.project.id)
-      .order("created_at", { ascending: false })
-      .limit(100),
+async function fetchQueuesAndServices(
+  ctx: AuthorizedBusinessContext,
+  options?: { includeSubServices?: boolean },
+  cache?: ToolRequestCache,
+): Promise<{
+  queues: QueueRowSummary[];
+  services: ServiceRowSummary[];
+  serviceSubs: ServiceSubRowSummary[];
+  queuesTruncated: boolean;
+}> {
+  const includeSubServices = options?.includeSubServices ?? true;
+
+  let queuesPromise = cache?.queues ?? null;
+  if (!queuesPromise) {
+    queuesPromise = (async () => {
+      const { data, error } = await ctx.supabase
+        .from("service_queues")
+        .select(
+          "id, name, phone_number, service_id, served, served_at, created_at, cancelled, cancelled_at, called_at, userMode",
+        )
+        .eq("project_id", ctx.project.id)
+        .order("created_at", { ascending: false })
+        .limit(MAX_QUEUE_ROWS);
+      if (error) throw error;
+      const rows = (data ?? []) as QueueRowSummary[];
+      return { rows, truncated: rows.length >= MAX_QUEUE_ROWS };
+    })();
+    if (cache) cache.queues = queuesPromise;
+  }
+
+  let servicesPromise = cache?.services ?? null;
+  if (!servicesPromise) {
+    servicesPromise = (async () => {
+      const { data, error } = await ctx.supabase
+        .from("services")
+        .select("id, service_name, category, description, price, created_at")
+        .eq("project_id", ctx.project.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      return (data ?? []) as ServiceRowSummary[];
+    })();
+    if (cache) cache.services = servicesPromise;
+  }
+
+  const [queuesResult, services] = await Promise.all([
+    queuesPromise,
+    servicesPromise,
   ]);
 
-  if (queuesResult.error) throw queuesResult.error;
-  if (servicesResult.error) throw servicesResult.error;
-
-  const services = servicesResult.data ?? [];
-  const serviceIds = services.map((s) => s.id);
-  const subsResult =
-    serviceIds.length > 0
-      ? await ctx.supabase
+  let serviceSubs: ServiceSubRowSummary[] = [];
+  if (includeSubServices && services.length > 0) {
+    let subsPromise = cache?.serviceSubs ?? null;
+    if (!subsPromise) {
+      const serviceIds = services.map((s) => s.id);
+      subsPromise = (async () => {
+        const { data, error } = await ctx.supabase
           .from("service_sub")
           .select("id, service_id, name, price")
           .in("service_id", serviceIds)
-          .limit(300)
-      : { data: [], error: null };
-
-  if (subsResult.error) throw subsResult.error;
+          .limit(300);
+        if (error) throw error;
+        return (data ?? []) as ServiceSubRowSummary[];
+      })();
+      if (cache) cache.serviceSubs = subsPromise;
+    }
+    serviceSubs = await subsPromise;
+  }
 
   return {
-    queues: queuesResult.data ?? [],
+    queues: queuesResult.rows,
     services,
-    serviceSubs: subsResult.data ?? [],
-    queuesTruncated: (queuesResult.data?.length ?? 0) >= MAX_QUEUE_ROWS,
+    serviceSubs,
+    queuesTruncated: queuesResult.truncated,
   };
 }
 
@@ -492,6 +636,7 @@ export async function executeBuzaidTool(
   toolName: string,
   rawArgs: unknown,
   ctx: AuthorizedBusinessContext,
+  cache?: ToolRequestCache,
 ): Promise<ToolExecutionResult> {
   const args = asObject(rawArgs);
 
@@ -503,10 +648,14 @@ export async function executeBuzaidTool(
           startDate: asString(args.start_date),
           endDate: asString(args.end_date),
         });
-        const { rows, truncated } = await fetchLedgerRows(ctx, {
-          startIso: range.startIso,
-          endIso: range.endIso,
-        });
+        const { rows, truncated } = await fetchLedgerRows(
+          ctx,
+          {
+            startIso: range.startIso,
+            endIso: range.endIso,
+          },
+          cache,
+        );
         const summary = summarizeLedger(rows, range, {
           includeRecords: asBoolean(args.include_records, false),
           recordLimit: asInt(args.limit, 15, 1, 25),
@@ -536,10 +685,14 @@ export async function executeBuzaidTool(
               ? currentRange.endIso
               : comparisonRange.endIso
             : null;
-        const { rows, truncated } = await fetchLedgerRows(ctx, {
-          startIso: earliestIso,
-          endIso: latestIso,
-        });
+        const { rows, truncated } = await fetchLedgerRows(
+          ctx,
+          {
+            startIso: earliestIso,
+            endIso: latestIso,
+          },
+          cache,
+        );
         return {
           status: "ok",
           output: {
@@ -564,11 +717,15 @@ export async function executeBuzaidTool(
           entryType === "debt"
             ? entryType
             : null;
-        const { rows, truncated } = await fetchLedgerRows(ctx, {
-          startIso: range.startIso,
-          endIso: range.endIso,
-          entryType: allowedType,
-        });
+        const { rows, truncated } = await fetchLedgerRows(
+          ctx,
+          {
+            startIso: range.startIso,
+            endIso: range.endIso,
+            entryType: allowedType,
+          },
+          cache,
+        );
         return {
           status: "ok",
           output: {
@@ -591,7 +748,11 @@ export async function executeBuzaidTool(
           statusRaw === "paid"
             ? statusRaw
             : "outstanding";
-        const { debts, payments } = await fetchDebtsAndPayments(ctx);
+        const { debts, payments } = await fetchDebtsAndPayments(
+          ctx,
+          { includePayments: true },
+          cache,
+        );
         return {
           status: "ok",
           output: summarizeDebts(debts, payments, {
@@ -608,7 +769,11 @@ export async function executeBuzaidTool(
         });
         const nameFilter = asString(args.customer_name)?.toLowerCase() ?? "";
         const limit = asInt(args.limit, 15, 1, 25);
-        const { debts, payments } = await fetchDebtsAndPayments(ctx);
+        const { debts, payments } = await fetchDebtsAndPayments(
+          ctx,
+          { includePayments: true },
+          cache,
+        );
         const debtById = new Map(debts.map((d) => [d.id, d]));
 
         const matchingPayments = payments.filter((payment) => {
@@ -655,7 +820,11 @@ export async function executeBuzaidTool(
           period: asString(args.period) ?? "today",
         });
         const { queues, services, queuesTruncated } =
-          await fetchQueuesAndServices(ctx);
+          await fetchQueuesAndServices(
+            ctx,
+            { includeSubServices: false },
+            cache,
+          );
         return {
           status: "ok",
           output: {
@@ -670,7 +839,11 @@ export async function executeBuzaidTool(
 
       case "get_services_and_popularity": {
         const { queues, services, serviceSubs } =
-          await fetchQueuesAndServices(ctx);
+          await fetchQueuesAndServices(
+            ctx,
+            { includeSubServices: asBoolean(args.include_sub_services, true) },
+            cache,
+          );
         return {
           status: "ok",
           output: summarizeServices(
@@ -694,12 +867,16 @@ export async function executeBuzaidTool(
           period: asString(args.period) ?? "this_week",
         });
         const [ledgerRes, debtRes, queueRes] = await Promise.all([
-          fetchLedgerRows(ctx, {
-            startIso: range.startIso,
-            endIso: range.endIso,
-          }),
-          fetchDebtsAndPayments(ctx),
-          fetchQueuesAndServices(ctx),
+          fetchLedgerRows(
+            ctx,
+            {
+              startIso: range.startIso,
+              endIso: range.endIso,
+            },
+            cache,
+          ),
+          fetchDebtsAndPayments(ctx, { includePayments: true }, cache),
+          fetchQueuesAndServices(ctx, { includeSubServices: false }, cache),
         ]);
         const finance = summarizeLedger(ledgerRes.rows, range, {
           includeRecords: false,
@@ -838,7 +1015,11 @@ export async function executeBuzaidTool(
       case "propose_record_debt_payment": {
         const debtId = asString(args.debt_id);
         const customerName = sanitizeUserText(args.customer_name, 120);
-        const { debts } = await fetchDebtsAndPayments(ctx);
+        const { debts } = await fetchDebtsAndPayments(
+          ctx,
+          { includePayments: false },
+          cache,
+        );
         const openDebts = debts.filter((d) => computeDebtBalance(d) > 0);
 
         const matches = debtId

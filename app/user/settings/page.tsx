@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Download,
+  Info,
   Lock,
   LogOut,
   MessageSquare,
@@ -32,6 +33,7 @@ import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
 import AiSettingsSection from "@/components/ai/AiSettingsSection";
+import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
 import LoadingState from "@/components/ui/LoadingState";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { downloadCenteredA4QrSheet } from "@/lib/queue/download-a4-qr";
@@ -46,11 +48,12 @@ const cardClass =
 const navSections = [
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "business", label: "Business", icon: Store },
-  { id: "ai", label: "BuzAid AI", icon: Sparkles },
+  { id: "ai", label: "BuzAid ai", icon: Sparkles },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "notifications", label: "Notifications", icon: BellRing },
   { id: "app", label: "Install app", icon: Smartphone },
+  { id: "about", label: "About", icon: Info },
   { id: "account", label: "Account", icon: ShieldCheck },
 ] as const;
 
@@ -523,12 +526,12 @@ export default function UserSettingsPage() {
               )}
             </SettingsCard>
 
-            {/* BuzAid AI */}
+            {/* BuzAid ai */}
             <SettingsCard
               id="ai"
               headingId="ai-settings-heading"
               icon={Sparkles}
-              title="BuzAid AI assistant"
+              title="BuzAid ai assistant"
               description="Configure your AI model, response style, conversation history and server readiness."
             >
               <AiSettingsSection />
@@ -576,6 +579,17 @@ export default function UserSettingsPage() {
               description="Add Buzaid to your home screen or desktop for faster access and offline support."
             >
               <PWAInstallCard embedded />
+            </SettingsCard>
+
+            {/* About */}
+            <SettingsCard
+              id="about"
+              headingId="about-heading"
+              icon={Info}
+              title="About Buzaid"
+              description="Platform and developer attribution."
+            >
+              <AboutDeveloperCard embedded />
             </SettingsCard>
 
             {/* Account */}
