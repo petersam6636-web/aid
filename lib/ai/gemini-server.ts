@@ -12,8 +12,16 @@ import {
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = "";
 
+function readGeminiApiKey(): string {
+  return (
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GERMINI_API_KEY?.trim() ||
+    ""
+  );
+}
+
 export function isGeminiConfigured(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY?.trim());
+  return Boolean(readGeminiApiKey());
 }
 
 export function getDefaultGeminiModel(): AllowedAiModel {
@@ -23,7 +31,7 @@ export function getDefaultGeminiModel(): AllowedAiModel {
 }
 
 export function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = readGeminiApiKey();
   if (!apiKey) return null;
 
   if (!cachedClient || cachedApiKey !== apiKey) {
