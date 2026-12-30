@@ -141,9 +141,9 @@ export default function GerminiPoolMonitor() {
             </div>
           </div>
 
-          {snapshot.featureMetrics && (
-            <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-              {(
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+            {snapshot.featureMetrics &&
+              (
                 [
                   ["business_chat", "BuzAid AI Chat"],
                   ["ai_search", "AI Search"],
@@ -164,8 +164,25 @@ export default function GerminiPoolMonitor() {
                   </span>
                 );
               })}
-            </div>
-          )}
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-slate-600 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300">
+              <span className="font-semibold text-[#0F172A] dark:text-white">Key Select:</span>
+              <span>
+                {snapshot.keySelectionSamples > 0
+                  ? `${snapshot.avgKeySelectionUs.toFixed(1)}µs avg`
+                  : "—"}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-slate-600 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300">
+              <span className="font-semibold text-[#0F172A] dark:text-white">Background Init:</span>
+              <span>
+                {snapshot.initialized ? "Ready" : "Pending"} · {snapshot.prewarmedClientCount} warm
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-slate-600 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300">
+              <span className="font-semibold text-[#0F172A] dark:text-white">Shared Sync:</span>
+              <span className="capitalize">{snapshot.sharedStorageStatus}</span>
+            </span>
+          </div>
 
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[540px] text-left text-xs">

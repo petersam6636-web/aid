@@ -1,6 +1,10 @@
 import "server-only";
 
 import { GoogleGenAI } from "@google/genai";
+import type {
+  GerminiSharedSlotMetadata,
+  GerminiSharedStatusStore,
+} from "@/lib/ai/germini-status-store";
 
 /**
  * Centralized 7-key GERMINI API management system for BuzAid.
@@ -9,8 +13,12 @@ import { GoogleGenAI } from "@google/genai";
  *   GERMINI_API_KEY, GERMINI_API_KEY2, ..., GERMINI_API_KEY7
  *
  * Never exposes, returns, or logs actual API key values.
- * Keeps proactive backup readiness (O(1) next-backup pointer updated after real requests),
- * intelligent error classification, Retry-After cooldowns, safe concurrency, and metrics.
+ * Features:
+ * - Background server-startup initialization without live test API calls
+ * - Pre-warmed preferred + backup clients for instant first-message readiness
+ * - O(1) allocation-free hot-path key selection with bitmask failover tracking
+ * - Optional, non-blocking shared status metadata sync for multi-instance deployments
+ * - Intelligent error classification, Retry-After cooldowns, safe concurrency, and metrics
  */
 
 export const GERMINI_KEY_SLOTS = [
@@ -91,6 +99,8 @@ export type GerminiFeatureMetricsSnapshot = {
   avgLatencyMs: number;
 };
 
+export type GerminiSharedStorageStatus = "disabled" | "ready" | "unavailable";
+
 export type GerminiHealthSnapshot = {
   totalRequests: number;
   successfulRequests: number;
@@ -101,6 +111,9 @@ export type GerminiHealthSnapshot = {
   avgTtftMs: number;
   avgToolMs: number;
   avgFailoverMs: number;
+  avgKeySelectionUs: number;
+  lastKeySelectionUs: number;
+  keySelectionSamples: number;
   streamingRequests: number;
   featureMetrics: Record<GerminiFeature, GerminiFeatureMetricsSnapshot>;
   preferredKeyId: GerminiKeyId | null;
@@ -108,6 +121,14 @@ export type GerminiHealthSnapshot = {
   configuredKeyCount: number;
   eligibleKeyCount: number;
   cooldownKeyCount: number;
+  prewarmedClientCount: number;
+  initialized: boolean;
+  initializedAt: string | null;
+  backgroundMaintenanceActive: boolean;
+  lastBackgroundRefreshAt: string | null;
+  lastEnvSyncAt: string | null;
+  lastSharedSyncAt: string | null;
+  sharedStorageStatus: GerminiSharedStorageStatus;
   keys: GerminiKeyHealthSnapshot[];
 };
 
@@ -121,6 +142,7 @@ type InternalSlotState = {
   lastSuccessAt: number | null;
   lastFailureAt: number | null;
   lastFailureCategory: GerminiErrorCategory | null;
+  lastUpdatedAt: number;
   successCount: number;
   failureCount: number;
   rateLimitCount: number;
@@ -134,6 +156,9 @@ type ManagerDeps = {
   readEnv?: (name: GerminiKeyEnvName) => string | undefined;
   createClient?: (apiKey: string) => GoogleGenAI;
   now?: () => number;
+  highResNowMs?: () => number;
+  sharedStore?: GerminiSharedStatusStore | null;
+  maintenanceIntervalMs?: number;
 };
 
 type FeatureMetricBucket = {
@@ -156,6 +181,9 @@ type ManagerMetrics = {
   toolSamples: number;
   failoverTotalMs: number;
   failoverSamples: number;
+  keySelectionTotalUs: number;
+  lastKeySelectionUs: number;
+  keySelectionSamples: number;
   streamingRequests: number;
   features: Record<GerminiFeature, FeatureMetricBucket>;
 };
@@ -450,16 +478,58 @@ async function runWithAttemptControl<T>(options: {
   }
 }
 
+function defaultHighResNowMs(): number {
+  return typeof globalThis.performance?.now === "function"
+    ? globalThis.performance.now()
+    : Date.now();
+}
+
 export class GerminiKeyManager {
   private readonly readEnv: (name: GerminiKeyEnvName) => string | undefined;
   private readonly createClientFn: (apiKey: string) => GoogleGenAI;
   private readonly nowFn: () => number;
+  private readonly highResNowMsFn: () => number;
   private readonly slots: InternalSlotState[];
-  private static readonly ENV_SYNC_TTL_MS = 15_000;
+  private readonly slotIndexById = new Map<GerminiKeyId, number>();
+
+  private static readonly ENV_SYNC_TTL_MS = 60_000;
+  private static readonly DEFAULT_MAINTENANCE_INTERVAL_MS = 60_000;
+  private static readonly SHARED_METADATA_TTL_MS = 10 * 60_000;
+  private static readonly SHARED_PULL_TTL_MS = 2 * 60_000;
+  private static readonly SHARED_PERSIST_DEBOUNCE_MS = 2_000;
+  private static readonly SHARED_HEALTHY_PERSIST_INTERVAL_MS = 30_000;
+  private static readonly SHARED_RECOVERY_PULL_COOLDOWN_MS = 15_000;
+
+  private readonly maintenanceIntervalMs: number;
+  private sharedStore: GerminiSharedStatusStore | null;
+  private sharedStorageStatus: GerminiSharedStorageStatus = "disabled";
+
+  // Pre-computed O(1) hot-path readiness cache (rebuilt ONLY on state changes / cooldown expiry)
   private preferredSlotIndex = -1;
   private nextBackupSlotIndex = -1;
+  private readyFallbackOrder: number[] = [];
+  private nextCooldownExpiryAt = 0;
+
+  private envBootstrapped = false;
   private lastEnvSyncAt = 0;
   private configuredKeyCountCached = 0;
+
+  // Background initialization & maintenance lifecycle
+  private initialized = false;
+  private initializedAt: number | null = null;
+  private initPromise: Promise<void> | null = null;
+  private maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+  private lastBackgroundRefreshAt: number | null = null;
+
+  // Shared storage sync throttling
+  private sharedPullInFlight: Promise<boolean> | null = null;
+  private sharedPersistTimer: ReturnType<typeof setTimeout> | null = null;
+  private sharedPersistInFlight = false;
+  private sharedPersistPending = false;
+  private lastSharedSyncAt: number | null = null;
+  private lastSharedPullAttemptAt = 0;
+  private lastSharedHealthyPersistAt = 0;
+
   private readonly metrics: ManagerMetrics = {
     totalRequests: 0,
     successfulRequests: 0,
@@ -474,6 +544,9 @@ export class GerminiKeyManager {
     toolSamples: 0,
     failoverTotalMs: 0,
     failoverSamples: 0,
+    keySelectionTotalUs: 0,
+    lastKeySelectionUs: 0,
+    keySelectionSamples: 0,
     streamingRequests: 0,
     features: {
       business_chat: { requests: 0, latencyTotalMs: 0, latencySamples: 0 },
@@ -487,65 +560,422 @@ export class GerminiKeyManager {
     this.readEnv = deps.readEnv ?? ((name) => process.env[name]);
     this.createClientFn = deps.createClient ?? defaultCreateClient;
     this.nowFn = deps.now ?? (() => Date.now());
-    this.slots = GERMINI_KEY_SLOTS.map((slot) => ({
-      id: slot.id,
-      envName: slot.envName,
-      apiKey: null,
-      client: null,
-      cooldownUntil: 0,
-      consecutiveFailures: 0,
-      lastSuccessAt: null,
-      lastFailureAt: null,
-      lastFailureCategory: null,
-      successCount: 0,
-      failureCount: 0,
-      rateLimitCount: 0,
-      quotaCount: 0,
-      inFlight: 0,
-      latencyTotalMs: 0,
-      latencySamples: 0,
-    }));
-    this.syncKeysFromEnv();
-    this.recomputeReadinessPointers();
+    this.highResNowMsFn = deps.highResNowMs ?? defaultHighResNowMs;
+    this.sharedStore = deps.sharedStore ?? null;
+    this.sharedStorageStatus = this.sharedStore?.enabled ? "ready" : "disabled";
+    this.maintenanceIntervalMs = Math.max(
+      1_000,
+      deps.maintenanceIntervalMs ?? GerminiKeyManager.DEFAULT_MAINTENANCE_INTERVAL_MS,
+    );
+
+    this.slots = GERMINI_KEY_SLOTS.map((slot, index) => {
+      this.slotIndexById.set(slot.id, index);
+      return {
+        id: slot.id,
+        envName: slot.envName,
+        apiKey: null,
+        client: null,
+        cooldownUntil: 0,
+        consecutiveFailures: 0,
+        lastSuccessAt: null,
+        lastFailureAt: null,
+        lastFailureCategory: null,
+        lastUpdatedAt: 0,
+        successCount: 0,
+        failureCount: 0,
+        rateLimitCount: 0,
+        quotaCount: 0,
+        inFlight: 0,
+        latencyTotalMs: 0,
+        latencySamples: 0,
+      };
+    });
+
+    this.syncKeysFromEnv(true);
+    this.recomputeReadinessPointers(this.nowFn());
   }
 
   /**
-   * Synchronizes all 7 GERMINI environment variables without clearing healthy state.
-   * Skips missing, blank, or duplicate key values cleanly. Throttled by ENV_SYNC_TTL_MS
-   * on the hot path so active chats avoid scanning all env vars on every single call.
+   * Attaches an optional shared status store (used for multi-instance coordination)
+   * without recreating the singleton or resetting healthy state.
    */
-  public syncKeysFromEnv(force = false): void {
+  public attachSharedStatusStore(store: GerminiSharedStatusStore | null): void {
+    this.sharedStore = store;
+    this.sharedStorageStatus = store?.enabled ? "ready" : "disabled";
+  }
+
+  /**
+   * Idempotent background initialization invoked at server startup (instrumentation.ts).
+   * - Loads the 7 env vars (if not already bootstrapped)
+   * - Pre-warms preferred & next-backup SDK client instances in memory (ZERO network calls)
+   * - Starts periodic background maintenance to expire cooldowns and refresh status
+   * - Hydrates safe shared status metadata asynchronously without blocking callers
+   */
+  public initializeInBackground(options?: {
+    startMaintenance?: boolean;
+  }): Promise<void> {
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+
+    const startMaintenance = options?.startMaintenance ?? true;
+    const nowMs = this.nowFn();
+
+    if (!this.envBootstrapped || this.configuredKeyCountCached === 0) {
+      this.syncKeysFromEnv(true);
+    }
+    this.recomputeReadinessPointers(nowMs);
+    this.prewarmPreferredClients(false);
+
+    if (!this.initialized) {
+      this.initialized = true;
+      this.initializedAt = nowMs;
+    }
+
+    if (startMaintenance) {
+      this.startBackgroundMaintenance();
+    }
+
+    this.initPromise = this.hydrateSharedStatusIfAvailable(true)
+      .then(() => {
+        this.lastBackgroundRefreshAt = this.nowFn();
+        this.prewarmPreferredClients(true);
+      })
+      .catch(() => {
+        // Shared storage hydration is strictly best-effort and must never throw.
+      })
+      .finally(() => {
+        // Allow future explicit re-init only if never finished? No: keep initialized flag
+        // and let periodic maintenance handle ongoing refreshes so init runs once.
+      });
+
+    return this.initPromise;
+  }
+
+  /**
+   * Pre-warms in-memory GoogleGenAI client wrappers (no live API calls!) so the
+   * very first AI chat/search/alert request pays zero SDK construction overhead.
+   */
+  private prewarmPreferredClients(includeBackup: boolean): void {
+    if (this.preferredSlotIndex >= 0) {
+      const preferred = this.slots[this.preferredSlotIndex];
+      if (preferred.apiKey && !preferred.client) {
+        try {
+          preferred.client = this.createClientFn(preferred.apiKey);
+        } catch {
+          // Defer error handling to actual request execution.
+        }
+      }
+    }
+
+    if (includeBackup && this.nextBackupSlotIndex >= 0) {
+      const backupIndex = this.nextBackupSlotIndex;
+      queueMicrotask(() => {
+        const backup = this.slots[backupIndex];
+        if (backup?.apiKey && !backup.client) {
+          try {
+            backup.client = this.createClientFn(backup.apiKey);
+          } catch {
+            // Defer error handling to actual request execution.
+          }
+        }
+      });
+    }
+  }
+
+  /**
+   * Starts a single unref'd background timer that clears expired cooldowns,
+   * refreshes env vars calmly, and syncs expired shared metadata if enabled.
+   */
+  public startBackgroundMaintenance(): void {
+    if (this.maintenanceTimer) return;
+    const timer = setInterval(() => {
+      this.refreshExpiredStatus();
+    }, this.maintenanceIntervalMs);
+    if (typeof timer.unref === "function") {
+      timer.unref();
+    }
+    this.maintenanceTimer = timer;
+  }
+
+  /**
+   * Stops background timers cleanly (for graceful shutdown or unit tests).
+   */
+  public dispose(): void {
+    if (this.maintenanceTimer) {
+      clearInterval(this.maintenanceTimer);
+      this.maintenanceTimer = null;
+    }
+    if (this.sharedPersistTimer) {
+      clearTimeout(this.sharedPersistTimer);
+      this.sharedPersistTimer = null;
+    }
+  }
+
+  /**
+   * Lightweight periodic maintenance pass (runs off the request hot path).
+   */
+  public refreshExpiredStatus(): void {
+    const nowMs = this.nowFn();
+    this.lastBackgroundRefreshAt = nowMs;
+
+    const envChanged =
+      !this.envBootstrapped ||
+      this.configuredKeyCountCached === 0 ||
+      nowMs - this.lastEnvSyncAt >= GerminiKeyManager.ENV_SYNC_TTL_MS
+        ? this.syncKeysFromEnv(true)
+        : false;
+
+    const cooldownExpired =
+      this.nextCooldownExpiryAt > 0 && nowMs >= this.nextCooldownExpiryAt;
+
+    if (envChanged || cooldownExpired) {
+      this.recomputeReadinessPointers(nowMs);
+      this.prewarmPreferredClients(false);
+    }
+
+    if (
+      this.sharedStore?.enabled &&
+      nowMs - this.lastSharedPullAttemptAt >= GerminiKeyManager.SHARED_PULL_TTL_MS
+    ) {
+      void this.hydrateSharedStatusIfAvailable(false);
+    }
+  }
+
+  private async hydrateSharedStatusIfAvailable(force: boolean): Promise<boolean> {
+    if (!this.sharedStore || !this.sharedStore.enabled) {
+      this.sharedStorageStatus = "disabled";
+      return false;
+    }
+
     const nowMs = this.nowFn();
     if (
       !force &&
-      this.configuredKeyCountCached > 0 &&
-      this.lastEnvSyncAt > 0 &&
-      nowMs - this.lastEnvSyncAt < GerminiKeyManager.ENV_SYNC_TTL_MS
+      nowMs - this.lastSharedPullAttemptAt < GerminiKeyManager.SHARED_RECOVERY_PULL_COOLDOWN_MS
+    ) {
+      return false;
+    }
+
+    if (this.sharedPullInFlight) {
+      return this.sharedPullInFlight;
+    }
+
+    this.lastSharedPullAttemptAt = nowMs;
+    this.sharedPullInFlight = (async () => {
+      try {
+        const entries = await this.sharedStore!.loadAll();
+        const mergeNow = this.nowFn();
+        let changed = false;
+
+        for (const entry of entries) {
+          const index = this.slotIndexById.get(entry.id);
+          if (index === undefined) continue;
+          const slot = this.slots[index];
+          if (!slot.apiKey) continue;
+
+          // Ignore stale cached metadata (never assume previously healthy keys stay healthy forever).
+          if (
+            entry.updatedAt <= 0 ||
+            mergeNow - entry.updatedAt > GerminiKeyManager.SHARED_METADATA_TTL_MS
+          ) {
+            continue;
+          }
+
+          // Never overwrite fresher local runtime state with older shared metadata.
+          if (slot.lastUpdatedAt > entry.updatedAt) {
+            continue;
+          }
+
+          // Apply active remote cooldown if it is still in the future.
+          if (entry.cooldownUntil > mergeNow) {
+            if (slot.cooldownUntil < entry.cooldownUntil) {
+              slot.cooldownUntil = entry.cooldownUntil;
+              slot.lastFailureAt = entry.lastFailureAt ?? slot.lastFailureAt;
+              slot.lastFailureCategory =
+                entry.lastFailureCategory ?? slot.lastFailureCategory;
+              slot.lastUpdatedAt = entry.updatedAt;
+              changed = true;
+            }
+          } else if (
+            slot.cooldownUntil > 0 &&
+            slot.cooldownUntil <= mergeNow &&
+            entry.lastSuccessAt !== null &&
+            (slot.lastSuccessAt === null || entry.lastSuccessAt > slot.lastSuccessAt)
+          ) {
+            slot.cooldownUntil = 0;
+            slot.lastSuccessAt = entry.lastSuccessAt;
+            slot.lastUpdatedAt = entry.updatedAt;
+            changed = true;
+          }
+
+          if (entry.lastSuccessAt !== null && (slot.lastSuccessAt === null || entry.lastSuccessAt > slot.lastSuccessAt)) {
+            slot.lastSuccessAt = entry.lastSuccessAt;
+          }
+          if (entry.lastFailureAt !== null && (slot.lastFailureAt === null || entry.lastFailureAt > slot.lastFailureAt)) {
+            slot.lastFailureAt = entry.lastFailureAt;
+            slot.lastFailureCategory = entry.lastFailureCategory ?? slot.lastFailureCategory;
+          }
+        }
+
+        if (changed) {
+          this.recomputeReadinessPointers(mergeNow);
+          this.prewarmPreferredClients(false);
+        }
+
+        this.sharedStorageStatus = "ready";
+        this.lastSharedSyncAt = mergeNow;
+        return changed;
+      } catch {
+        this.sharedStorageStatus = "unavailable";
+        return false;
+      } finally {
+        this.sharedPullInFlight = null;
+      }
+    })();
+
+    return this.sharedPullInFlight;
+  }
+
+  private buildSharedMetadataSnapshot(nowMs: number): GerminiSharedSlotMetadata[] {
+    return this.slots.map((slot) => ({
+      id: slot.id,
+      status: this.getSlotStatus(slot, nowMs),
+      cooldownUntil: slot.cooldownUntil > nowMs ? slot.cooldownUntil : 0,
+      lastSuccessAt: slot.lastSuccessAt,
+      lastFailureAt: slot.lastFailureAt,
+      lastFailureCategory: slot.lastFailureCategory,
+      successCount: slot.successCount,
+      failureCount: slot.failureCount,
+      rateLimitCount: slot.rateLimitCount,
+      quotaCount: slot.quotaCount,
+      avgLatencyMs:
+        slot.latencySamples > 0
+          ? Math.round(slot.latencyTotalMs / slot.latencySamples)
+          : 0,
+      updatedAt: slot.lastUpdatedAt || nowMs,
+    }));
+  }
+
+  /**
+   * Schedules an asynchronous, debounced write of safe metadata to shared storage.
+   * NEVER awaited on the AI request hot path.
+   */
+  private scheduleSharedPersist(urgent: boolean): void {
+    if (!this.sharedStore || !this.sharedStore.enabled) return;
+
+    const nowMs = this.nowFn();
+    if (
+      !urgent &&
+      nowMs - this.lastSharedHealthyPersistAt <
+        GerminiKeyManager.SHARED_HEALTHY_PERSIST_INTERVAL_MS
     ) {
       return;
     }
 
+    this.sharedPersistPending = true;
+    if (this.sharedPersistTimer) {
+      if (!urgent) return;
+      clearTimeout(this.sharedPersistTimer);
+      this.sharedPersistTimer = null;
+    }
+
+    const delayMs = urgent ? 150 : GerminiKeyManager.SHARED_PERSIST_DEBOUNCE_MS;
+    const timer = setTimeout(() => {
+      this.sharedPersistTimer = null;
+      void this.flushSharedPersist();
+    }, delayMs);
+    if (typeof timer.unref === "function") {
+      timer.unref();
+    }
+    this.sharedPersistTimer = timer;
+  }
+
+  private async flushSharedPersist(): Promise<void> {
+    if (!this.sharedStore || !this.sharedStore.enabled) return;
+    if (this.sharedPersistInFlight || !this.sharedPersistPending) return;
+
+    this.sharedPersistPending = false;
+    this.sharedPersistInFlight = true;
+    const nowMs = this.nowFn();
+
+    try {
+      const ok = await this.sharedStore.saveAll(
+        this.buildSharedMetadataSnapshot(nowMs),
+      );
+      if (ok) {
+        this.sharedStorageStatus = "ready";
+        this.lastSharedSyncAt = nowMs;
+        this.lastSharedHealthyPersistAt = nowMs;
+      } else {
+        this.sharedStorageStatus = "unavailable";
+      }
+    } catch {
+      this.sharedStorageStatus = "unavailable";
+    } finally {
+      this.sharedPersistInFlight = false;
+    }
+  }
+
+  /**
+   * Synchronizes all 7 GERMINI environment variables without clearing healthy state.
+   * Skips missing, blank, or duplicate key values cleanly.
+   * Returns true if any slot key configuration changed.
+   */
+  public syncKeysFromEnv(force = false): boolean {
+    const nowMs = this.nowFn();
+    if (
+      !force &&
+      this.envBootstrapped &&
+      this.configuredKeyCountCached > 0 &&
+      nowMs - this.lastEnvSyncAt < GerminiKeyManager.ENV_SYNC_TTL_MS
+    ) {
+      return false;
+    }
+
     const seenKeys = new Set<string>();
     let count = 0;
+    let changed = false;
+
     for (const slot of this.slots) {
       const raw = this.readEnv(slot.envName)?.trim() ?? "";
       if (!raw || seenKeys.has(raw)) {
-        slot.apiKey = null;
-        slot.client = null;
+        if (slot.apiKey !== null) {
+          slot.apiKey = null;
+          slot.client = null;
+          slot.lastUpdatedAt = nowMs;
+          changed = true;
+        }
         continue;
       }
       seenKeys.add(raw);
       count += 1;
       if (slot.apiKey !== raw) {
+        const hadPreviousKey = slot.apiKey !== null;
         slot.apiKey = raw;
         slot.client = null;
         slot.cooldownUntil = 0;
         slot.consecutiveFailures = 0;
         slot.lastFailureCategory = null;
+        // Leave lastUpdatedAt at 0 on initial boot so freshly restarted instances
+        // can hydrate active shared cooldowns written moments before startup.
+        if (hadPreviousKey) {
+          slot.lastUpdatedAt = nowMs;
+        }
+        changed = true;
       }
+    }
+
+    if (count !== this.configuredKeyCountCached) {
+      changed = true;
     }
     this.configuredKeyCountCached = count;
     this.lastEnvSyncAt = nowMs;
+    this.envBootstrapped = true;
+
+    if (changed) {
+      this.recomputeReadinessPointers(nowMs);
+    }
+    return changed;
   }
 
   private getSlotStatus(slot: InternalSlotState, nowMs: number): GerminiKeyStatus {
@@ -558,54 +988,90 @@ export class GerminiKeyManager {
   }
 
   /**
-   * Proactively maintains preferredSlotIndex and nextBackupSlotIndex in O(7)
-   * after every state transition so failover never searches blindly under load.
+   * Recomputes preferredSlotIndex, nextBackupSlotIndex, readyFallbackOrder, and
+   * nextCooldownExpiryAt ONLY on state transitions or cooldown expiry — never on
+   * normal steady-state AI requests.
    */
-  private recomputeReadinessPointers(): void {
-    const nowMs = this.nowFn();
+  private recomputeReadinessPointers(nowMs = this.nowFn()): void {
     const healthyIndices: number[] = [];
     const recoveringIndices: number[] = [];
+    let earliestCooldownExpiry = 0;
 
     for (let i = 0; i < this.slots.length; i += 1) {
-      const status = this.getSlotStatus(this.slots[i], nowMs);
-      if (status === "healthy") healthyIndices.push(i);
-      else if (status === "recovering") recoveringIndices.push(i);
+      const slot = this.slots[i];
+      if (!slot.apiKey) continue;
+      if (slot.cooldownUntil > nowMs) {
+        if (earliestCooldownExpiry === 0 || slot.cooldownUntil < earliestCooldownExpiry) {
+          earliestCooldownExpiry = slot.cooldownUntil;
+        }
+        continue;
+      }
+      if (slot.lastFailureAt !== null && slot.cooldownUntil > 0 && slot.cooldownUntil <= nowMs) {
+        recoveringIndices.push(i);
+      } else {
+        healthyIndices.push(i);
+      }
     }
 
-    const eligible = [...healthyIndices, ...recoveringIndices];
-    if (eligible.length === 0) {
+    this.nextCooldownExpiryAt = earliestCooldownExpiry;
+
+    if (healthyIndices.length === 0 && recoveringIndices.length === 0) {
       this.preferredSlotIndex = -1;
       this.nextBackupSlotIndex = -1;
+      this.readyFallbackOrder = [];
       return;
     }
 
-    // Keep current preferred key if it is still healthy (avoid unnecessary random rotation).
+    if (recoveringIndices.length > 1) {
+      recoveringIndices.sort(
+        (a, b) => this.slots[a].cooldownUntil - this.slots[b].cooldownUntil,
+      );
+    }
+
+    // Keep current preferred key sticky if it is still healthy (avoids needless churn).
     if (
       this.preferredSlotIndex >= 0 &&
       healthyIndices.includes(this.preferredSlotIndex)
     ) {
-      // Keep preferred key sticky
+      // keep sticky preferredSlotIndex
     } else if (healthyIndices.length > 0) {
       this.preferredSlotIndex = healthyIndices[0];
     } else {
-      // Choose the recovering key whose cooldown expired earliest
-      recoveringIndices.sort(
-        (a, b) => this.slots[a].cooldownUntil - this.slots[b].cooldownUntil,
-      );
       this.preferredSlotIndex = recoveringIndices[0];
     }
 
-    const backups = eligible.filter((idx) => idx !== this.preferredSlotIndex);
-    this.nextBackupSlotIndex = backups.length > 0 ? backups[0] : -1;
+    // Build pre-sorted lightweight fallback cache (healthy first, then recovering)
+    const fallbackOrder: number[] = [];
+    for (let i = 0; i < healthyIndices.length; i += 1) {
+      const idx = healthyIndices[i];
+      if (idx !== this.preferredSlotIndex) fallbackOrder.push(idx);
+    }
+    for (let i = 0; i < recoveringIndices.length; i += 1) {
+      const idx = recoveringIndices[i];
+      if (idx !== this.preferredSlotIndex) fallbackOrder.push(idx);
+    }
+
+    this.readyFallbackOrder = fallbackOrder;
+    this.nextBackupSlotIndex = fallbackOrder.length > 0 ? fallbackOrder[0] : -1;
   }
 
+  /**
+   * O(1) cached read — never scans env vars or queries databases on normal requests.
+   */
   public hasConfiguredKeys(): boolean {
-    this.syncKeysFromEnv();
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
     return this.configuredKeyCountCached > 0;
   }
 
+  /**
+   * O(1) cached read — never scans env vars or queries databases on normal requests.
+   */
   public getConfiguredKeyCount(): number {
-    this.syncKeysFromEnv();
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
     return this.configuredKeyCountCached;
   }
 
@@ -647,50 +1113,69 @@ export class GerminiKeyManager {
   }
 
   /**
-   * Returns ordered eligible slot indices without duplicating tried slots.
-   * For concurrent bursts, gently prefers a ready healthy backup if the preferred
-   * slot already has >= 2 in-flight requests so customers don't pile onto one key.
+   * Allocation-free O(1) key selector using a 7-bit tried mask and pre-computed
+   * preferredSlotIndex + readyFallbackOrder cache.
+   *
+   * - Normal path: 1 bitmask check + 1 cooldown integer compare + 1 inFlight compare.
+   * - Concurrent burst (>= 2 in-flight on preferred): walks cached readyFallbackOrder.
+   * - Cooldown expiry: recomputes pointers lazily ONLY when nowMs >= nextCooldownExpiryAt.
    */
-  private pickNextEligibleSlot(tried: Set<number>): number {
-    const nowMs = this.nowFn();
-    this.recomputeReadinessPointers();
+  public selectNextSlotFast(triedMask: number, nowMs: number): number {
+    if (this.nextCooldownExpiryAt > 0 && nowMs >= this.nextCooldownExpiryAt) {
+      this.recomputeReadinessPointers(nowMs);
+    }
 
-    const candidates: number[] = [];
-    for (let i = 0; i < this.slots.length; i += 1) {
-      if (tried.has(i)) continue;
-      const status = this.getSlotStatus(this.slots[i], nowMs);
-      if (status === "healthy" || status === "recovering") {
-        candidates.push(i);
+    const pref = this.preferredSlotIndex;
+    if (pref >= 0 && (triedMask & (1 << pref)) === 0) {
+      const slot = this.slots[pref];
+      if (slot.apiKey && slot.cooldownUntil <= nowMs && slot.inFlight < 2) {
+        return pref;
       }
     }
 
-    if (candidates.length === 0) return -1;
+    let firstBusyEligible =
+      pref >= 0 &&
+      (triedMask & (1 << pref)) === 0 &&
+      this.slots[pref].apiKey !== null &&
+      this.slots[pref].cooldownUntil <= nowMs
+        ? pref
+        : -1;
 
-    // Prefer healthy over recovering, then respect preferredSlotIndex, then lower inFlight
-    candidates.sort((a, b) => {
-      const sa = this.getSlotStatus(this.slots[a], nowMs) === "healthy" ? 0 : 1;
-      const sb = this.getSlotStatus(this.slots[b], nowMs) === "healthy" ? 0 : 1;
-      if (sa !== sb) return sa - sb;
+    const fallbacks = this.readyFallbackOrder;
+    for (let i = 0; i < fallbacks.length; i += 1) {
+      const idx = fallbacks[i];
+      if ((triedMask & (1 << idx)) !== 0) continue;
+      const slot = this.slots[idx];
+      if (!slot.apiKey || slot.cooldownUntil > nowMs) continue;
+      if (slot.inFlight < 2) {
+        return idx;
+      }
+      if (firstBusyEligible === -1) {
+        firstBusyEligible = idx;
+      }
+    }
 
-      const aHeavy = this.slots[a].inFlight >= 2 ? 1 : 0;
-      const bHeavy = this.slots[b].inFlight >= 2 ? 1 : 0;
-      if (aHeavy !== bHeavy) return aHeavy - bHeavy;
+    return firstBusyEligible;
+  }
 
-      const aPreferred = a === this.preferredSlotIndex ? 0 : a === this.nextBackupSlotIndex ? 1 : 2;
-      const bPreferred = b === this.preferredSlotIndex ? 0 : b === this.nextBackupSlotIndex ? 1 : 2;
-      if (aPreferred !== bPreferred) return aPreferred - bPreferred;
-
-      return a - b;
-    });
-
-    return candidates[0];
+  /**
+   * Backward-compatible Set wrapper delegating to selectNextSlotFast.
+   */
+  public pickNextEligibleSlot(tried: Set<number>): number {
+    let mask = 0;
+    for (const idx of tried) {
+      mask |= 1 << idx;
+    }
+    return this.selectNextSlotFast(mask, this.nowFn());
   }
 
   public getPreferredClient(): GoogleGenAI | null {
-    this.syncKeysFromEnv();
-    this.recomputeReadinessPointers();
-    if (this.preferredSlotIndex >= 0) {
-      return this.getOrCreateClient(this.slots[this.preferredSlotIndex]);
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
+    const slotIndex = this.selectNextSlotFast(0, this.nowFn());
+    if (slotIndex >= 0) {
+      return this.getOrCreateClient(this.slots[slotIndex]);
     }
     const firstConfigured = this.slots.find((slot) => Boolean(slot.apiKey));
     return firstConfigured ? this.getOrCreateClient(firstConfigured) : null;
@@ -713,8 +1198,10 @@ export class GerminiKeyManager {
       context: { keyId: GerminiKeyId; attempt: number; signal: AbortSignal },
     ) => Promise<T>;
   }): Promise<{ value: T; meta: GerminiFailoverMeta }> {
-    this.syncKeysFromEnv();
-    this.recomputeReadinessPointers();
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
+
     this.metrics.totalRequests += 1;
     const featureBucket = this.metrics.features[options.feature];
     featureBucket.requests += 1;
@@ -746,7 +1233,7 @@ export class GerminiKeyManager {
       configuredCount,
       Math.max(1, options.maxAttempts ?? configuredCount),
     );
-    const tried = new Set<number>();
+    let triedMask = 0;
     let lastClassified: ClassifiedGerminiError | null = null;
     let attemptCount = 0;
     const requestStartedAt = this.nowFn();
@@ -787,12 +1274,23 @@ export class GerminiKeyManager {
             : remainingMs;
       }
 
-      const slotIndex = this.pickNextEligibleSlot(tried);
+      const selectStart = this.highResNowMsFn();
+      const slotIndex = this.selectNextSlotFast(triedMask, nowBeforeAttempt);
+      const selectUs = Math.max(0, (this.highResNowMsFn() - selectStart) * 1000);
+      this.metrics.lastKeySelectionUs = selectUs;
+      this.metrics.keySelectionTotalUs += selectUs;
+      this.metrics.keySelectionSamples += 1;
+
       if (slotIndex === -1) {
+        // Recovery hook: if all local keys appear unavailable, trigger a non-blocking
+        // background refresh from shared storage in case another instance cleared cooldowns.
+        if (triedMask === 0 && this.sharedStore?.enabled) {
+          void this.hydrateSharedStatusIfAvailable(false);
+        }
         break;
       }
 
-      tried.add(slotIndex);
+      triedMask |= 1 << slotIndex;
       const slot = this.slots[slotIndex];
       const attemptNumber = attemptCount + 1;
       if (attemptCount > 0) {
@@ -800,7 +1298,7 @@ export class GerminiKeyManager {
       }
       attemptCount = attemptNumber;
 
-      const callStart = this.nowFn();
+      const callStart = nowBeforeAttempt;
       slot.inFlight += 1;
       options.onAttemptEvent?.({
         keyId: slot.id,
@@ -822,10 +1320,12 @@ export class GerminiKeyManager {
         });
         const completedAt = this.nowFn();
         const latencyMs = Math.max(0, completedAt - callStart);
+        const wasRecovering = slot.cooldownUntil > 0;
 
         slot.cooldownUntil = 0;
         slot.consecutiveFailures = 0;
         slot.lastSuccessAt = completedAt;
+        slot.lastUpdatedAt = completedAt;
         slot.successCount += 1;
         slot.latencyTotalMs += latencyMs;
         slot.latencySamples += 1;
@@ -841,7 +1341,12 @@ export class GerminiKeyManager {
           this.metrics.failoverSamples += 1;
         }
 
-        this.recomputeReadinessPointers();
+        // Only rebuild readiness pointers on state recovery or if preferred slot changed
+        if (wasRecovering || this.preferredSlotIndex === -1) {
+          this.recomputeReadinessPointers(completedAt);
+        }
+        this.scheduleSharedPersist(wasRecovering);
+
         options.onAttemptEvent?.({
           keyId: slot.id,
           attempt: attemptNumber,
@@ -891,6 +1396,7 @@ export class GerminiKeyManager {
 
         slot.lastFailureAt = nowMs;
         slot.lastFailureCategory = classified.category;
+        slot.lastUpdatedAt = nowMs;
         slot.failureCount += 1;
         slot.consecutiveFailures += 1;
 
@@ -912,7 +1418,8 @@ export class GerminiKeyManager {
         if (classified.shouldRotateKey && classified.cooldownMs > 0) {
           slot.cooldownUntil = nowMs + classified.cooldownMs;
           // Immediately promote the pre-selected backup for subsequent concurrent requests
-          this.recomputeReadinessPointers();
+          this.recomputeReadinessPointers(nowMs);
+          this.scheduleSharedPersist(true);
         }
 
         if (
@@ -921,7 +1428,7 @@ export class GerminiKeyManager {
           classified.shouldRotateKey &&
           classified.cooldownMs > 0 &&
           attemptCount < maxAttempts &&
-          this.pickNextEligibleSlot(tried) !== -1
+          this.selectNextSlotFast(triedMask, nowMs) !== -1
         ) {
           options.onAttemptEvent?.({
             keyId: slot.id,
@@ -967,13 +1474,18 @@ export class GerminiKeyManager {
    * Returns safe, admin-only health metrics with ZERO raw API key values or prefixes.
    */
   public getHealthSnapshot(): GerminiHealthSnapshot {
-    this.syncKeysFromEnv();
-    this.recomputeReadinessPointers();
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
     const nowMs = this.nowFn();
+    if (this.nextCooldownExpiryAt > 0 && nowMs >= this.nextCooldownExpiryAt) {
+      this.recomputeReadinessPointers(nowMs);
+    }
 
     let configuredKeyCount = 0;
     let eligibleKeyCount = 0;
     let cooldownKeyCount = 0;
+    let prewarmedClientCount = 0;
 
     const keys: GerminiKeyHealthSnapshot[] = this.slots.map((slot, index) => {
       const configured = Boolean(slot.apiKey);
@@ -981,6 +1493,7 @@ export class GerminiKeyManager {
       if (configured) configuredKeyCount += 1;
       if (status === "healthy" || status === "recovering") eligibleKeyCount += 1;
       if (status === "cooldown") cooldownKeyCount += 1;
+      if (slot.client) prewarmedClientCount += 1;
 
       return {
         id: slot.id,
@@ -1022,6 +1535,13 @@ export class GerminiKeyManager {
       };
     };
 
+    const avgKeySelectionUs =
+      this.metrics.keySelectionSamples > 0
+        ? Number(
+            (this.metrics.keySelectionTotalUs / this.metrics.keySelectionSamples).toFixed(2),
+          )
+        : 0;
+
     return {
       totalRequests: this.metrics.totalRequests,
       successfulRequests: this.metrics.successfulRequests,
@@ -1044,6 +1564,9 @@ export class GerminiKeyManager {
         this.metrics.failoverSamples > 0
           ? Math.round(this.metrics.failoverTotalMs / this.metrics.failoverSamples)
           : 0,
+      avgKeySelectionUs,
+      lastKeySelectionUs: Number(this.metrics.lastKeySelectionUs.toFixed(2)),
+      keySelectionSamples: this.metrics.keySelectionSamples,
       streamingRequests: this.metrics.streamingRequests,
       featureMetrics: {
         business_chat: featureSnapshot("business_chat"),
@@ -1062,6 +1585,22 @@ export class GerminiKeyManager {
       configuredKeyCount,
       eligibleKeyCount,
       cooldownKeyCount,
+      prewarmedClientCount,
+      initialized: this.initialized,
+      initializedAt: this.initializedAt
+        ? new Date(this.initializedAt).toISOString()
+        : null,
+      backgroundMaintenanceActive: this.maintenanceTimer !== null,
+      lastBackgroundRefreshAt: this.lastBackgroundRefreshAt
+        ? new Date(this.lastBackgroundRefreshAt).toISOString()
+        : null,
+      lastEnvSyncAt: this.lastEnvSyncAt
+        ? new Date(this.lastEnvSyncAt).toISOString()
+        : null,
+      lastSharedSyncAt: this.lastSharedSyncAt
+        ? new Date(this.lastSharedSyncAt).toISOString()
+        : null,
+      sharedStorageStatus: this.sharedStorageStatus,
       keys,
     };
   }
@@ -1069,11 +1608,55 @@ export class GerminiKeyManager {
 
 const globalForGermini = globalThis as typeof globalThis & {
   __buzaidGerminiManager?: GerminiKeyManager;
+  __buzaidGerminiInitStarted?: boolean;
+  __buzaidGerminiStoreAttached?: boolean;
 };
+
+function attachDefaultSharedStoreOnce(manager: GerminiKeyManager): void {
+  if (globalForGermini.__buzaidGerminiStoreAttached) return;
+  const hasSupabaseAdminEnv = Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+        process.env.SUPABASE_SECRET_KEY?.trim()),
+  );
+  if (!hasSupabaseAdminEnv) {
+    globalForGermini.__buzaidGerminiStoreAttached = true;
+    return;
+  }
+
+  globalForGermini.__buzaidGerminiStoreAttached = true;
+  void import("@/lib/ai/germini-status-store")
+    .then(({ createSupabaseGerminiStatusStore }) => {
+      const store = createSupabaseGerminiStatusStore();
+      if (store.enabled) {
+        manager.attachSharedStatusStore(store);
+        manager.refreshExpiredStatus();
+      }
+    })
+    .catch(() => {
+      // Optional shared store failure must never break AI operations.
+    });
+}
 
 export function getGerminiManager(): GerminiKeyManager {
   if (!globalForGermini.__buzaidGerminiManager) {
     globalForGermini.__buzaidGerminiManager = new GerminiKeyManager();
   }
-  return globalForGermini.__buzaidGerminiManager;
+  const manager = globalForGermini.__buzaidGerminiManager;
+  if (!globalForGermini.__buzaidGerminiInitStarted) {
+    globalForGermini.__buzaidGerminiInitStarted = true;
+    attachDefaultSharedStoreOnce(manager);
+    void manager.initializeInBackground({ startMaintenance: true });
+  }
+  return manager;
+}
+
+/**
+ * Explicitly warms and starts background maintenance for the centralized singleton
+ * (called from Next.js server startup hook `instrumentation.ts`).
+ * Safe and idempotent to call multiple times.
+ */
+export function initializeGerminiManagerInBackground(): Promise<void> {
+  const manager = getGerminiManager();
+  return manager.initializeInBackground({ startMaintenance: true });
 }
