@@ -8,6 +8,8 @@ import {
   buildSchemaAwarenessPromptBlock,
 } from "@/lib/ai/schema-map";
 
+const CACHED_FEATURE_GUIDE_BLOCK = `BUZAID APPLICATION GUIDE (use ONLY these real screens & capabilities):\n${BUZAID_FEATURE_GUIDE.map((f) => `- ${f.area} (${f.route}): ${f.howItWorks}`).join("\n")}`;
+
 export function buildSystemInstruction(params: {
   project: Pick<
     ProjectRow,
@@ -34,6 +36,7 @@ export function buildSystemInstruction(params: {
   answerDirective?: string | null;
   compactMode?: boolean;
   includeFeatureGuide?: boolean;
+  includeCreatorProfile?: boolean;
   now?: Date;
 }): string {
   const todayKey = getAccraDateKey(params.now ?? new Date()) ?? "";
@@ -57,13 +60,15 @@ export function buildSystemInstruction(params: {
   // Ultra-fast lean prompt for single-pass prefetched lookups, creator questions, app help, and greetings
   if (params.compactMode) {
     const featureGuideBlock = params.includeFeatureGuide
-      ? `BUZAID APPLICATION GUIDE (use ONLY these real screens & capabilities):\n${BUZAID_FEATURE_GUIDE.map((f) => `- ${f.area} (${f.route}): ${f.howItWorks}`).join("\n")}`
+      ? CACHED_FEATURE_GUIDE_BLOCK
       : "";
+    const shouldIncludeCreator =
+      params.includeCreatorProfile ?? !params.prefetchedContext;
     return [
       `You are BuzAid ai for "${params.project.business_name}" (${params.project.category}), helping ${params.userName}.`,
       todayKey ? `Date (Ghana GMT): ${todayKey}.` : "",
       styleNote,
-      buildCreatorKnowledgePromptBlock(),
+      shouldIncludeCreator ? buildCreatorKnowledgePromptBlock() : "",
       featureGuideBlock,
       "Rules: Answer ONLY what was asked using GH₵ formatting and clean Markdown (short sentence for single numbers, table for comparisons/lists, headings for reports). Never invent figures, never reveal internal tech/API/database details, and if live data contains an error explain it plainly.",
       directiveNote,

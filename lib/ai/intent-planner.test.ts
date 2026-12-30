@@ -122,8 +122,20 @@ test("planBusinessQuery skips DB for greetings and keeps write/inbox/customer/ga
   assert.equal(inventory.singlePassPrefetch, false);
 
   const compound = planBusinessQuery("What are my sales today and who owes me?", { now: FIXED_NOW });
-  assert.equal(compound.intent, "complex_or_tool_loop");
-  assert.equal(compound.singlePassPrefetch, false);
+  assert.equal(compound.intent, "multi_source_report");
+  assert.equal(compound.singlePassPrefetch, true);
+  assert.deepEqual(
+    compound.plannedTools.map((t) => t.name),
+    ["get_sales_summary", "get_outstanding_debts"],
+  );
+
+  const triple = planBusinessQuery("Show my sales, debts and queue activity this week", { now: FIXED_NOW });
+  assert.equal(triple.intent, "multi_source_report");
+  assert.equal(triple.singlePassPrefetch, true);
+  assert.deepEqual(
+    triple.plannedTools.map((t) => t.name),
+    ["get_sales_summary", "get_outstanding_debts", "get_queue_activity"],
+  );
 });
 
 test("planBusinessQuery supports custom ISO date ranges and explicit report periods", () => {

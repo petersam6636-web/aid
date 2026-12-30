@@ -23,7 +23,7 @@ import { GerminiPoolError } from "@/lib/ai/germini-manager";
 import {
   createToolRequestCache,
   executeBuzaidTool,
-  getBuzaidTools,
+  selectRelevantTools,
 } from "@/lib/ai/tools";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
 import {
@@ -31,11 +31,15 @@ import {
   isComplexAnalyticalQuestion,
 } from "@/lib/ai/schema-map";
 import { planBusinessQuery } from "@/lib/ai/intent-planner";
+import { tryAnswerCreatorQuestionLocally } from "@/lib/ai/creator-profile";
 import {
   InteractionsStreamAccumulator,
   type InteractionStreamEvent,
 } from "@/lib/ai/stream-parser";
-import { compactJsonForPrompt } from "@/lib/ai/business-cache";
+import {
+  compactJsonForPrompt,
+  mapWithConcurrencyLimit,
+} from "@/lib/ai/business-cache";
 import {
   compactConversationHistory,
   sanitizeUserText,
@@ -281,6 +285,89 @@ export async function POST(request: Request) {
     );
   }
 
+  const { recentTurns, earlierSummary } = compactConversationHistory(record.history);
+  const model = normalizeAiModel(record.model);
+  const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
+    ? record.responseStyle
+    : "balanced";
+
+  const planStart = Date.now();
+  const queryPlan = planBusinessQuery(message, {
+    hasHistory: recentTurns.length > 0,
+    now: new Date(),
+  });
+  const planMs = Math.max(0, Date.now() - planStart);
+
+  // Instant local answer for standalone confirmed creator profile questions (0 Gemini calls, works even if quota exhausted)
+  const localCreatorAnswer =
+    queryPlan.intent === "creator_identity"
+      ? tryAnswerCreatorQuestionLocally(message)
+      : null;
+
+  if (localCreatorAnswer) {
+    const totalMs = Math.max(0, Date.now() - requestStart);
+    const localServerTiming = [`auth;dur=${authMs}`, `plan;dur=${planMs}`].join(", ");
+    const localStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          sseEvent("status", {
+            label: queryPlan.statusLabel,
+            requestId,
+          }),
+        );
+        controller.enqueue(sseEvent("delta", { text: localCreatorAnswer }));
+        controller.enqueue(
+          sseEvent("done", {
+            content: localCreatorAnswer,
+            toolsUsed: [],
+            pendingActions: [],
+            model,
+            requestId,
+            metrics: {
+              authMs,
+              planMs,
+              settingsMs: 0,
+              prefetchMs: 0,
+              providerMs: 0,
+              ttftMs: totalMs,
+              toolMs: 0,
+              totalMs,
+              rounds: 0,
+              intent: queryPlan.intent,
+              singlePass: true,
+              directLocal: true,
+              streamed: true,
+            },
+          }),
+        );
+        controller.close();
+      },
+    });
+    console.info("[BuzaidAI] chat_complete", {
+      requestId,
+      provider: "local",
+      status: "ok",
+      intent: queryPlan.intent,
+      directLocal: true,
+      singlePass: true,
+      rounds: 0,
+      authMs,
+      planMs,
+      totalMs,
+    });
+    return new Response(localStream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+        "X-Request-Id": requestId,
+        "Server-Timing": localServerTiming,
+      },
+    });
+  }
+
   // Strictly check ONLY ChatPage primary key (KEY 1) — never KEY 2 or KEY 3
   if (!hasChatGeminiConfig()) {
     console.warn("[BuzaidAI] chat_complete", {
@@ -301,19 +388,6 @@ export async function POST(request: Request) {
       { status: 503 },
     );
   }
-
-  const { recentTurns, earlierSummary } = compactConversationHistory(record.history);
-  const model = normalizeAiModel(record.model);
-  const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
-    ? record.responseStyle
-    : "balanced";
-
-  const planStart = Date.now();
-  const queryPlan = planBusinessQuery(message, {
-    hasHistory: recentTurns.length > 0,
-    now: new Date(),
-  });
-  const planMs = Math.max(0, Date.now() - planStart);
 
   const userName =
     auth.context.role.user_name?.trim() ||
@@ -408,8 +482,10 @@ export async function POST(request: Request) {
                 customerMessageMonitoring: false,
               }),
           shouldPrefetch
-            ? Promise.all(
-                queryPlan.plannedTools.map(async (planned) => {
+            ? mapWithConcurrencyLimit(
+                queryPlan.plannedTools,
+                4,
+                async (planned) => {
                   const label = getAiToolLabel(planned.name);
                   const result = await executeBuzaidTool(
                     planned.name,
@@ -424,7 +500,7 @@ export async function POST(request: Request) {
                     },
                   );
                   return { planned, label, result };
-                }),
+                },
               )
             : Promise.resolve([]),
         ]);
@@ -474,7 +550,11 @@ export async function POST(request: Request) {
           !queryPlan.requiresDatabase || usedSinglePass;
         const tools = skipToolsForRound
           ? undefined
-          : getBuzaidTools({ customerMessageMonitoring });
+          : selectRelevantTools(message, { customerMessageMonitoring });
+
+        const includeCreatorProfile =
+          queryPlan.intent === "creator_identity" ||
+          queryPlan.intent === "greeting_or_general";
 
         const systemInstruction = buildSystemInstruction({
           project: auth.context.project,
@@ -487,6 +567,7 @@ export async function POST(request: Request) {
           answerDirective: queryPlan.answerDirective,
           compactMode: skipToolsForRound,
           includeFeatureGuide: queryPlan.intent === "app_help",
+          includeCreatorProfile,
           now: new Date(),
         });
 
@@ -683,8 +764,10 @@ export async function POST(request: Request) {
           }
 
           const toolStart = Date.now();
-          const executed = await Promise.all(
-            roundResult.toolCalls.map(async (call) => {
+          const executed = await mapWithConcurrencyLimit(
+            roundResult.toolCalls,
+            4,
+            async (call) => {
               const label = getAiToolLabel(call.name);
               const result = await executeBuzaidTool(
                 call.name,
@@ -699,7 +782,7 @@ export async function POST(request: Request) {
                 },
               );
               return { call, label, result };
-            }),
+            },
           );
           totalToolMs += Math.max(0, Date.now() - toolStart);
 

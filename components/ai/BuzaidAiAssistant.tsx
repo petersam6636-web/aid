@@ -469,9 +469,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onConfirmAction: (messageId: string, action: AiPendingAction) => void;
   onCancelAction: (messageId: string, actionId: string) => void;
   onEditReplyInInbox: (conversationId: string, replyText: string) => void;
-  onRetry?: () => void;
+  onRetry?: (msg: AiChatMessage) => void;
   canRetry?: boolean;
 }) {
+  const handleRetryClick = useCallback(() => {
+    onRetry?.(msg);
+  }, [onRetry, msg]);
+
   return (
     <article
       className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
@@ -487,7 +491,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           </span>
           <div className="min-w-0 flex-1">
             {msg.error && msg.errorKind === "limit" ? (
-              <UsageLimitCard msg={msg} onRetry={onRetry} canRetry={canRetry} />
+              <UsageLimitCard msg={msg} onRetry={handleRetryClick} canRetry={canRetry} />
             ) : (
               <>
                 <div
@@ -554,7 +558,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                     <div className="mt-1 flex items-center gap-3 px-1">
                       <button
                         type="button"
-                        onClick={onRetry}
+                        onClick={handleRetryClick}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 transition hover:text-red-700 dark:text-red-300 dark:hover:text-red-200"
                       >
                         <RotateCcw size={12} aria-hidden="true" />
@@ -639,6 +643,9 @@ export default function BuzaidAiAssistant() {
   const pendingStreamTextRef = useRef("");
   const streamRafRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
+  const hasStatusLabelRef = useRef(false);
+  const isSendingRef = useRef(false);
+  const lastSubmitRef = useRef<{ prompt: string; at: number } | null>(null);
 
   const userId = project.data?.user_id ?? "";
   const projectId = project.data?.id ?? "";
@@ -872,6 +879,8 @@ export default function BuzaidAiAssistant() {
       streamRafRef.current = null;
     }
     pendingStreamTextRef.current = "";
+    isSendingRef.current = false;
+    hasStatusLabelRef.current = false;
     setIsSending(false);
     setStreamingContent("");
     setStreamingTools([]);
@@ -912,6 +921,19 @@ export default function BuzaidAiAssistant() {
     ) => {
       const prompt = rawPrompt.trim();
       if (!prompt || !settings.enabled) return;
+
+      // Ignore accidental rapid duplicate submits of the exact same prompt while already sending
+      const nowMs = Date.now();
+      if (
+        !options?.retryErrorMessageId &&
+        isSendingRef.current &&
+        lastSubmitRef.current &&
+        lastSubmitRef.current.prompt === prompt &&
+        nowMs - lastSubmitRef.current.at < 400
+      ) {
+        return;
+      }
+      lastSubmitRef.current = { prompt, at: nowMs };
 
       // Cancel any earlier in-flight request safely so older responses never overwrite newer ones
       if (abortRef.current) {
@@ -981,6 +1003,8 @@ export default function BuzaidAiAssistant() {
       }
       const priorHistory = cleanedTurns.slice(-16);
 
+      isSendingRef.current = true;
+      hasStatusLabelRef.current = true;
       setIsSending(true);
       setStatusLabel("Thinking through your request…");
       setStreamingContent("");
@@ -1055,6 +1079,7 @@ export default function BuzaidAiAssistant() {
           }
 
           if (evt.event === "status" && typeof data.label === "string") {
+            hasStatusLabelRef.current = data.label.length > 0;
             setStatusLabel(data.label);
           } else if (evt.event === "tool" && typeof data.name === "string") {
             const meta: AiExecutedToolMeta = {
@@ -1078,7 +1103,10 @@ export default function BuzaidAiAssistant() {
           } else if (evt.event === "delta" && typeof data.text === "string") {
             finalText += data.text;
             pendingStreamTextRef.current = finalText;
-            setStatusLabel("");
+            if (hasStatusLabelRef.current) {
+              hasStatusLabelRef.current = false;
+              setStatusLabel("");
+            }
             scheduleStreamFlush();
           } else if (evt.event === "error") {
             const isLimit =
@@ -1396,6 +1424,8 @@ export default function BuzaidAiAssistant() {
           pendingStreamTextRef.current = "";
           abortRef.current = null;
           abortReasonRef.current = null;
+          isSendingRef.current = false;
+          hasStatusLabelRef.current = false;
           setIsSending(false);
           setStatusLabel("");
           setStreamingContent("");
@@ -1756,7 +1786,7 @@ export default function BuzaidAiAssistant() {
                   onConfirmAction={handleConfirmAction}
                   onCancelAction={handleCancelAction}
                   onEditReplyInInbox={handleEditReplyInInbox}
-                  onRetry={() => handleRetryMessage(msg)}
+                  onRetry={handleRetryMessage}
                   canRetry={Boolean(msg.error)}
                 />
               ))}

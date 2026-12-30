@@ -18,6 +18,7 @@ export type ManagerIntentKind =
   | "business_engagement"
   | "business_report"
   | "expenses_summary"
+  | "multi_source_report"
   | "app_help"
   | "complex_or_tool_loop";
 
@@ -206,6 +207,111 @@ function shouldUseFullToolLoop(text: string): boolean {
 }
 
 /**
+ * Plans independent read-only tool calls for compound questions combining
+ * two or more distinct business domains (e.g. "sales today and who owes me" or
+ * "sales, debts and queue activity this week") so they run concurrently in one pass.
+ */
+function planCompoundReadOnlyTools(
+  text: string,
+  now: Date,
+): QueryExecutionPlan | null {
+  const lower = text.toLowerCase();
+  if (/\b(compar\w*|versus|\bvs\.?\b)\b/i.test(lower)) return null;
+
+  const customDates = extractCustomDateRange(text);
+  const explicitPeriod = detectExplicitPeriod(text);
+  const period: AiDatePeriod = explicitPeriod ?? "today";
+  const wantsSales = /\b(sales?|sold|revenue|earned|made)\b/.test(lower);
+  const wantsExpenses = /\b(expenses?|spent)\b/.test(lower);
+  const wantsDebts = /\b(debts?|owes?|owing|owed|credit)\b/.test(lower);
+  const wantsQueues = /\b(queues?|waiting|joined|served|cancelled|came\s+in)\b/.test(lower);
+  const wantsServices = /\b(services?|prices?|offer\w*)\b/.test(lower);
+
+  const plannedTools: PlannedToolCall[] = [];
+  const seenTools = new Set<string>();
+  const addTool = (tool: PlannedToolCall) => {
+    if (seenTools.has(tool.name)) return;
+    seenTools.add(tool.name);
+    plannedTools.push(tool);
+  };
+
+  if (wantsSales) {
+    addTool({
+      name: "get_sales_summary",
+      arguments: {
+        period,
+        include_records: false,
+        include_comparison: false,
+        ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+        ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+      },
+    });
+  } else if (wantsExpenses) {
+    addTool({
+      name: "get_ledger_summary",
+      arguments: {
+        period,
+        entry_type: "expense",
+        limit: 15,
+        ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+        ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+      },
+    });
+  }
+
+  if (wantsDebts) {
+    addTool({
+      name: "get_outstanding_debts",
+      arguments: { status_filter: "outstanding", limit: 15 },
+    });
+  }
+
+  if (wantsQueues) {
+    const wantsWaitingList = /\b(who\s+is\s+waiting|waiting\s+list|list\s+waiting)\b/.test(lower);
+    addTool({
+      name: "get_queue_activity",
+      arguments: {
+        period,
+        include_waiting_list: wantsWaitingList,
+        include_comparison: false,
+        ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+        ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+      },
+    });
+  }
+
+  if (wantsServices) {
+    addTool({
+      name: "get_services_and_popularity",
+      arguments: { include_sub_services: false },
+    });
+  }
+
+  if (plannedTools.length < 2) return null;
+
+  return {
+    intent: "multi_source_report",
+    metric: "multi_source",
+    period,
+    comparisonPeriod: null,
+    dateRange: resolveDateRange({
+      period,
+      startDate: customDates.startDate,
+      endDate: customDates.endDate,
+      now,
+    }),
+    requiresDatabase: true,
+    responseFormat: "report",
+    singlePassPrefetch: true,
+    thinkingLevel: "minimal",
+    statusLabel: `Checking ${plannedTools.length} business sources…`,
+    plannedTools,
+    answerDirective:
+      "Answer every part of the user's question concisely using short labeled sections or compact Markdown tables from the verified data returned. Do NOT add unrequested periods or invented details.",
+  };
+}
+
+/**
  * Lightweight, zero-model-call intent detector & query execution planner.
  * Prioritizes the manager's exact question and requested date range without
  * fetching unnecessary historical periods.
@@ -289,6 +395,19 @@ export function planBusinessQuery(
 
   // Guard: keep ambiguous follow-ups, write actions, inbox checks, and deep analytics on tool loop
   if (shouldUseFullToolLoop(message)) {
+    const isReportLike = /\b(report|overview|business\s+summary|how\s+is\s+my\s+business)\b/i.test(lower);
+    const hasWriteOrLookup =
+      /\b(record|add|log|enter|save|insert|create|register|pay\s+(?:off|for|toward)|repay|mark|update|edit|delete|remove|reply|respond|send\s+(?:a\s+)?message|draft\s+(?:a\s+)?reply|remind|inbox|unread|complaint|customer\s+message|messages?\s+from|follow[\s-]?up|awaiting\s+reply|where\s+is|position\s+(?:of|for)|status\s+(?:of|for)|find\s+customer|lookup|search\s+for|inventory|stock|quantity|unit\s+cost|cogs|true\s+profit|net\s+profit|gross\s+profit|staff|employee|why\s+did|list\s+every|show\s+each|all\s+transactions|individual\s+sales|receipts?|breakdown\s+by\s+hour|by\s+weekday)\b/i.test(
+        lower,
+      ) ||
+      /\d{6,}/.test(message) ||
+      /\bdid\s+[a-z]+\s+(?:pay|join|come)\b/i.test(lower);
+
+    if (!hasWriteOrLookup && !isReportLike) {
+      const compoundPlan = planCompoundReadOnlyTools(message, now);
+      if (compoundPlan) return compoundPlan;
+    }
+
     return {
       intent: "complex_or_tool_loop",
       metric: "general",

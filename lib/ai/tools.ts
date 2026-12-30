@@ -24,8 +24,8 @@ import {
   type QueueRowForAi,
 } from "./analytics";
 import {
-  getCachedToolOutput,
-  setCachedToolOutput,
+  getOrFetchCachedToolOutput,
+  mapWithConcurrencyLimit,
 } from "./business-cache";
 import { inspectDatabaseCapabilities } from "./schema-map";
 import type { AiPendingAction } from "./config";
@@ -737,6 +737,107 @@ export function getBuzaidTools(options?: {
   return BUZAID_AI_TOOLS;
 }
 
+const TOOL_BY_NAME = new Map<string, (typeof BUZAID_AI_TOOLS)[number] | (typeof CUSTOMER_MESSAGE_TOOLS)[number]>([
+  ...BUZAID_AI_TOOLS.map((t) => [t.name, t] as const),
+  ...CUSTOMER_MESSAGE_TOOLS.map((t) => [t.name, t] as const),
+]);
+
+/**
+ * Selects only the tools relevant to the user's request to trim prompt token
+ * overhead on full-loop Gemini calls while preserving all capabilities whenever
+ * intent is broad, compound, or ambiguous.
+ */
+export function selectRelevantTools(
+  rawMessage: string,
+  options?: { customerMessageMonitoring?: boolean },
+) {
+  const monitoring = Boolean(options?.customerMessageMonitoring);
+  const fullList = getBuzaidTools({ customerMessageMonitoring: monitoring });
+  const lower = rawMessage.trim().toLowerCase();
+  if (!lower) return fullList;
+
+  const pick = (names: readonly string[]) => {
+    const out: Array<(typeof BUZAID_AI_TOOLS)[number] | (typeof CUSTOMER_MESSAGE_TOOLS)[number]> = [];
+    for (const name of names) {
+      const tool = TOOL_BY_NAME.get(name);
+      if (!tool) continue;
+      if (
+        !monitoring &&
+        (name === "get_customer_messages_overview" ||
+          name === "get_customer_conversation" ||
+          name === "propose_customer_reply")
+      ) {
+        continue;
+      }
+      out.push(tool);
+    }
+    return out.length > 0 ? out : fullList;
+  };
+
+  const isWriteSale = /\b(record|add|log|enter|save|insert)\b.*\b(sale|sold|expense|income|capital|transaction|ledger)\b/.test(lower);
+  const isDebtPayment = /\b(pay\s+(?:off|for|toward)|repay|record.*payment|log.*payment)\b/.test(lower) && /\b(debt|owe|owed|balance|loan)\b/.test(lower);
+  const isProfileUpdate = /\b(update|edit|change|set)\b.*\b(business\s+(?:name|description|category|location|address|profile)|working\s+hours|opening\s+hours|closing\s+time)\b/.test(lower);
+  const isInboxOnly =
+    /\b(inbox|unread|complaint|customer\s+message|messages?\s+from|follow[\s-]?up|awaiting\s+reply|reply\s+to|draft\s+(?:a\s+)?reply)\b/.test(lower) &&
+    !/\b(sales?|sold|revenue|expenses?|debts?|owes?|queues?|report|overview)\b/.test(lower);
+  const isCustomerLookup =
+    (/\d{6,}/.test(rawMessage) || /\b(where\s+is|position\s+(?:of|for)|status\s+(?:of|for)|find\s+customer|lookup|search\s+for)\b/.test(lower)) &&
+    !/\b(record|add|log|update|edit|delete|report|overview)\b/.test(lower);
+  const isCapabilityGap =
+    /\b(inventory|stock|quantity|unit\s+cost|cogs|true\s+profit|net\s+profit|gross\s+profit|staff|employee)\b/.test(lower) &&
+    !/\b(record|add|log|update|edit|delete)\b/.test(lower);
+
+  if (isProfileUpdate) {
+    return pick(["get_business_profile", "propose_update_business_profile"]);
+  }
+  if (isDebtPayment) {
+    return pick([
+      "get_outstanding_debts",
+      "get_debt_payments_summary",
+      "search_customers",
+      "propose_record_debt_payment",
+    ]);
+  }
+  if (isWriteSale) {
+    return pick([
+      "propose_record_sale",
+      "propose_record_ledger_entry",
+      "get_sales_summary",
+      "get_services_and_popularity",
+    ]);
+  }
+  if (isInboxOnly && monitoring) {
+    return pick([
+      "get_customer_messages_overview",
+      "get_customer_conversation",
+      "propose_customer_reply",
+      "get_services_and_popularity",
+      "get_business_profile",
+      "search_customers",
+    ]);
+  }
+  if (isCustomerLookup) {
+    return pick([
+      "search_customers",
+      "get_queue_activity",
+      "get_outstanding_debts",
+      "get_debt_payments_summary",
+      ...(monitoring ? ["get_customer_messages_overview", "get_customer_conversation"] : []),
+    ]);
+  }
+  if (isCapabilityGap) {
+    return pick([
+      "inspect_database_capabilities",
+      "get_sales_summary",
+      "get_ledger_summary",
+      "get_services_and_popularity",
+      "run_business_analytics",
+    ]);
+  }
+
+  return fullList;
+}
+
 export type ToolExecutionResult = {
   output: Record<string, unknown>;
   status: "ok" | "error";
@@ -1070,8 +1171,10 @@ async function fetchDebtsAndPayments(
     const idChunks = chunkArray(debtRows.map((d) => d.id));
     paymentsPromise = (async () => {
       try {
-        const chunkResults = await Promise.all(
-          idChunks.map(async (chunk) => {
+        const chunkResults = await mapWithConcurrencyLimit(
+          idChunks,
+          4,
+          async (chunk) => {
             const { data: payments, error: paymentsError } = await ctx.supabase
               .from("debt_payments")
               .select("id, debt_id, amount, payment_method, note, created_at")
@@ -1080,7 +1183,7 @@ async function fetchDebtsAndPayments(
               .limit(MAX_PAYMENT_ROWS);
             if (paymentsError) throw paymentsError;
             return (payments ?? []) as DebtPaymentRowSummary[];
-          }),
+          },
         );
         const merged = chunkResults
           .flat()
@@ -1169,8 +1272,10 @@ async function fetchQueuesAndServices(
       const serviceIdChunks = chunkArray(services.map((s) => s.id));
       subsPromise = (async () => {
         try {
-          const chunkResults = await Promise.all(
-            serviceIdChunks.map(async (chunk) => {
+          const chunkResults = await mapWithConcurrencyLimit(
+            serviceIdChunks,
+            4,
+            async (chunk) => {
               const { data, error } = await ctx.supabase
                 .from("service_sub")
                 .select("id, service_id, name, price")
@@ -1178,7 +1283,7 @@ async function fetchQueuesAndServices(
                 .limit(300);
               if (error) throw error;
               return (data ?? []) as ServiceSubRowSummary[];
-            }),
+            },
           );
           return { rows: chunkResults.flat(), unavailable: false };
         } catch (err) {
@@ -1334,102 +1439,103 @@ export async function executeBuzaidTool(
         ? {}
         : null;
 
-  if (cacheableArgs && !options?.signal?.aborted) {
-    const cachedOutput = getCachedToolOutput(
-      ctx.user.id,
-      ctx.project.id,
+  const runWithTimeout = async (): Promise<ToolExecutionResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+
+    const corePromise = executeBuzaidToolCore(
       toolName,
-      cacheableArgs,
+      rawArgs,
+      ctx,
+      cache,
+      options,
     );
-    if (cachedOutput) {
-      const durationMs = Math.max(0, Date.now() - startedAt);
-      console.info("[BuzaidAI] Tool cache hit", {
-        requestId: reqTag,
-        tool: toolName,
-        durationMs,
-      });
-      return {
-        status: "ok",
-        output: cachedOutput,
-      };
-    }
-  }
+    // Guard against unhandled rejections if abort/timeout wins the race
+    corePromise.catch(() => {});
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-
-  const corePromise = executeBuzaidToolCore(
-    toolName,
-    rawArgs,
-    ctx,
-    cache,
-    options,
-  );
-  // Guard against unhandled rejections if abort/timeout wins the race
-  corePromise.catch(() => {});
-
-  const controlPromise = new Promise<ToolExecutionResult>((resolve) => {
-    if (options?.signal?.aborted) {
-      resolve({
-        status: "error",
-        output: { error: "Request was cancelled before checking business records." },
-      });
-      return;
-    }
-    onAbort = () => {
-      resolve({
-        status: "error",
-        output: { error: "Request was cancelled before checking business records." },
-      });
-    };
-    options?.signal?.addEventListener("abort", onAbort, { once: true });
-
-    if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        console.warn("[BuzaidAI] Tool timeout", {
-          requestId: reqTag,
-          tool: toolName,
-          timeoutMs,
-        });
+    const controlPromise = new Promise<ToolExecutionResult>((resolve) => {
+      if (options?.signal?.aborted) {
         resolve({
           status: "error",
-          output: {
-            error:
-              "Checking those business records took too long right now. Please try again in a moment.",
-            timedOut: true,
-          },
+          output: { error: "Request was cancelled before checking business records." },
         });
-      }, timeoutMs);
-    }
-  });
+        return;
+      }
+      onAbort = () => {
+        resolve({
+          status: "error",
+          output: { error: "Request was cancelled before checking business records." },
+        });
+      };
+      options?.signal?.addEventListener("abort", onAbort, { once: true });
 
-  try {
-    const result = await Promise.race([corePromise, controlPromise]);
-    if (
-      cacheableArgs &&
-      result.status === "ok" &&
-      result.output.datasetTruncated !== true
-    ) {
-      setCachedToolOutput(
-        ctx.user.id,
-        ctx.project.id,
-        toolName,
-        cacheableArgs,
-        result.output,
-      );
-    }
-    const durationMs = Math.max(0, Date.now() - startedAt);
-    console.info("[BuzaidAI] Tool finished", {
-      requestId: reqTag,
-      tool: toolName,
-      status: result.status,
-      durationMs,
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          console.warn("[BuzaidAI] Tool timeout", {
+            requestId: reqTag,
+            tool: toolName,
+            timeoutMs,
+          });
+          resolve({
+            status: "error",
+            output: {
+              error:
+                "Checking those business records took too long right now. Please try again in a moment.",
+              timedOut: true,
+            },
+          });
+        }, timeoutMs);
+      }
     });
+
+    try {
+      return await Promise.race([corePromise, controlPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) options?.signal?.removeEventListener("abort", onAbort);
+    }
+  };
+
+  if (cacheableArgs && !options?.signal?.aborted) {
+    const { result, cacheStatus } = await getOrFetchCachedToolOutput({
+      userId: ctx.user.id,
+      projectId: ctx.project.id,
+      toolName,
+      args: cacheableArgs,
+      fetcher: runWithTimeout,
+    });
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    if (cacheStatus === "hit" || cacheStatus === "coalesced") {
+      console.info(
+        cacheStatus === "hit"
+          ? "[BuzaidAI] Tool cache hit"
+          : "[BuzaidAI] Tool request coalesced",
+        {
+          requestId: reqTag,
+          tool: toolName,
+          durationMs,
+        },
+      );
+    } else {
+      console.info("[BuzaidAI] Tool finished", {
+        requestId: reqTag,
+        tool: toolName,
+        status: result.status,
+        durationMs,
+      });
+    }
     return result;
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (onAbort) options?.signal?.removeEventListener("abort", onAbort);
   }
+
+  const result = await runWithTimeout();
+  const durationMs = Math.max(0, Date.now() - startedAt);
+  console.info("[BuzaidAI] Tool finished", {
+    requestId: reqTag,
+    tool: toolName,
+    status: result.status,
+    durationMs,
+  });
+  return result;
 }
 
 async function executeBuzaidToolCore(
@@ -2252,21 +2358,19 @@ async function executeBuzaidToolCore(
 
         const convIdChunks = chunkArray(conversationIds);
         const [messagesChunks, nameByUserId] = await Promise.all([
-          Promise.all(
-            convIdChunks.map(async (chunk) => {
-              const res = await ctx.supabase
-                .from("messages")
-                .select(
-                  "id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at",
-                )
-                .in("conversation_id", chunk)
-                .eq("user_deleted", false)
-                .order("created_at", { ascending: false })
-                .limit(200);
-              if (res.error) throw res.error;
-              return res.data ?? [];
-            }),
-          ),
+          mapWithConcurrencyLimit(convIdChunks, 4, async (chunk) => {
+            const res = await ctx.supabase
+              .from("messages")
+              .select(
+                "id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at",
+              )
+              .in("conversation_id", chunk)
+              .eq("user_deleted", false)
+              .order("created_at", { ascending: false })
+              .limit(200);
+            if (res.error) throw res.error;
+            return res.data ?? [];
+          }),
           fetchRoleNamesCached(ctx, customerIds, cache),
         ]);
         const messagesRes = { data: messagesChunks.flat() };
@@ -2765,63 +2869,50 @@ async function executeBuzaidToolCore(
       }
 
       case "get_business_engagement": {
-        const [
-          savedRes,
-          reqTotalRes,
-          reqPendingRes,
-          reqApprovedRes,
-          reqDeclinedRes,
-          codeCountRes,
-          reportsRes,
-        ] = await Promise.all([
-          ctx.supabase
-            .from("saved_businesses")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id),
-          ctx.supabase
-            .from("queue_service_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id)
-            .eq("owner_id", ctx.user.id),
-          ctx.supabase
-            .from("queue_service_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id)
-            .eq("owner_id", ctx.user.id)
-            .eq("status", "pending"),
-          ctx.supabase
-            .from("queue_service_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id)
-            .eq("owner_id", ctx.user.id)
-            .eq("status", "approved"),
-          ctx.supabase
-            .from("queue_service_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id)
-            .eq("owner_id", ctx.user.id)
-            .eq("status", "declined"),
-          ctx.supabase
-            .from("queue_code")
-            .select("id", { count: "exact", head: true })
-            .eq("project_id", ctx.project.id),
-          ctx.supabase
-            .from("reports")
-            .select("id, reason, description, status, created_at")
-            .eq("project_id", ctx.project.id)
-            .order("created_at", { ascending: false })
-            .limit(20),
-        ]);
+        const [savedRes, reqStatusesRes, codeCountRes, reportsRes] =
+          await Promise.all([
+            ctx.supabase
+              .from("saved_businesses")
+              .select("id", { count: "exact", head: true })
+              .eq("project_id", ctx.project.id),
+            ctx.supabase
+              .from("queue_service_requests")
+              .select("status", { count: "exact" })
+              .eq("project_id", ctx.project.id)
+              .eq("owner_id", ctx.user.id)
+              .limit(1000),
+            ctx.supabase
+              .from("queue_code")
+              .select("id", { count: "exact", head: true })
+              .eq("project_id", ctx.project.id),
+            ctx.supabase
+              .from("reports")
+              .select("reason, status, created_at", { count: "exact" })
+              .eq("project_id", ctx.project.id)
+              .order("created_at", { ascending: false })
+              .limit(50),
+          ]);
 
         const partialWarnings: string[] = [];
         if (savedRes.error) partialWarnings.push("saved_businesses unavailable");
-        if (reqTotalRes.error) partialWarnings.push("queue_service_requests unavailable");
+        if (reqStatusesRes.error) partialWarnings.push("queue_service_requests unavailable");
         if (codeCountRes.error) partialWarnings.push("queue_code count unavailable");
         if (reportsRes.error) partialWarnings.push("reports unavailable");
 
+        const reqCounts = { total: 0, pending: 0, approved: 0, declined: 0 };
+        if (!reqStatusesRes.error) {
+          const rows = reqStatusesRes.data ?? [];
+          reqCounts.total = reqStatusesRes.count ?? rows.length;
+          for (const row of rows) {
+            if (row.status === "pending") reqCounts.pending += 1;
+            else if (row.status === "approved") reqCounts.approved += 1;
+            else if (row.status === "declined") reqCounts.declined += 1;
+          }
+        }
+
         const reportRows = reportsRes.error ? [] : (reportsRes.data ?? []);
         const reportCounts = {
-          total: reportRows.length,
+          total: reportsRes.error ? 0 : (reportsRes.count ?? reportRows.length),
           pending: 0,
           reviewing: 0,
           resolved: 0,
@@ -2838,14 +2929,7 @@ async function executeBuzaidToolCore(
           status: "ok",
           output: {
             savedBusinessCount: savedRes.error ? null : (savedRes.count ?? 0),
-            queueServiceRequests: reqTotalRes.error
-              ? null
-              : {
-                  total: reqTotalRes.count ?? 0,
-                  pending: reqPendingRes.error ? null : (reqPendingRes.count ?? 0),
-                  approved: reqApprovedRes.error ? null : (reqApprovedRes.count ?? 0),
-                  declined: reqDeclinedRes.error ? null : (reqDeclinedRes.count ?? 0),
-                },
+            queueServiceRequests: reqStatusesRes.error ? null : reqCounts,
             queueCheckInCodeCount: codeCountRes.error ? null : (codeCountRes.count ?? 0),
             reports: reportsRes.error
               ? null
@@ -2857,7 +2941,9 @@ async function executeBuzaidToolCore(
                     created_at: r.created_at,
                   })),
                 },
-            datasetTruncated: false,
+            datasetTruncated:
+              !reqStatusesRes.error &&
+              (reqStatusesRes.count ?? 0) > (reqStatusesRes.data?.length ?? 0),
             ...(partialWarnings.length > 0 ? { partialWarnings } : {}),
             privacyNote:
               "Aggregate counts only. Customer user IDs, reporter identities, and raw check-in codes are never exposed.",

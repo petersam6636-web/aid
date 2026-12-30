@@ -421,20 +421,22 @@ export function inspectDatabaseCapabilities(topic?: string | null) {
   };
 }
 
+const CACHED_SCHEMA_AWARENESS_BLOCK = [
+  "DATABASE & APPLICATION UNDERSTANDING (internal knowledge — never print raw table or column names to business owners):",
+  "- Business profile: name, category, location, description, working hours (updatable via propose_update_business_profile confirmation card).",
+  "- Sales & financial ledger: types are sale, income (other income), expense, capital, debt. Has amount, description, service mode, and date (NO service link, NO payment method, NO unit cost/COGS).",
+  "- Customer debts: original amount, amount paid, remaining balance, due date, status (pending / partially_paid / paid), phone number, customer name. Evidence photos & Ghana Card paths are strictly private.",
+  "- Debt repayments: amount, payment method (e.g. Cash / Mobile Money), note, date linked to each customer debt.",
+  "- Services & sub-service options: name, category, description, optional listed price (no separate products/inventory stock table yet).",
+  "- Customer queues: customer name, service, phone/phoneless mode, joined/called/served/cancelled timestamps (active = not served and not cancelled), plus queue service approval requests and QR check-in code counts.",
+  "- Engagement & feedback: saved/bookmarked business counts and issue report counts by status (pending / reviewing / resolved / rejected) without exposing customer identities.",
+  "- Cross-record customer search: search_customers matches a customer by name or phone across queues, debts, repayments, and (if Message Monitoring is ON) inbox conversations.",
+  "- App screens for guidance: Dashboard (/user), Queue & QR (/user/queue), Sales/Ledger/Create debt (/user/sales), Services (/user/service), Products (/user/product), Inbox (/user/inbox), BuzAid ai (/user/ai), Settings (/user/settings). Customer side: Home & Search (/home), Active Queue (/queue), History (/history), Settings (/settings).",
+  "- Exact formulas: Revenue = sales + other income. Net cash = sales + other income - expenses (NOT true accounting profit because COGS/unit costs are not recorded). Capital and debt repayments are separate from sales. Always use Ghana time (GMT/UTC+0) and GH₵ formatting.",
+].join("\n");
+
 export function buildSchemaAwarenessPromptBlock(): string {
-  return [
-    "DATABASE & APPLICATION UNDERSTANDING (internal knowledge — never print raw table or column names to business owners):",
-    "- Business profile: name, category, location, description, working hours (updatable via propose_update_business_profile confirmation card).",
-    "- Sales & financial ledger: types are sale, income (other income), expense, capital, debt. Has amount, description, service mode, and date (NO service link, NO payment method, NO unit cost/COGS).",
-    "- Customer debts: original amount, amount paid, remaining balance, due date, status (pending / partially_paid / paid), phone number, customer name. Evidence photos & Ghana Card paths are strictly private.",
-    "- Debt repayments: amount, payment method (e.g. Cash / Mobile Money), note, date linked to each customer debt.",
-    "- Services & sub-service options: name, category, description, optional listed price (no separate products/inventory stock table yet).",
-    "- Customer queues: customer name, service, phone/phoneless mode, joined/called/served/cancelled timestamps (active = not served and not cancelled), plus queue service approval requests and QR check-in code counts.",
-    "- Engagement & feedback: saved/bookmarked business counts and issue report counts by status (pending / reviewing / resolved / rejected) without exposing customer identities.",
-    "- Cross-record customer search: search_customers matches a customer by name or phone across queues, debts, repayments, and (if Message Monitoring is ON) inbox conversations.",
-    "- App screens for guidance: Dashboard (/user), Queue & QR (/user/queue), Sales/Ledger/Create debt (/user/sales), Services (/user/service), Products (/user/product), Inbox (/user/inbox), BuzAid ai (/user/ai), Settings (/user/settings). Customer side: Home & Search (/home), Active Queue (/queue), History (/history), Settings (/settings).",
-    "- Exact formulas: Revenue = sales + other income. Net cash = sales + other income - expenses (NOT true accounting profit because COGS/unit costs are not recorded). Capital and debt repayments are separate from sales. Always use Ghana time (GMT/UTC+0) and GH₵ formatting.",
-  ].join("\n");
+  return CACHED_SCHEMA_AWARENESS_BLOCK;
 }
 
 export type ConversationContextHint = {
