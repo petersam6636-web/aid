@@ -365,12 +365,14 @@ export async function POST(request: Request) {
           let roundText = "";
           let finalizedSteps: Array<Record<string, unknown>> = [];
 
-          // Only wrap opening/reading the stateless model call before text is emitted.
-          // Tool/DB side effects ALWAYS execute outside failover so writes never duplicate.
+          // TEMP TESTING: Pin ChatPage strictly to KEY 5 (GERMINI_API_KEY5) with no failover.
+          // Other BuzAid AI endpoints keep normal 7-key rotation unchanged.
           const { value: roundOutcome, meta } = await runWithGerminiFailover({
             feature: "business_chat",
+            pinnedKeyId: "KEY 5",
+            maxAttempts: 1,
             signal: requestController.signal,
-            canFailover: () => !emittedTextThisRound,
+            canFailover: () => false,
             onAttemptEvent: (evt) => {
               if (evt.outcome === "start") {
                 console.info("[BuzaidAI] provider_attempt_start", {

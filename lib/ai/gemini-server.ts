@@ -12,6 +12,7 @@ import {
   type GerminiErrorCategory,
   type GerminiFeature,
   type GerminiFailoverMeta,
+  type GerminiKeyId,
   type SafeProviderErrorDetails,
 } from "@/lib/ai/germini-manager";
 
@@ -42,6 +43,7 @@ export async function runWithGerminiFailover<T>(options: {
   timeoutMs?: number;
   deadlineAtMs?: number;
   maxAttempts?: number;
+  pinnedKeyId?: GerminiKeyId;
   signal?: AbortSignal;
   canFailover?: () => boolean;
   onAttemptEvent?: (event: GerminiAttemptEvent) => void;

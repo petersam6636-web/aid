@@ -642,4 +642,67 @@ test("runWithFailover emits safe diagnostic fields onAttemptEvent and does not r
   manager.dispose();
 });
 
+test("pinnedKeyId uses ONLY KEY 5 (GERMINI_API_KEY5) with zero failover", async () => {
+  // 1. Always picks KEY 5 even when KEY 1 is configured and healthy
+  const manager = makeManager({
+    GERMINI_API_KEY: "key-1-value",
+    GERMINI_API_KEY5: "key-5-value",
+    GERMINI_API_KEY6: "key-6-value",
+  });
+
+  const { value, meta } = await manager.runWithFailover({
+    feature: "business_chat",
+    pinnedKeyId: "KEY 5",
+    operation: async (client, ctx) => {
+      assert.equal(ctx.keyId, "KEY 5");
+      return getMockKey(client);
+    },
+  });
+  assert.equal(value, "key-5-value");
+  assert.equal(meta.keyId, "KEY 5");
+  assert.equal(meta.switched, false);
+
+  // 2. Never rotates away from KEY 5 on retryable 429/503 and does not block re-testing with cooldown
+  const tried: string[] = [];
+  await assert.rejects(
+    async () => {
+      await manager.runWithFailover({
+        feature: "business_chat",
+        pinnedKeyId: "KEY 5",
+        operation: async (_client, ctx) => {
+          tried.push(ctx.keyId);
+          throw Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
+        },
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError &&
+      err.category === "rate_limit" &&
+      err.attempts === 1,
+  );
+  assert.deepEqual(tried, ["KEY 5"]);
+  assert.equal(manager.getHealthSnapshot().cooldownKeyCount, 0);
+  manager.dispose();
+
+  // 3. Errors clearly when KEY 5 is missing even if KEY 1 is set
+  const missingKey5Manager = makeManager({
+    GERMINI_API_KEY: "key-1-value",
+  });
+  await assert.rejects(
+    async () => {
+      await missingKey5Manager.runWithFailover({
+        feature: "business_chat",
+        pinnedKeyId: "KEY 5",
+        operation: async () => "should-not-run",
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError &&
+      err.category === "not_configured" &&
+      err.userMessage.includes("GERMINI_API_KEY5"),
+  );
+  missingKey5Manager.dispose();
+});
+
+
 

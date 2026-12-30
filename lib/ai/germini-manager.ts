@@ -1454,6 +1454,7 @@ export class GerminiKeyManager {
     timeoutMs?: number;
     deadlineAtMs?: number;
     maxAttempts?: number;
+    pinnedKeyId?: GerminiKeyId;
     signal?: AbortSignal;
     canFailover?: () => boolean;
     onAttemptEvent?: (event: GerminiAttemptEvent) => void;
@@ -1469,6 +1470,30 @@ export class GerminiKeyManager {
     this.metrics.totalRequests += 1;
     const featureBucket = this.metrics.features[options.feature];
     featureBucket.requests += 1;
+
+    const pinnedSlotIndex = options.pinnedKeyId
+      ? this.slots.findIndex((s) => s.id === options.pinnedKeyId)
+      : -1;
+
+    if (options.pinnedKeyId) {
+      const pinnedSlot = pinnedSlotIndex >= 0 ? this.slots[pinnedSlotIndex] : null;
+      if (!pinnedSlot || !pinnedSlot.apiKey) {
+        this.metrics.failedRequests += 1;
+        const missingLabel = pinnedSlot
+          ? `${pinnedSlot.id} (${pinnedSlot.envName})`
+          : options.pinnedKeyId;
+        throw new GerminiPoolError(
+          {
+            category: "not_configured",
+            shouldRotateKey: false,
+            cooldownMs: 0,
+            httpStatus: 503,
+            userMessage: `BuzAid AI is currently pinned to ${missingLabel} for testing, but that key is not configured on the server.`,
+          },
+          0,
+        );
+      }
+    }
 
     const configuredCount = this.configuredKeyCountCached;
     if (configuredCount === 0) {
@@ -1493,10 +1518,12 @@ export class GerminiKeyManager {
       );
     }
 
-    const maxAttempts = Math.min(
-      configuredCount,
-      Math.max(1, options.maxAttempts ?? configuredCount),
-    );
+    const maxAttempts = options.pinnedKeyId
+      ? 1
+      : Math.min(
+          configuredCount,
+          Math.max(1, options.maxAttempts ?? configuredCount),
+        );
     let triedMask = 0;
     let lastClassified: ClassifiedGerminiError | null = null;
     let attemptCount = 0;
@@ -1539,7 +1566,10 @@ export class GerminiKeyManager {
       }
 
       const selectStart = this.highResNowMsFn();
-      const slotIndex = this.selectNextSlotFast(triedMask, nowBeforeAttempt);
+      const slotIndex =
+        pinnedSlotIndex >= 0
+          ? pinnedSlotIndex
+          : this.selectNextSlotFast(triedMask, nowBeforeAttempt);
       const selectUs = Math.max(0, (this.highResNowMsFn() - selectStart) * 1000);
       this.metrics.lastKeySelectionUs = selectUs;
       this.metrics.keySelectionTotalUs += selectUs;
@@ -1678,12 +1708,18 @@ export class GerminiKeyManager {
 
         const afterFirstToken = Boolean(errObj?.__afterFirstToken);
         const allowFailover =
-          !afterFirstToken && (options.canFailover ? options.canFailover() : true);
+          pinnedSlotIndex === -1 &&
+          !afterFirstToken &&
+          (options.canFailover ? options.canFailover() : true);
         const hasBudgetLeft =
           typeof options.deadlineAtMs !== "number" ||
           options.deadlineAtMs - nowMs > 2_000;
 
-        if (classified.shouldRotateKey && classified.cooldownMs > 0) {
+        if (
+          pinnedSlotIndex === -1 &&
+          classified.shouldRotateKey &&
+          classified.cooldownMs > 0
+        ) {
           slot.cooldownUntil = nowMs + classified.cooldownMs;
           // Immediately promote the pre-selected backup for subsequent concurrent requests
           this.recomputeReadinessPointers(nowMs);
