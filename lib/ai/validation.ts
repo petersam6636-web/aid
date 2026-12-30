@@ -143,6 +143,40 @@ export function validateDebtPaymentProposal(args: {
   return { ok: true as const, payload };
 }
 
+export function validateCustomerReplyProposal(args: {
+  conversationId: unknown;
+  customerId: unknown;
+  customerName: unknown;
+  replyText: unknown;
+}) {
+  const conversationId = sanitizeUserText(args.conversationId, 120);
+  const customerId = sanitizeUserText(args.customerId, 120) || null;
+  const customerName = sanitizeUserText(args.customerName, 120) || "Customer";
+  const replyText = sanitizeUserText(args.replyText, 4000);
+
+  if (!conversationId || conversationId === "announcement") {
+    return {
+      ok: false as const,
+      error: "A valid customer conversation ID is required.",
+    };
+  }
+  if (!replyText) {
+    return {
+      ok: false as const,
+      error: "Reply message cannot be empty.",
+    };
+  }
+
+  const payload: AiPendingActionPayload = {
+    actionType: "send_customer_reply",
+    conversationId,
+    customerId,
+    customerName,
+    replyText,
+  };
+  return { ok: true as const, payload };
+}
+
 type SignedEnvelope = {
   id: string;
   userId: string;

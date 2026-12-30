@@ -15,10 +15,11 @@ import {
   getGeminiClient,
 } from "@/lib/ai/gemini-server";
 import {
-  BUZAID_AI_TOOLS,
   createToolRequestCache,
   executeBuzaidTool,
+  getBuzaidTools,
 } from "@/lib/ai/tools";
+import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
 import {
   extractConversationContext,
   isComplexAnalyticalQuestion,
@@ -99,17 +100,25 @@ export async function POST(request: Request) {
     );
   }
 
+  // Verify AI Customer Message Monitoring toggle on the server (fails closed to false)
+  const serverMonitoring = await getServerCustomerMessageMonitoring(auth.context);
+  const customerMessageMonitoring = serverMonitoring.persistedInDatabase
+    ? serverMonitoring.customerMessageMonitoring
+    : record.customerMessageMonitoring === true;
+
   const userName =
     auth.context.role.user_name?.trim() ||
     auth.context.user.email?.split("@")[0] ||
     "Owner";
   const conversationContext = extractConversationContext(history);
   const needsDeeperReasoning = isComplexAnalyticalQuestion(message);
+  const activeTools = getBuzaidTools({ customerMessageMonitoring });
   const systemInstruction = buildSystemInstruction({
     project: auth.context.project,
     userName,
     responseStyle,
     conversationContext,
+    customerMessageMonitoring,
   });
 
   // Build stateless multi-turn input steps (preserving full context across turns without server retention)
@@ -161,7 +170,7 @@ export async function POST(request: Request) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             input: conversationSteps as any,
             system_instruction: systemInstruction,
-            tools: BUZAID_AI_TOOLS,
+            tools: activeTools,
             generation_config: {
               thinking_level:
                 model === "gemini-3.5-flash-lite"
@@ -213,6 +222,7 @@ export async function POST(request: Request) {
                 call.arguments,
                 auth.context,
                 requestCache,
+                { customerMessageMonitoring },
               );
               return { callId, callName, label, result };
             }),

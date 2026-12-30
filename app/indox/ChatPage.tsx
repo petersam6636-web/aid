@@ -32,6 +32,7 @@ import {
   LoaderCircle,
   LogIn,
   MessageSquareText,
+  Sparkles,
   CircleAlert,
 } from "lucide-react";
 
@@ -50,6 +51,7 @@ import {
   type ChatPreferences,
 } from "@/lib/chat/preferences";
 import { triggerPushNotification } from "@/lib/notifications";
+import { consumePendingCustomerReplyDraft } from "@/lib/ai/config";
 import type {
   ChatMessage,
   Json,
@@ -438,6 +440,7 @@ export default function ChatPage() {
 
   const [chatError, setChatError] = useState<string | null>(null);
   const [messageDraft, setMessageDraft] = useState("");
+  const [aiDraftActive, setAiDraftActive] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -1501,6 +1504,20 @@ export default function ChatPage() {
 
       setMessages(messagesToShow);
       setSelectedMemberUserId(member.user_id);
+      if (!isCustomerInbox) {
+        const pendingAiDraft = consumePendingCustomerReplyDraft(
+          result.conversation_id,
+        );
+        if (pendingAiDraft) {
+          setMessageDraft(pendingAiDraft);
+          setAiDraftActive(true);
+          window.requestAnimationFrame(() => {
+            messageInputRef.current?.focus();
+          });
+        } else {
+          setAiDraftActive(false);
+        }
+      }
       const lastMessage = messagesToShow
         .filter((message) => message[messageVisibilityColumn] !== true)
         .at(-1);
@@ -1666,6 +1683,7 @@ export default function ChatPage() {
     };
     emitTyping(false);
     setMessageDraft("");
+    setAiDraftActive(false);
     setSelectedFiles([]);
     setSendingMessage(true);
     setSendError(null);
@@ -2770,6 +2788,30 @@ export default function ChatPage() {
                     >
                       {fileError}
                     </p>
+                  )}
+                  {!isCustomerInbox && aiDraftActive && (
+                    <div
+                      role="status"
+                      className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                        <Sparkles size={13} className="shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                        <span className="truncate">
+                          Draft from BuzAid ai — review or edit before sending
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMessageDraft("");
+                          setAiDraftActive(false);
+                          messageInputRef.current?.focus();
+                        }}
+                        className="shrink-0 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100/70 dark:border-blue-500/30 dark:bg-[#111C2E] dark:text-blue-200 dark:hover:bg-[#172A46]"
+                      >
+                        Reject
+                      </button>
+                    </div>
                   )}
                   {selectedFiles.length > 0 && (
                     <div className="mb-2 flex flex-wrap gap-2">

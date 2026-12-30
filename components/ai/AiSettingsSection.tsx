@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
+import CustomerMessageMonitoringToggle from "@/components/ai/CustomerMessageMonitoringToggle";
 import {
   ALLOWED_AI_MODELS,
   DEFAULT_AI_SETTINGS,
@@ -178,6 +179,10 @@ export default function AiSettingsSection({
                 }`}
               />
             </button>
+          </div>
+
+          <div className="px-4 py-3.5">
+            <CustomerMessageMonitoringToggle />
           </div>
         </div>
       </section>

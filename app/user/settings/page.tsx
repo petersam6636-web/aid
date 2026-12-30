@@ -28,6 +28,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
+import CustomerMessageMonitoringToggle from "@/components/ai/CustomerMessageMonitoringToggle";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
@@ -543,6 +544,9 @@ export default function UserSettingsPage() {
               description="Manage your online visibility and message sound alerts."
             >
               <ChatPreferencesSettings embedded />
+              <div className="mt-4 border-t border-slate-200/70 pt-4 dark:border-[#253247]">
+                <CustomerMessageMonitoringToggle />
+              </div>
             </SettingsCard>
 
             {/* Push Notifications */}

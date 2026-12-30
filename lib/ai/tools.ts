@@ -26,6 +26,7 @@ import type { AiPendingAction } from "./config";
 import {
   sanitizeUserText,
   signPendingActionToken,
+  validateCustomerReplyProposal,
   validateDebtPaymentProposal,
   validateLedgerEntryProposal,
   validateSaleProposal,
@@ -474,6 +475,85 @@ export const BUZAID_AI_TOOLS = [
   },
 ];
 
+export const CUSTOMER_MESSAGE_TOOLS = [
+  {
+    type: "function" as const,
+    name: "get_customer_messages_overview",
+    description:
+      "Retrieve customer conversations belonging to this business (NEVER marks messages as read). Identifies unread messages, conversations awaiting a business reply, repeated follow-ups, complaints, and priority hints. Only available when AI Customer Message Monitoring is enabled.",
+    parameters: {
+      type: "object",
+      properties: {
+        filter: {
+          type: "string",
+          enum: ["all", "unread", "unanswered", "high_priority", "complaints"],
+          description: "Filter conversations (defaults to 'all').",
+        },
+        limit: {
+          type: "integer",
+          description: "Maximum conversations to return (1-25).",
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    name: "get_customer_conversation",
+    description:
+      "Read the recent messages of a specific customer conversation belonging to this business by conversation_id or customer_name so you can summarize it or prepare an accurate reply grounded in real business services and opening hours. NEVER marks messages as read.",
+    parameters: {
+      type: "object",
+      properties: {
+        conversation_id: {
+          type: "string",
+          description: "Exact conversation ID from get_customer_messages_overview.",
+        },
+        customer_name: {
+          type: "string",
+          description: "Customer display name to search for.",
+        },
+        limit: {
+          type: "integer",
+          description: "Maximum recent messages to include (1-25).",
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    name: "propose_customer_reply",
+    description:
+      "Prepare a draft reply confirmation card for a customer conversation. NEVER sends immediately — the business owner must explicitly review, edit in Inbox if desired, reject, or click Confirm & send.",
+    parameters: {
+      type: "object",
+      properties: {
+        conversation_id: {
+          type: "string",
+          description: "Exact conversation ID belonging to this business.",
+        },
+        customer_name: {
+          type: "string",
+          description: "Customer name for display on the draft card.",
+        },
+        reply_text: {
+          type: "string",
+          description: "Polite, accurate reply grounded in real business prices, services, and hours.",
+        },
+      },
+      required: ["conversation_id", "reply_text"],
+    },
+  },
+];
+
+export function getBuzaidTools(options?: {
+  customerMessageMonitoring?: boolean;
+}) {
+  if (options?.customerMessageMonitoring) {
+    return [...BUZAID_AI_TOOLS, ...CUSTOMER_MESSAGE_TOOLS];
+  }
+  return BUZAID_AI_TOOLS;
+}
+
 export type ToolExecutionResult = {
   output: Record<string, unknown>;
   status: "ok" | "error";
@@ -748,8 +828,10 @@ export async function executeBuzaidTool(
   rawArgs: unknown,
   ctx: AuthorizedBusinessContext,
   cache?: ToolRequestCache,
+  options?: { customerMessageMonitoring?: boolean },
 ): Promise<ToolExecutionResult> {
   const args = asObject(rawArgs);
+  const monitoringEnabled = options?.customerMessageMonitoring === true;
 
   try {
     switch (toolName) {
@@ -1422,6 +1504,443 @@ export async function executeBuzaidTool(
             requiresConfirmation: true,
             message:
               `Prepared a confirmation card for a ${formatGhs(payload.amount)} debt payment from ${payload.customerName} (remaining balance would become ${formatGhs(newBalance)}). Remind the owner to click "Confirm & save" to execute it.`,
+          },
+        };
+      }
+
+      case "get_customer_messages_overview": {
+        if (!monitoringEnabled) {
+          return {
+            status: "error",
+            output: {
+              error:
+                "AI Customer Message Monitoring is disabled. Enable it in Settings before checking customer messages.",
+            },
+          };
+        }
+
+        const filter = asString(args.filter) ?? "all";
+        const limit = asInt(args.limit, 15, 1, 25);
+
+        const { data: memberRows, error: memberError } = await ctx.supabase
+          .from("conversation_members")
+          .select("conversation_id, user_id, project_id")
+          .eq("project_id", ctx.project.id)
+          .limit(300);
+
+        if (memberError) throw memberError;
+
+        const members = (memberRows ?? []).filter(
+          (row) => row.conversation_id && row.conversation_id !== "announcement",
+        );
+        const ownerConversationIds = new Set(
+          members
+            .filter((row) => row.user_id === ctx.user.id)
+            .map((row) => row.conversation_id),
+        );
+
+        const customerByConversation = new Map<string, string>();
+        for (const row of members) {
+          if (
+            ownerConversationIds.has(row.conversation_id) &&
+            row.user_id !== ctx.user.id
+          ) {
+            customerByConversation.set(row.conversation_id, row.user_id);
+          }
+        }
+
+        const conversationIds = Array.from(ownerConversationIds);
+        if (conversationIds.length === 0) {
+          return {
+            status: "ok",
+            output: {
+              totalConversations: 0,
+              unreadConversations: 0,
+              unansweredConversations: 0,
+              conversations: [],
+            },
+          };
+        }
+
+        const customerIds = Array.from(
+          new Set(Array.from(customerByConversation.values())),
+        );
+
+        const [messagesRes, rolesRes] = await Promise.all([
+          ctx.supabase
+            .from("messages")
+            .select("id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at")
+            .in("conversation_id", conversationIds)
+            .eq("user_deleted", false)
+            .order("created_at", { ascending: false })
+            .limit(400),
+          customerIds.length > 0
+            ? ctx.supabase
+                .from("roles")
+                .select("user_id, user_name")
+                .in("user_id", customerIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        if (messagesRes.error) throw messagesRes.error;
+
+        const nameByUserId = new Map<string, string>();
+        for (const role of rolesRes.data ?? []) {
+          if (role.user_name?.trim()) {
+            nameByUserId.set(role.user_id, role.user_name.trim());
+          }
+        }
+
+        const messagesByConv = new Map<
+          string,
+          Array<{
+            id: string;
+            sender_id: string;
+            content: string | null;
+            is_read: boolean;
+            attachments: unknown;
+            created_at: string;
+          }>
+        >();
+
+        for (const msg of messagesRes.data ?? []) {
+          if (!msg.sender_id || msg.sender_id === "announcement") continue;
+          const list = messagesByConv.get(msg.conversation_id) ?? [];
+          list.push(msg);
+          messagesByConv.set(msg.conversation_id, list);
+        }
+
+        const complaintPattern =
+          /\b(complain|complaint|angry|bad|terrible|rude|late|wrong|broken|refund|overcharge|double\s*charge|payment\s*(?:issue|fail|problem|error)|scam|disappoint|unhappy|issue|problem|urgent|emergency|fix|help)\b/i;
+        const inquiryPattern =
+          /\b(price|cost|how\s+much|open|close|hours|time|available|availability|book|appointment|slot|when|where|service|menu)\b/i;
+
+        const summaries = conversationIds
+          .map((conversationId) => {
+            const convMessages = messagesByConv.get(conversationId) ?? [];
+            if (convMessages.length === 0) return null;
+            const latest = convMessages[0];
+            const customerId = customerByConversation.get(conversationId) ?? null;
+            const customerName =
+              (customerId ? nameByUserId.get(customerId) : null) ?? "Customer";
+
+            const unreadCount = convMessages.filter(
+              (m) => m.sender_id !== ctx.user.id && !m.is_read,
+            ).length;
+
+            let unansweredFollowUps = 0;
+            for (const m of convMessages) {
+              if (m.sender_id === ctx.user.id) break;
+              unansweredFollowUps += 1;
+            }
+            const awaitingReply = unansweredFollowUps > 0;
+            const latestText =
+              latest.content?.trim() ||
+              (Array.isArray(latest.attachments) && latest.attachments.length > 0
+                ? "[Sent attachment]"
+                : "");
+
+            const waitingMinutes = awaitingReply
+              ? Math.max(
+                  0,
+                  Math.round(
+                    (Date.now() - new Date(latest.created_at).getTime()) / 60_000,
+                  ),
+                )
+              : 0;
+
+            const isComplaint =
+              awaitingReply && complaintPattern.test(latestText);
+            let priorityHint: "high" | "normal" | "low" = "low";
+            if (
+              awaitingReply &&
+              (isComplaint || unansweredFollowUps >= 2 || waitingMinutes >= 120)
+            ) {
+              priorityHint = "high";
+            } else if (
+              awaitingReply &&
+              (inquiryPattern.test(latestText) || latestText.includes("?") || latestText.length >= 18)
+            ) {
+              priorityHint = "normal";
+            }
+
+            return {
+              conversationId,
+              customerName,
+              unreadCount,
+              awaitingReply,
+              unansweredFollowUps,
+              waitingMinutes,
+              priorityHint,
+              isComplaint,
+              lastMessagePreview: latestText.slice(0, 160),
+              lastMessageFrom:
+                latest.sender_id === ctx.user.id ? "business" : "customer",
+              lastMessageAt: latest.created_at,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+          .sort((a, b) => {
+            const rank = { high: 0, normal: 1, low: 2 };
+            if (a.awaitingReply !== b.awaitingReply) {
+              return a.awaitingReply ? -1 : 1;
+            }
+            if (rank[a.priorityHint] !== rank[b.priorityHint]) {
+              return rank[a.priorityHint] - rank[b.priorityHint];
+            }
+            return b.lastMessageAt.localeCompare(a.lastMessageAt);
+          });
+
+        const filtered = summaries.filter((item) => {
+          if (filter === "unread") return item.unreadCount > 0;
+          if (filter === "unanswered") return item.awaitingReply;
+          if (filter === "high_priority") return item.priorityHint === "high";
+          if (filter === "complaints") return item.isComplaint;
+          return true;
+        });
+
+        return {
+          status: "ok",
+          output: {
+            totalConversations: summaries.length,
+            unreadConversations: summaries.filter((s) => s.unreadCount > 0).length,
+            unansweredConversations: summaries.filter((s) => s.awaitingReply).length,
+            highPriorityCount: summaries.filter((s) => s.priorityHint === "high").length,
+            filterApplied: filter,
+            conversations: filtered.slice(0, limit),
+            note: "No messages were marked as read.",
+          },
+        };
+      }
+
+      case "get_customer_conversation": {
+        if (!monitoringEnabled) {
+          return {
+            status: "error",
+            output: {
+              error:
+                "AI Customer Message Monitoring is disabled. Enable it in Settings before reading customer conversations.",
+            },
+          };
+        }
+
+        const requestedConvId = asString(args.conversation_id);
+        const requestedName = asString(args.customer_name)?.toLowerCase() ?? "";
+        const limit = asInt(args.limit, 18, 1, 25);
+
+        const { data: memberRows, error: memberError } = await ctx.supabase
+          .from("conversation_members")
+          .select("conversation_id, user_id, project_id")
+          .eq("project_id", ctx.project.id)
+          .limit(300);
+
+        if (memberError) throw memberError;
+
+        const members = (memberRows ?? []).filter(
+          (row) => row.conversation_id && row.conversation_id !== "announcement",
+        );
+        const ownerConvIds = new Set(
+          members
+            .filter((row) => row.user_id === ctx.user.id)
+            .map((row) => row.conversation_id),
+        );
+
+        let targetConvId =
+          requestedConvId && ownerConvIds.has(requestedConvId)
+            ? requestedConvId
+            : null;
+        let customerId: string | null = null;
+
+        const customerIds = Array.from(
+          new Set(
+            members
+              .filter(
+                (row) =>
+                  ownerConvIds.has(row.conversation_id) &&
+                  row.user_id !== ctx.user.id,
+              )
+              .map((row) => row.user_id),
+          ),
+        );
+
+        const { data: roles } =
+          customerIds.length > 0
+            ? await ctx.supabase
+                .from("roles")
+                .select("user_id, user_name")
+                .in("user_id", customerIds)
+            : { data: [] };
+
+        const nameByUser = new Map<string, string>();
+        for (const r of roles ?? []) {
+          if (r.user_name?.trim()) nameByUser.set(r.user_id, r.user_name.trim());
+        }
+
+        if (!targetConvId && requestedName) {
+          const match = members.find((row) => {
+            if (
+              !ownerConvIds.has(row.conversation_id) ||
+              row.user_id === ctx.user.id
+            ) {
+              return false;
+            }
+            const name = nameByUser.get(row.user_id)?.toLowerCase() ?? "";
+            return name.includes(requestedName);
+          });
+          if (match) {
+            targetConvId = match.conversation_id;
+            customerId = match.user_id;
+          }
+        } else if (targetConvId) {
+          customerId =
+            members.find(
+              (row) =>
+                row.conversation_id === targetConvId &&
+                row.user_id !== ctx.user.id,
+            )?.user_id ?? null;
+        }
+
+        if (!targetConvId) {
+          return {
+            status: "error",
+            output: {
+              error:
+                "No matching customer conversation was found in your business.",
+            },
+          };
+        }
+
+        const [messagesRes, servicesRes] = await Promise.all([
+          ctx.supabase
+            .from("messages")
+            .select("id, sender_id, content, is_read, attachments, created_at")
+            .eq("conversation_id", targetConvId)
+            .eq("user_deleted", false)
+            .order("created_at", { ascending: false })
+            .limit(limit),
+          ctx.supabase
+            .from("services")
+            .select("service_name, category, price")
+            .eq("project_id", ctx.project.id)
+            .limit(20),
+        ]);
+
+        if (messagesRes.error) throw messagesRes.error;
+
+        const customerName =
+          (customerId ? nameByUser.get(customerId) : null) ?? "Customer";
+
+        return {
+          status: "ok",
+          output: {
+            conversationId: targetConvId,
+            customerName,
+            messages: [...(messagesRes.data ?? [])].reverse().map((m) => ({
+              sender: m.sender_id === ctx.user.id ? "business" : "customer",
+              content:
+                m.content?.trim() ||
+                (Array.isArray(m.attachments) && m.attachments.length > 0
+                  ? "[Attachment]"
+                  : ""),
+              isRead: m.is_read,
+              createdAt: m.created_at,
+            })),
+            businessHours: ctx.project.working_hours,
+            services: servicesRes.data ?? [],
+            note: "Read-only lookup; no messages were marked as read.",
+          },
+        };
+      }
+
+      case "propose_customer_reply": {
+        if (!monitoringEnabled) {
+          return {
+            status: "error",
+            output: {
+              error:
+                "AI Customer Message Monitoring is disabled. Enable it in Settings before preparing reply drafts.",
+            },
+          };
+        }
+
+        const conversationId = asString(args.conversation_id) ?? "";
+        const { data: convMembers, error: memberError } = await ctx.supabase
+          .from("conversation_members")
+          .select("user_id, project_id")
+          .eq("conversation_id", conversationId)
+          .eq("project_id", ctx.project.id);
+
+        if (memberError) throw memberError;
+        const ownerInConv = (convMembers ?? []).some(
+          (row) => row.user_id === ctx.user.id,
+        );
+        if (!ownerInConv) {
+          return {
+            status: "error",
+            output: {
+              error: "That conversation does not belong to your business.",
+            },
+          };
+        }
+
+        const customerId =
+          (convMembers ?? []).find((row) => row.user_id !== ctx.user.id)
+            ?.user_id ?? null;
+
+        let customerName = asString(args.customer_name) ?? "";
+        if (!customerName && customerId) {
+          const { data: roleRow } = await ctx.supabase
+            .from("roles")
+            .select("user_name")
+            .eq("user_id", customerId)
+            .maybeSingle();
+          customerName = roleRow?.user_name?.trim() || "Customer";
+        }
+
+        const validation = validateCustomerReplyProposal({
+          conversationId,
+          customerId,
+          customerName: customerName || "Customer",
+          replyText: args.reply_text,
+        });
+        if (!validation.ok) {
+          return { status: "error", output: { error: validation.error } };
+        }
+
+        const payload = validation.payload;
+        if (payload.actionType !== "send_customer_reply") {
+          return { status: "error", output: { error: "Invalid reply draft." } };
+        }
+
+        const actionId = crypto.randomUUID();
+        const { token, expiresAt } = signPendingActionToken({
+          actionId,
+          userId: ctx.user.id,
+          projectId: ctx.project.id,
+          payload,
+        });
+
+        const pendingAction: AiPendingAction = {
+          id: actionId,
+          title: `Reply draft for ${payload.customerName}`,
+          summary:
+            "Review this draft carefully. Edit it in Inbox, cancel it, or click Confirm & send.",
+          details: [
+            { label: "Customer", value: payload.customerName },
+            { label: "Draft message", value: payload.replyText },
+          ],
+          token,
+          expiresAt,
+          payload,
+          status: "pending",
+        };
+
+        return {
+          status: "ok",
+          pendingAction,
+          output: {
+            requiresConfirmation: true,
+            message: `Prepared a reply draft card for ${payload.customerName}. Tell the owner it has NOT been sent yet and they can edit it in Inbox, reject it, or click Confirm & send.`,
           },
         };
       }

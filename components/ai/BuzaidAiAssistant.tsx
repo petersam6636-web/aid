@@ -43,6 +43,7 @@ import {
   clearStoredAiHistory,
   readStoredAiHistory,
   readStoredAiSettings,
+  savePendingCustomerReplyDraft,
   writeStoredAiHistory,
   type AiChatMessage,
   type AiExecutedToolMeta,
@@ -93,17 +94,22 @@ function PendingActionCard({
   busy,
   onConfirm,
   onCancel,
+  onEditInInbox,
 }: {
   action: AiPendingAction;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  onEditInInbox?: () => void;
 }) {
   const isPending = action.status === "pending";
   const isConfirmed = action.status === "confirmed";
   const isCancelled = action.status === "cancelled";
   const isFailed = action.status === "failed";
   const expiredOrReloaded = isPending && !action.token;
+  const replyPayload =
+    action.payload.actionType === "send_customer_reply" ? action.payload : null;
+  const isReplyAction = Boolean(replyPayload);
 
   return (
     <div
@@ -123,7 +129,9 @@ function PendingActionCard({
             {isConfirmed ? (
               <>
                 <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
-                <span className="text-emerald-700 dark:text-emerald-300">Saved</span>
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  {isReplyAction ? "Sent" : "Saved"}
+                </span>
               </>
             ) : isCancelled ? (
               <>
@@ -133,7 +141,9 @@ function PendingActionCard({
             ) : isFailed ? (
               <>
                 <AlertCircle size={14} className="text-red-600 dark:text-red-400" />
-                <span className="text-red-700 dark:text-red-300">Not saved</span>
+                <span className="text-red-700 dark:text-red-300">
+                  {isReplyAction ? "Not sent" : "Not saved"}
+                </span>
               </>
             ) : (
               <>
@@ -152,17 +162,33 @@ function PendingActionCard({
       </div>
 
       <dl className="mt-3 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-white px-3 py-1 text-xs dark:divide-[#253247] dark:border-[#253247] dark:bg-[#111C2E]">
-        {action.details.map((row) => (
-          <div
-            key={`${action.id}-${row.label}`}
-            className="flex items-center justify-between gap-4 py-2"
-          >
-            <dt className="text-slate-500 dark:text-slate-400">{row.label}</dt>
-            <dd className="min-w-0 truncate text-right font-semibold text-slate-900 dark:text-white">
-              {row.value}
-            </dd>
-          </div>
-        ))}
+        {action.details.map((row) => {
+          const isLongDraft =
+            row.value.length > 60 || row.label.toLowerCase().includes("draft");
+          return (
+            <div
+              key={`${action.id}-${row.label}`}
+              className={
+                isLongDraft
+                  ? "flex flex-col gap-1 py-2"
+                  : "flex items-center justify-between gap-4 py-2"
+              }
+            >
+              <dt className="shrink-0 text-slate-500 dark:text-slate-400">
+                {row.label}
+              </dt>
+              <dd
+                className={
+                  isLongDraft
+                    ? "min-w-0 whitespace-pre-wrap break-words font-medium leading-relaxed text-slate-900 dark:text-white"
+                    : "min-w-0 truncate text-right font-semibold text-slate-900 dark:text-white"
+                }
+              >
+                {row.value}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
 
       {isPending && !expiredOrReloaded && (
@@ -178,8 +204,24 @@ function PendingActionCard({
             ) : (
               <Check size={14} aria-hidden="true" />
             )}
-            {busy ? "Saving…" : "Confirm & save"}
+            {isReplyAction
+              ? busy
+                ? "Sending…"
+                : "Confirm & send"
+              : busy
+                ? "Saving…"
+                : "Confirm & save"}
           </button>
+          {isReplyAction && onEditInInbox && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onEditInInbox}
+              className="inline-flex min-h-9 items-center justify-center rounded-xl border border-blue-200 bg-white px-3.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60 dark:border-blue-500/30 dark:bg-[#111C2E] dark:text-blue-300 dark:hover:bg-[#172A46]"
+            >
+              Edit in Inbox
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -193,16 +235,22 @@ function PendingActionCard({
 
       {expiredOrReloaded && (
         <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-300">
-          This confirmation expired after reloading. Ask BuzAid ai again if you still want to save it.
+          {isReplyAction
+            ? "This confirmation expired after reloading. Ask BuzAid ai to prepare the reply draft again."
+            : "This confirmation expired after reloading. Ask BuzAid ai again if you still want to save it."}
         </p>
       )}
 
       {isConfirmed && (
         <Link
-          href="/user/sales"
+          href={
+            replyPayload
+              ? `/user/inbox?conversationId=${encodeURIComponent(replyPayload.conversationId)}`
+              : "/user/sales"
+          }
           className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
         >
-          View in Sales & ledger
+          {isReplyAction ? "View in Inbox" : "View in Sales & ledger"}
           <ArrowRight size={13} aria-hidden="true" />
         </Link>
       )}
@@ -461,6 +509,7 @@ export default function BuzaidAiAssistant() {
             history: priorHistory,
             model: settings.model,
             responseStyle: settings.responseStyle,
+            customerMessageMonitoring: settings.customerMessageMonitoring,
           }),
           signal: controller.signal,
         });
@@ -578,7 +627,14 @@ export default function BuzaidAiAssistant() {
         setStreamingActions([]);
       }
     },
-    [isSending, messages, settings.enabled, settings.model, settings.responseStyle],
+    [
+      isSending,
+      messages,
+      settings.customerMessageMonitoring,
+      settings.enabled,
+      settings.model,
+      settings.responseStyle,
+    ],
   );
 
   const handleSubmit = (event: FormEvent) => {
@@ -938,6 +994,25 @@ export default function BuzaidAiAssistant() {
                               }
                               onCancel={() =>
                                 handleCancelAction(msg.id, action.id)
+                              }
+                              onEditInInbox={
+                                action.payload.actionType === "send_customer_reply"
+                                  ? () => {
+                                      if (
+                                        action.payload.actionType !==
+                                        "send_customer_reply"
+                                      ) {
+                                        return;
+                                      }
+                                      savePendingCustomerReplyDraft(
+                                        action.payload.conversationId,
+                                        action.payload.replyText,
+                                      );
+                                      router.push(
+                                        `/user/inbox?conversationId=${encodeURIComponent(action.payload.conversationId)}`,
+                                      );
+                                    }
+                                  : undefined
                               }
                             />
                           ))}

@@ -25,6 +25,7 @@ export type AiSettings = {
   model: AllowedAiModel;
   responseStyle: AiResponseStyle;
   saveHistory: boolean;
+  customerMessageMonitoring: boolean;
 };
 
 export const DEFAULT_AI_MODEL: AllowedAiModel = "gemini-helium";
@@ -34,6 +35,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   model: DEFAULT_AI_MODEL,
   responseStyle: "balanced",
   saveHistory: true,
+  customerMessageMonitoring: false,
 };
 
 export const BUZAID_AI_WELCOME_MESSAGE =
@@ -67,7 +69,8 @@ export type AiExecutedToolMeta = {
 export type AiPendingActionType =
   | "record_sale"
   | "record_ledger_entry"
-  | "record_debt_payment";
+  | "record_debt_payment"
+  | "send_customer_reply";
 
 export type AiPendingActionPayload =
   | {
@@ -91,6 +94,13 @@ export type AiPendingActionPayload =
       amount: number;
       paymentMethod: string | null;
       note: string | null;
+    }
+  | {
+      actionType: "send_customer_reply";
+      conversationId: string;
+      customerId: string | null;
+      customerName: string;
+      replyText: string;
     };
 
 export type AiPendingAction = {
@@ -157,6 +167,10 @@ export function normalizeAiSettings(raw: unknown): AiSettings {
       typeof record.saveHistory === "boolean"
         ? record.saveHistory
         : DEFAULT_AI_SETTINGS.saveHistory,
+    customerMessageMonitoring:
+      typeof record.customerMessageMonitoring === "boolean"
+        ? record.customerMessageMonitoring
+        : DEFAULT_AI_SETTINGS.customerMessageMonitoring,
   };
 }
 
@@ -198,6 +212,12 @@ export function getAiToolLabel(name: string): string {
       return "Prepared ledger confirmation";
     case "propose_record_debt_payment":
       return "Prepared debt payment confirmation";
+    case "get_customer_messages_overview":
+      return "Checked customer messages";
+    case "get_customer_conversation":
+      return "Read customer conversation";
+    case "propose_customer_reply":
+      return "Prepared customer reply draft";
     default:
       return "Checked business data";
   }
@@ -295,3 +315,66 @@ export function clearStoredAiHistory(userId: string, projectId: string): void {
     // Ignore storage errors.
   }
 }
+
+export function savePendingCustomerReplyDraft(
+  conversationId: string,
+  draft: string,
+): void {
+  if (typeof window === "undefined" || !conversationId || !draft.trim()) return;
+  try {
+    window.sessionStorage.setItem(
+      `buzaid:ai-reply-draft:${conversationId}`,
+      draft.trim().slice(0, 4000),
+    );
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function consumePendingCustomerReplyDraft(
+  conversationId: string,
+): string | null {
+  if (typeof window === "undefined" || !conversationId) return null;
+  const key = `buzaid:ai-reply-draft:${conversationId}`;
+  try {
+    const value = window.sessionStorage.getItem(key);
+    if (!value) return null;
+    window.sessionStorage.removeItem(key);
+    return value.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAlertDismissed(userId: string, projectId: string, messageId: string): boolean {
+  if (typeof window === "undefined" || !userId || !projectId || !messageId) return false;
+  try {
+    const raw = window.localStorage.getItem(
+      `buzaid:ai-dismissed-alerts:${userId}:${projectId}`,
+    );
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.includes(messageId);
+  } catch {
+    return false;
+  }
+}
+
+export function markAlertDismissed(userId: string, projectId: string, messageId: string): void {
+  if (typeof window === "undefined" || !userId || !projectId || !messageId) return;
+  const key = `buzaid:ai-dismissed-alerts:${userId}:${projectId}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const list: string[] = Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+    if (!list.includes(messageId)) {
+      list.push(messageId);
+    }
+    window.localStorage.setItem(key, JSON.stringify(list.slice(-150)));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+

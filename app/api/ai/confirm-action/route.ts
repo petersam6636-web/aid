@@ -199,6 +199,48 @@ export async function POST(request: Request) {
       });
     }
 
+    if (payload.actionType === "send_customer_reply") {
+      // Strictly verify the owner belongs to this conversation in their own business
+      const { data: membership, error: membershipError } = await supabase
+        .from("conversation_members")
+        .select("user_id, project_id")
+        .eq("conversation_id", payload.conversationId)
+        .eq("project_id", project.id)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (membershipError) throw membershipError;
+      if (!membership) {
+        return NextResponse.json(
+          { error: "You do not have access to this customer conversation." },
+          { status: 403 },
+        );
+      }
+
+      const { data: insertedMessage, error: insertError } = await supabase
+        .from("messages")
+        .insert({
+          conversation_id: payload.conversationId,
+          sender_id: user.id,
+          content: payload.replyText,
+          is_read: false,
+          user_deleted: false,
+          link_deleted: false,
+        })
+        .select("id, created_at")
+        .single();
+
+      if (insertError) throw insertError;
+
+      return NextResponse.json({
+        ok: true,
+        actionType: payload.actionType,
+        recordId: insertedMessage.id,
+        conversationId: payload.conversationId,
+        message: `Reply sent to ${payload.customerName}.`,
+      });
+    }
+
     return NextResponse.json(
       { error: "This action type is not supported." },
       { status: 400 },

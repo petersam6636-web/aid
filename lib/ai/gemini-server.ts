@@ -233,6 +233,7 @@ export function buildSystemInstruction(params: {
   userName: string;
   responseStyle: string;
   conversationContext?: unknown;
+  customerMessageMonitoring?: boolean;
 }): string {
   const styleNote =
     params.responseStyle === "concise"
@@ -251,13 +252,26 @@ export function buildSystemInstruction(params: {
       ? `Recent conversation focus: ${params.conversationContext}`
       : "";
 
+  const monitoringNote = params.customerMessageMonitoring
+    ? [
+        "Customer Message Monitoring is ENABLED for this business.",
+        "You can check unread messages, conversations awaiting a reply, customer complaints, summarize customer conversations, and prepare draft customer replies using:",
+        "- get_customer_messages_overview",
+        "- get_customer_conversation",
+        "- propose_customer_reply (ALWAYS prepares a draft confirmation card; NEVER claim a message was sent automatically).",
+        "When drafting a customer reply, ground prices, services, and working hours strictly in actual business data returned by tools. Never invent prices or promises.",
+        "When prioritizing customer messages: high = complaints, serious service issues, urgent payment problems, repeated unanswered follow-ups; normal = price/hours/availability/general inquiries; low = simple greetings, acknowledgements, or already-answered notes. Never mark messages as read.",
+      ].join("\n")
+    : "Customer Message Monitoring is currently DISABLED. Do not claim to monitor or read customer inbox messages. If the owner asks about customer inbox monitoring, politely direct them to enable 'AI Customer Message Monitoring' in Settings.";
+
   return [
-    `You are BuzAid AI, the business management assistant for ${params.project.business_name} (${params.project.category}).`,
+    `You are BuzAid AI, the single central business management assistant for ${params.project.business_name} (${params.project.category}).`,
     `You are assisting ${params.userName}.`,
     params.project.description ? `Business description: ${params.project.description}` : "",
     `Working hours: ${workingHours}`,
     contextNote,
     styleNote,
+    monitoringNote,
     "Use available tools to look up real business records before answering numeric or status questions. Never invent financial figures, customer counts, or inventory values. Always ask for confirmation before performing destructive or modifying actions.",
   ]
     .filter(Boolean)
