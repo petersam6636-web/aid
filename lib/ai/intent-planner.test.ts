@@ -142,3 +142,45 @@ test("planBusinessQuery supports custom ISO date ranges and explicit report peri
   assert.equal(monthlyReport.period, "this_month");
   assert.equal(monthlyReport.plannedTools[0].arguments.period, "this_month");
 });
+
+test("planBusinessQuery single-pass routes analytics patterns and debt breakdowns", () => {
+  const busiest = planBusinessQuery("What are my busiest days and peak hours?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(busiest.intent, "busiest_periods");
+  assert.equal(busiest.singlePassPrefetch, true);
+  assert.equal(busiest.plannedTools[0].name, "run_business_analytics");
+  assert.equal(busiest.plannedTools[0].arguments.analysis_type, "busiest_periods");
+
+  const topService = planBusinessQuery("Which service makes the most money this month?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(topService.intent, "service_performance");
+  assert.equal(topService.singlePassPrefetch, true);
+  assert.equal(topService.plannedTools[0].arguments.analysis_type, "service_performance");
+  assert.equal(topService.plannedTools[0].arguments.period, "this_month");
+
+  const insights = planBusinessQuery("What should I focus on in my business?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(insights.intent, "business_insights");
+  assert.equal(insights.singlePassPrefetch, true);
+  assert.equal(insights.plannedTools[0].arguments.analysis_type, "business_insights");
+
+  const overdue = planBusinessQuery("Show me an overdue debt breakdown", {
+    now: FIXED_NOW,
+  });
+  assert.equal(overdue.intent, "debt_breakdown");
+  assert.equal(overdue.singlePassPrefetch, true);
+  assert.equal(overdue.plannedTools[0].arguments.analysis_type, "group_debts");
+  assert.equal(overdue.plannedTools[0].arguments.group_by, "overdue");
+
+  const payMethod = planBusinessQuery("Show debt repayments by payment method", {
+    now: FIXED_NOW,
+  });
+  assert.equal(payMethod.intent, "debt_breakdown");
+  assert.equal(payMethod.singlePassPrefetch, true);
+  assert.equal(payMethod.plannedTools[0].arguments.analysis_type, "group_debts");
+  assert.equal(payMethod.plannedTools[0].arguments.group_by, "payment_method");
+});
+

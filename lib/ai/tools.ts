@@ -23,6 +23,10 @@ import {
   summarizeServices,
   type QueueRowForAi,
 } from "./analytics";
+import {
+  getCachedToolOutput,
+  setCachedToolOutput,
+} from "./business-cache";
 import { inspectDatabaseCapabilities } from "./schema-map";
 import type { AiPendingAction } from "./config";
 import {
@@ -1198,6 +1202,36 @@ export async function executeBuzaidTool(
       ? options.timeoutMs
       : 0;
   const reqTag = options?.requestId ?? "n/a";
+  const cacheableArgs =
+    !toolName.startsWith("propose_") &&
+    rawArgs &&
+    typeof rawArgs === "object" &&
+    !Array.isArray(rawArgs)
+      ? (rawArgs as Record<string, unknown>)
+      : !toolName.startsWith("propose_") && rawArgs == null
+        ? {}
+        : null;
+
+  if (cacheableArgs && !options?.signal?.aborted) {
+    const cachedOutput = getCachedToolOutput(
+      ctx.user.id,
+      ctx.project.id,
+      toolName,
+      cacheableArgs,
+    );
+    if (cachedOutput) {
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      console.info("[BuzaidAI] Tool cache hit", {
+        requestId: reqTag,
+        tool: toolName,
+        durationMs,
+      });
+      return {
+        status: "ok",
+        output: cachedOutput,
+      };
+    }
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
@@ -1249,6 +1283,19 @@ export async function executeBuzaidTool(
 
   try {
     const result = await Promise.race([corePromise, controlPromise]);
+    if (
+      cacheableArgs &&
+      result.status === "ok" &&
+      result.output.datasetTruncated !== true
+    ) {
+      setCachedToolOutput(
+        ctx.user.id,
+        ctx.project.id,
+        toolName,
+        cacheableArgs,
+        result.output,
+      );
+    }
     const durationMs = Math.max(0, Date.now() - startedAt);
     console.info("[BuzaidAI] Tool finished", {
       requestId: reqTag,

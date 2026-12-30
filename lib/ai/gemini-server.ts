@@ -75,7 +75,7 @@ export async function runWithGerminiFailover<T>(options: {
 
 /**
  * Strictly executes ChatPage / business assistant requests using ONLY
- * KEY 1 (GERMINI_API_KEY) and KEY 2 (GERMINI_API_KEY2). Never touches KEY 3.
+ * KEY 1 (GERMINI_API_KEY). Never touches KEY 2 or KEY 3.
  */
 export async function runWithChatGerminiFailover<T>(options: {
   feature: GerminiFeature;
@@ -93,6 +93,7 @@ export async function runWithChatGerminiFailover<T>(options: {
   return getGerminiManager().runWithFailover({
     ...options,
     allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+    maxAttempts: 1,
   });
 }
 

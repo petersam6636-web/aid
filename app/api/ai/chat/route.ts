@@ -35,6 +35,7 @@ import {
   InteractionsStreamAccumulator,
   type InteractionStreamEvent,
 } from "@/lib/ai/stream-parser";
+import { compactJsonForPrompt } from "@/lib/ai/business-cache";
 import {
   compactConversationHistory,
   sanitizeUserText,
@@ -44,8 +45,8 @@ import {
  * BuzAid ChatPage API route — powered by Gemini (@google/genai Interactions API).
  *
  * Key allocation guarantee:
- * - Strictly uses KEY 1 (GERMINI_API_KEY) and KEY 2 (GERMINI_API_KEY2) ONLY.
- * - Never touches KEY 3 (GERMINI_API_KEY3), which is reserved exclusively for AI Search.
+ * - Strictly uses KEY 1 (GERMINI_API_KEY) ONLY for ChatPage testing.
+ * - Never touches KEY 2 or KEY 3 (KEY 3 is reserved exclusively for AI Search).
  */
 
 export const maxDuration = 120;
@@ -272,7 +273,7 @@ export async function POST(request: Request) {
     );
   }
 
-  // Strictly check ONLY ChatPage keys (KEY 1 / KEY 2) — never KEY 3 (AI Search)
+  // Strictly check ONLY ChatPage primary key (KEY 1) — never KEY 2 or KEY 3
   if (!hasChatGeminiConfig()) {
     console.warn("[BuzaidAI] chat_complete", {
       requestId,
@@ -283,7 +284,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "BuzAid ai is not configured yet. Add GERMINI_API_KEY (and optional fallback GERMINI_API_KEY2) in your server environment variables.",
+          "BuzAid AI is temporarily unavailable right now. Please try again later.",
         category: "not_configured",
         errorKind: "error",
         retryable: false,
@@ -380,17 +381,24 @@ export async function POST(request: Request) {
 
         const requestCache = createToolRequestCache();
 
-        // Run settings lookup in parallel with planned read-only database queries when single-pass eligible
+        // Run settings lookup only when the full tool-calling loop needs inbox monitoring permissions
         const settingsStart = Date.now();
         const shouldPrefetch =
           queryPlan.singlePassPrefetch && queryPlan.plannedTools.length > 0;
+        const needsMonitoringSetting =
+          queryPlan.requiresDatabase && !shouldPrefetch;
         const prefetchStart = shouldPrefetch ? Date.now() : 0;
 
         const [serverMonitoring, prefetchedResults] = await Promise.all([
-          getServerCustomerMessageMonitoring(auth.context).then((res) => {
-            settingsMs = Math.max(0, Date.now() - settingsStart);
-            return res;
-          }),
+          needsMonitoringSetting
+            ? getServerCustomerMessageMonitoring(auth.context).then((res) => {
+                settingsMs = Math.max(0, Date.now() - settingsStart);
+                return res;
+              })
+            : Promise.resolve({
+                persistedInDatabase: false,
+                customerMessageMonitoring: false,
+              }),
           shouldPrefetch
             ? Promise.all(
                 queryPlan.plannedTools.map(async (planned) => {
@@ -423,9 +431,11 @@ export async function POST(request: Request) {
           return;
         }
 
-        const customerMessageMonitoring = serverMonitoring.persistedInDatabase
-          ? serverMonitoring.customerMessageMonitoring
-          : record.customerMessageMonitoring === true;
+        const customerMessageMonitoring = needsMonitoringSetting
+          ? serverMonitoring.persistedInDatabase
+            ? serverMonitoring.customerMessageMonitoring
+            : record.customerMessageMonitoring === true
+          : false;
 
         let prefetchedContext: string | null = null;
         if (prefetchedResults.length > 0) {
@@ -440,7 +450,7 @@ export async function POST(request: Request) {
             toolsUsed.push(toolMeta);
             safeEnqueue(sseEvent("tool", toolMeta));
             contextBlocks.push(
-              `[${planned.name} status=${result.status}]\n${JSON.stringify(result.output)}`,
+              `[${planned.name} status=${result.status}]\n${compactJsonForPrompt(result.output)}`,
             );
           }
           prefetchedContext = contextBlocks.join("\n\n");
@@ -467,6 +477,7 @@ export async function POST(request: Request) {
           customerMessageMonitoring,
           prefetchedContext,
           answerDirective: queryPlan.answerDirective,
+          compactMode: skipToolsForRound,
           now: new Date(),
         });
 
@@ -703,7 +714,7 @@ export async function POST(request: Request) {
               type: "function_result",
               call_id: call.id,
               name: call.name,
-              result: JSON.stringify(result.output),
+              result: compactJsonForPrompt(result.output),
             });
           }
 
@@ -738,16 +749,6 @@ export async function POST(request: Request) {
                 retryable: true,
                 partial: false,
                 requestId,
-                debugError: {
-                  category: "stream_error",
-                  httpStatus: 502,
-                  errorName: "EmptyStreamResponse",
-                  message:
-                    "The stream finished without emitting any text content or confirmation cards.",
-                  requestId,
-                  keySlot: lastKeyUsed || undefined,
-                  model,
-                },
               }),
             );
             return;
@@ -824,9 +825,18 @@ export async function POST(request: Request) {
         const isLimitError =
           mapped.category === "quota" || mapped.category === "rate_limit";
 
+        const managerSafeMessage =
+          mapped.category === "not_configured" || mapped.category === "auth_key"
+            ? "BuzAid AI is temporarily unavailable right now. Please try again later."
+            : mapped.category === "quota"
+              ? "BuzAid AI has reached its usage limit right now. Please check back after the reset time below."
+              : mapped.category === "rate_limit"
+                ? "BuzAid AI is busy right now. Please wait a moment and try again after the reset time below."
+                : mapped.message;
+
         safeEnqueue(
           sseEvent("error", {
-            message: mapped.message,
+            message: managerSafeMessage,
             status: mapped.status,
             category: mapped.category,
             errorKind: isLimitError
@@ -839,24 +849,11 @@ export async function POST(request: Request) {
             retryable: mapped.retryable,
             partial: streamedAnyText,
             requestId,
-            debugError: {
-              category: mapped.category,
-              httpStatus: safeDetails.httpStatus ?? mapped.status,
-              errorName: safeDetails.errorName,
-              errorCode: safeDetails.errorCode,
-              causeName: safeDetails.causeName,
-              causeCode: safeDetails.causeCode,
-              message: safeDetails.redactedMessage.slice(0, 420),
-              requestId,
-              keySlot: lastKeyUsed || undefined,
-              model,
-            },
             ...(mapped.resetAt ? { resetAt: mapped.resetAt } : {}),
             ...(mapped.resetSource ? { resetSource: mapped.resetSource } : {}),
             ...(typeof mapped.retryAfterSeconds === "number"
               ? { retryAfterSeconds: mapped.retryAfterSeconds }
               : {}),
-            ...(sharedQuotaSuspected ? { sharedQuotaSuspected: true } : {}),
           }),
         );
       } finally {

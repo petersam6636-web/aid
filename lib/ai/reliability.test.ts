@@ -31,7 +31,7 @@ test("GERMINI pool contains strictly 3 env var slots and exact ChatPage / AI Sea
     GERMINI_KEY_SLOTS.map((s) => s.envName),
     ["GERMINI_API_KEY", "GERMINI_API_KEY2", "GERMINI_API_KEY3"],
   );
-  assert.deepEqual(CHAT_GERMINI_KEY_IDS, ["KEY 1", "KEY 2"]);
+  assert.deepEqual(CHAT_GERMINI_KEY_IDS, ["KEY 1"]);
   assert.deepEqual(SEARCH_GERMINI_KEY_IDS, ["KEY 3"]);
 });
 
@@ -85,7 +85,7 @@ test("3. API timeout aborts the hung attempt signal and fails over cleanly from 
 
   const { value, meta } = await manager.runWithFailover({
     feature: "business_chat",
-    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+    allowedKeyIds: ["KEY 1", "KEY 2"],
     timeoutMs: 60,
     operation: async (client, { signal }) => {
       if (getMockKey(client) === "test-slot-1") {
@@ -114,13 +114,14 @@ test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), an
     GERMINI_API_KEY3: "search-key-3",
   });
 
-  // 1. ChatPage failing on both KEY 1 & KEY 2 must NEVER touch KEY 3
+  // 1. ChatPage (strictly KEY 1 only) failing on KEY 1 must NEVER touch KEY 2 or KEY 3
   const chatTried: string[] = [];
   await assert.rejects(
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
         allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        maxAttempts: 1,
         operation: async (client, ctx) => {
           chatTried.push(`${ctx.keyId}:${getMockKey(client)}`);
           throw Object.assign(new Error("RESOURCE_EXHAUSTED quota exceeded"), {
@@ -132,12 +133,12 @@ test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), an
     (err: unknown) =>
       err instanceof GerminiPoolError &&
       err.category === "quota" &&
-      err.attempts === 2 &&
-      err.sharedQuotaSuspected === true,
+      err.attempts === 1 &&
+      err.sharedQuotaSuspected === false,
   );
-  assert.deepEqual(chatTried, ["KEY 1:chat-key-1", "KEY 2:chat-key-2"]);
+  assert.deepEqual(chatTried, ["KEY 1:chat-key-1"]);
 
-  // 2. AI Search must STILL succeed using KEY 3 even though KEY 1 & KEY 2 are in cooldown!
+  // 2. AI Search must STILL succeed using KEY 3 even though KEY 1 is in cooldown!
   const { value: searchVal, meta: searchMeta } = await manager.runWithFailover({
     feature: "ai_search",
     allowedKeyIds: SEARCH_GERMINI_KEY_IDS,
@@ -151,17 +152,19 @@ test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), an
   assert.equal(searchMeta.keyId, "KEY 3");
   assert.equal(searchMeta.switched, false);
 
-  // 3. When ONLY KEY 3 is configured, ChatPage reports not_configured and never borrows KEY 3
-  const searchOnlyManager = makeManager({
+  // 3. When ONLY KEY 2 & KEY 3 are configured, ChatPage reports not_configured and never borrows them
+  const nonKey1Manager = makeManager({
+    GERMINI_API_KEY2: "backup-key-2",
     GERMINI_API_KEY3: "search-only-key",
   });
-  assert.equal(searchOnlyManager.hasConfiguredKeysFor(CHAT_GERMINI_KEY_IDS), false);
-  assert.equal(searchOnlyManager.hasConfiguredKeysFor(SEARCH_GERMINI_KEY_IDS), true);
+  assert.equal(nonKey1Manager.hasConfiguredKeysFor(CHAT_GERMINI_KEY_IDS), false);
+  assert.equal(nonKey1Manager.hasConfiguredKeysFor(SEARCH_GERMINI_KEY_IDS), true);
   await assert.rejects(
     async () => {
-      await searchOnlyManager.runWithFailover({
+      await nonKey1Manager.runWithFailover({
         feature: "business_chat",
         allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        maxAttempts: 1,
         operation: async () => "must-not-run",
       });
     },
@@ -193,7 +196,7 @@ test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), an
   );
 
   manager.dispose();
-  searchOnlyManager.dispose();
+  nonKey1Manager.dispose();
   chatOnlyManager.dispose();
 });
 
@@ -208,7 +211,7 @@ test("Shared-project quota detection flags when both ChatPage keys fail with 429
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
-        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        allowedKeyIds: ["KEY 1", "KEY 2"],
         onAttemptEvent: (evt) =>
           events.push({ keyId: evt.keyId, sharedQuotaSuspected: evt.sharedQuotaSuspected }),
         operation: async () => {
@@ -449,9 +452,12 @@ test("Shared status hydration applies active remote cooldowns and ignores expire
   await manager.initializeInBackground({ startMaintenance: false });
   const snapshot = manager.getHealthSnapshot();
 
-  assert.equal(snapshot.preferredKeyId, "KEY 2");
+  // ChatPage strictly tracks KEY 1 only, so when KEY 1 is in cooldown preferredKeyId is null
+  assert.equal(snapshot.preferredKeyId, null);
   assert.equal(snapshot.nextBackupKeyId, null);
   assert.equal(snapshot.cooldownKeyCount, 1);
+  // Stale metadata for KEY 2 was still ignored (eligible when explicitly allowed)
+  assert.equal(manager.selectNextSlotFast(0, nowMs, (1 << 0) | (1 << 1)), 1);
 
   manager.dispose();
 });
@@ -471,7 +477,7 @@ test("O(1) fast selection promotes KEY 2 on KEY 1 cooldown and recovers KEY 1 af
 
   const { meta } = await manager.runWithFailover({
     feature: "business_chat",
-    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+    allowedKeyIds: ["KEY 1", "KEY 2"],
     operation: async (client) => {
       if (getMockKey(client) === "k1") {
         throw Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });

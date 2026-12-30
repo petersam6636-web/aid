@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireBusinessOwner } from "@/lib/ai/auth";
 import { computeDebtBalance, formatGhs } from "@/lib/ai/analytics";
+import { invalidateBusinessAiCache } from "@/lib/ai/business-cache";
 import { verifyPendingActionToken } from "@/lib/ai/validation";
 import type { BusinessDebtsRow } from "@/types";
 
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
         .single();
 
       if (insertError) throw insertError;
+      invalidateBusinessAiCache(user.id, project.id);
 
       return NextResponse.json({
         ok: true,
@@ -82,6 +84,7 @@ export async function POST(request: Request) {
         .single();
 
       if (insertError) throw insertError;
+      invalidateBusinessAiCache(user.id, project.id);
 
       return NextResponse.json({
         ok: true,
@@ -187,6 +190,8 @@ export async function POST(request: Request) {
           .eq("project_id", project.id);
         throw updateError;
       }
+
+      invalidateBusinessAiCache(user.id, project.id);
 
       return NextResponse.json({
         ok: true,

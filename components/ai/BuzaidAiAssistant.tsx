@@ -51,7 +51,6 @@ import {
   writeStoredAiHistory,
   writeStoredAiSettings,
   type AiChatMessage,
-  type AiDebugErrorInfo,
   type AiExecutedToolMeta,
   type AiLimitResetSource,
   type AiPendingAction,
@@ -108,11 +107,8 @@ class ChatStreamError extends Error {
   retryable: boolean;
   category?: string;
   status?: number;
-  requestId?: string;
   resetAt?: string;
   resetSource?: AiLimitResetSource;
-  sharedQuotaSuspected?: boolean;
-  debugError?: AiDebugErrorInfo;
 
   constructor(
     message: string,
@@ -121,11 +117,8 @@ class ChatStreamError extends Error {
     meta?: {
       category?: string;
       status?: number;
-      requestId?: string;
       resetAt?: string;
       resetSource?: AiLimitResetSource;
-      sharedQuotaSuspected?: boolean;
-      debugError?: AiDebugErrorInfo;
     },
   ) {
     super(message);
@@ -134,171 +127,9 @@ class ChatStreamError extends Error {
     this.retryable = retryable;
     this.category = meta?.category;
     this.status = meta?.status;
-    this.requestId = meta?.requestId;
     this.resetAt = meta?.resetAt;
     this.resetSource = meta?.resetSource;
-    this.sharedQuotaSuspected = meta?.sharedQuotaSuspected;
-    this.debugError = meta?.debugError;
   }
-}
-
-function normalizeDebugError(
-  raw: unknown,
-  fallback?: Partial<AiDebugErrorInfo>,
-): AiDebugErrorInfo | undefined {
-  const rec =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null;
-
-  const info: AiDebugErrorInfo = {
-    category:
-      typeof rec?.category === "string" && rec.category.trim()
-        ? rec.category.trim()
-        : fallback?.category,
-    httpStatus:
-      typeof rec?.httpStatus === "number" && Number.isFinite(rec.httpStatus)
-        ? rec.httpStatus
-        : fallback?.httpStatus,
-    errorName:
-      typeof rec?.errorName === "string" && rec.errorName.trim()
-        ? rec.errorName.trim()
-        : fallback?.errorName,
-    errorCode:
-      typeof rec?.errorCode === "string" && rec.errorCode.trim()
-        ? rec.errorCode.trim()
-        : fallback?.errorCode,
-    causeName:
-      typeof rec?.causeName === "string" && rec.causeName.trim()
-        ? rec.causeName.trim()
-        : fallback?.causeName,
-    causeCode:
-      typeof rec?.causeCode === "string" && rec.causeCode.trim()
-        ? rec.causeCode.trim()
-        : fallback?.causeCode,
-    message:
-      typeof rec?.message === "string" && rec.message.trim()
-        ? rec.message.trim()
-        : fallback?.message,
-    requestId:
-      typeof rec?.requestId === "string" && rec.requestId.trim()
-        ? rec.requestId.trim()
-        : fallback?.requestId,
-    keySlot:
-      typeof rec?.keySlot === "string" && rec.keySlot.trim()
-        ? rec.keySlot.trim()
-        : fallback?.keySlot,
-    model:
-      typeof rec?.model === "string" && rec.model.trim()
-        ? rec.model.trim()
-        : fallback?.model,
-  };
-
-  const hasAnyValue = Boolean(
-    info.message ||
-      info.errorName ||
-      info.errorCode ||
-      info.causeCode ||
-      info.httpStatus ||
-      info.category ||
-      info.requestId,
-  );
-  return hasAnyValue ? info : undefined;
-}
-
-function formatDebugSummaryParts(debug: AiDebugErrorInfo): string[] {
-  return [
-    debug.httpStatus ? `HTTP ${debug.httpStatus}` : "",
-    debug.category ?? "",
-    debug.errorName ?? "",
-    debug.errorCode ? `code: ${debug.errorCode}` : "",
-    debug.causeCode ? `cause: ${debug.causeCode}` : "",
-    debug.keySlot ?? "",
-    debug.model ?? "",
-    debug.requestId ? `req: ${debug.requestId}` : "",
-  ].filter(Boolean);
-}
-
-function ErrorDebugDetails({
-  debug,
-  tone = "error",
-}: {
-  debug: AiDebugErrorInfo;
-  tone?: "error" | "neutral";
-}) {
-  const [copied, setCopied] = useState(false);
-  const parts = formatDebugSummaryParts(debug);
-  const fullText = [
-    parts.join(" · "),
-    debug.message ? `Actual error: ${debug.message}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  const handleCopyDebug = async () => {
-    try {
-      await navigator.clipboard.writeText(fullText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore clipboard denials quietly
-    }
-  };
-
-  return (
-    <div
-      className={`mt-2.5 rounded-xl border px-3 py-2.5 ${
-        tone === "error"
-          ? "border-red-200/80 bg-white/80 dark:border-red-500/20 dark:bg-[#0B1220]"
-          : "border-slate-200/80 bg-[#F8FAFC] dark:border-[#253247] dark:bg-[#0B1220]"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className={`text-[11px] font-semibold ${
-            tone === "error"
-              ? "text-red-800 dark:text-red-200"
-              : "text-[#0F172A] dark:text-[#F8FAFC]"
-          }`}
-        >
-          Actual error
-        </span>
-        <button
-          type="button"
-          onClick={() => void handleCopyDebug()}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
-            tone === "error"
-              ? "text-red-700 hover:bg-red-100/70 dark:text-red-300 dark:hover:bg-red-500/15"
-              : "text-[#64748B] hover:bg-slate-200/60 dark:text-[#94A3B8] dark:hover:bg-[#172A46]"
-          }`}
-        >
-          {copied ? (
-            <>
-              <Check size={11} aria-hidden="true" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy size={11} aria-hidden="true" />
-              Copy details
-            </>
-          )}
-        </button>
-      </div>
-
-      {parts.length > 0 && (
-        <p className="mt-1 font-mono text-[11px] leading-relaxed tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-          {parts.join(" · ")}
-        </p>
-      )}
-
-      {debug.message && (
-        <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#0F172A] dark:text-[#F8FAFC]">
-          {debug.message}
-        </pre>
-      )}
-    </div>
-  );
 }
 
 function formatResetCountdown(remainingMs: number): string {
@@ -421,21 +252,7 @@ function UsageLimitCard({
             </span>
           )}
         </div>
-        {msg.sharedQuotaSuspected && (
-          <p className="mt-2 border-t border-slate-200/70 pt-2 text-[11px] text-[#64748B] dark:border-[#253247] dark:text-[#94A3B8]">
-            Both configured keys reached the limit together (they may share one project quota).
-          </p>
-        )}
       </div>
-
-      {msg.debugError && (
-        <details className="mx-4 mb-3">
-          <summary className="cursor-pointer select-none text-[11px] font-medium text-[#64748B] transition hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]">
-            View actual error details
-          </summary>
-          <ErrorDebugDetails debug={msg.debugError} tone="neutral" />
-        </details>
-      )}
 
       {canRetry && onRetry && (
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 dark:border-[#253247] dark:bg-[#080F1C]/40">
@@ -694,10 +511,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   )}
 
                   {msg.error ? (
-                    <div>
-                      <p className="text-sm font-medium leading-relaxed">{msg.content}</p>
-                      {msg.debugError && <ErrorDebugDetails debug={msg.debugError} />}
-                    </div>
+                    <p className="text-sm font-medium leading-relaxed">{msg.content}</p>
                   ) : (
                     <SafeMarkdown content={msg.content} />
                   )}
@@ -1227,8 +1041,6 @@ export default function BuzaidAiAssistant() {
               data.resetSource === "daily_pacific"
                 ? data.resetSource
                 : undefined;
-            const reqId =
-              typeof data.requestId === "string" ? data.requestId : undefined;
             const category =
               typeof data.category === "string" ? data.category : undefined;
             const statusCode =
@@ -1236,22 +1048,13 @@ export default function BuzaidAiAssistant() {
             const msgText =
               typeof data.message === "string" && data.message.trim()
                 ? data.message.trim()
-                : "BuzAid AI couldn't complete that request right now.";
+                : "BuzAid AI couldn't complete that request right now. Please try again.";
             throw new ChatStreamError(msgText, kind, data.retryable !== false, {
               category,
               status: statusCode,
-              requestId: reqId,
               resetAt:
                 typeof data.resetAt === "string" ? data.resetAt : undefined,
               resetSource,
-              sharedQuotaSuspected: data.sharedQuotaSuspected === true,
-              debugError: normalizeDebugError(data.debugError, {
-                category,
-                httpStatus: statusCode,
-                requestId: reqId,
-                model: settings.model,
-                message: msgText,
-              }),
             });
           } else if (evt.event === "done") {
             receivedDone = true;
@@ -1289,7 +1092,6 @@ export default function BuzaidAiAssistant() {
             requestId?: string;
             resetAt?: string;
             resetSource?: string;
-            sharedQuotaSuspected?: boolean;
           } | null;
           const isLimit =
             response.status === 429 ||
@@ -1307,31 +1109,14 @@ export default function BuzaidAiAssistant() {
             payload?.resetSource === "daily_pacific"
               ? payload.resetSource
               : undefined;
-          const reqId =
-            payload?.requestId ??
-            response.headers.get("x-request-id") ??
-            undefined;
           const baseMsg =
             payload?.error?.trim() ||
             "BuzAid AI couldn't answer right now. Please try again in a moment.";
           throw new ChatStreamError(baseMsg, kind, payload?.retryable !== false, {
             category: payload?.category,
             status: response.status,
-            requestId: reqId,
             resetAt: payload?.resetAt,
             resetSource,
-            sharedQuotaSuspected: payload?.sharedQuotaSuspected === true,
-            debugError: normalizeDebugError(
-              (payload as { debugError?: unknown } | null)?.debugError,
-              {
-                category: payload?.category ?? kind,
-                httpStatus: response.status,
-                errorName: response.statusText || undefined,
-                message: baseMsg,
-                requestId: reqId,
-                model: settings.model,
-              },
-            ),
           });
         }
 
@@ -1462,52 +1247,20 @@ export default function BuzaidAiAssistant() {
                   error.category === "quota" || error.category === "rate_limit"
                     ? (error.category as "quota" | "rate_limit")
                     : undefined,
-                sharedQuotaSuspected: error.sharedQuotaSuspected,
               }
             : undefined;
 
         let friendly: string;
-        let debugError: AiDebugErrorInfo | undefined;
         if (error instanceof ChatStreamError) {
-          console.warn("[BuzaidAiChat] stream_error", {
-            category: error.category ?? error.errorKind,
-            status: error.status ?? null,
-            requestId: error.requestId ?? null,
-            message: error.message,
-            debugError: error.debugError ?? null,
-          });
           friendly =
             error.message.trim() ||
             "BuzAid AI couldn't complete that request right now. Please try again.";
-          debugError =
-            error.debugError ??
-            normalizeDebugError(undefined, {
-              category: error.category ?? error.errorKind,
-              httpStatus: error.status,
-              errorName: error.name,
-              message: error.message,
-              requestId: error.requestId,
-              model: settings.model,
-            });
         } else {
-          const rawMessage =
-            error instanceof Error
-              ? error.message
-              : typeof error === "string"
-                ? error
-                : "";
-          const rawName = error instanceof Error ? error.name : undefined;
           friendly = getFriendlyErrorMessage(
             error,
             "BuzAid AI couldn't complete that request right now. Please try again.",
             "BuzaidAiChat",
           );
-          debugError = normalizeDebugError(undefined, {
-            category: "client_error",
-            errorName: rawName,
-            message: rawMessage || undefined,
-            model: settings.model,
-          });
         }
 
         const partialText = finalText.trim();
@@ -1524,7 +1277,6 @@ export default function BuzaidAiAssistant() {
                 collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
               errorKind: "interrupted",
-              debugError,
               retryPrompt: prompt,
             },
           ]);
@@ -1541,7 +1293,6 @@ export default function BuzaidAiAssistant() {
                 collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
               errorKind,
-              debugError,
               retryPrompt: prompt,
               ...limitMeta,
             },
@@ -1834,7 +1585,7 @@ export default function BuzaidAiAssistant() {
             className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:px-6"
           >
             <span>
-              Server setup needed: set <code className="font-mono font-semibold">GERMINI_API_KEY</code> in your deployment environment variables to enable live AI responses.
+              BuzAid AI is temporarily unavailable right now. Please check back in a moment.
             </span>
             <button
               type="button"

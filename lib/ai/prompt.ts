@@ -29,16 +29,42 @@ export function buildSystemInstruction(params: {
   customerMessageMonitoring?: boolean;
   prefetchedContext?: string | null;
   answerDirective?: string | null;
+  compactMode?: boolean;
   now?: Date;
 }): string {
+  const todayKey = getAccraDateKey(params.now ?? new Date()) ?? "";
   const styleNote =
     params.responseStyle === "concise"
-      ? "Style: short, direct, easy to scan."
+      ? "Style: short, direct."
       : params.responseStyle === "detailed"
-        ? "Style: thorough, structured, with clear takeaways."
-        : "Style: clear, balanced, and practical.";
+        ? "Style: thorough, structured."
+        : "Style: clear, practical.";
 
-  const todayKey = getAccraDateKey(params.now ?? new Date()) ?? "";
+  const directiveNote =
+    params.answerDirective && params.answerDirective.trim()
+      ? `Plan: ${params.answerDirective.trim()}`
+      : "";
+
+  const prefetchedNote =
+    params.prefetchedContext && params.prefetchedContext.trim()
+      ? `LIVE DATA (exact verified results for this question — use ONLY these numbers, never invent missing fields):\n${params.prefetchedContext.trim()}`
+      : "";
+
+  // Ultra-fast lean prompt for single-pass prefetched lookups, creator questions, and greetings
+  if (params.compactMode) {
+    return [
+      `You are BuzAid ai for "${params.project.business_name}" (${params.project.category}), helping ${params.userName}.`,
+      todayKey ? `Date (Ghana GMT): ${todayKey}.` : "",
+      styleNote,
+      buildCreatorKnowledgePromptBlock(),
+      "Rules: Answer ONLY what was asked using GH₵ formatting and clean Markdown (short sentence for single numbers, table for comparisons/lists, headings for reports). Never invent figures, never reveal internal tech/API/database details, and if live data contains an error explain it plainly.",
+      directiveNote,
+      prefetchedNote,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
   const location = [
     params.project.suburb,
     params.project.village,
@@ -87,16 +113,6 @@ export function buildSystemInstruction(params: {
     ? "Message Monitoring: ON. Tools: get_customer_messages_overview, get_customer_conversation, propose_customer_reply (draft card only; never auto-send, never mark read). Ground prices/hours in tool data."
     : "Message Monitoring: OFF. Do not claim to read customer inbox messages; direct owners to Settings -> AI Customer Message Monitoring if asked.";
 
-  const prefetchedNote =
-    params.prefetchedContext && params.prefetchedContext.trim()
-      ? `VERIFIED LIVE BUSINESS DATA (already retrieved for this exact question — answer directly and accurately using ONLY these values, do NOT fabricate missing fields):\n${params.prefetchedContext.trim()}`
-      : "";
-
-  const directiveNote =
-    params.answerDirective && params.answerDirective.trim()
-      ? `Response plan: ${params.answerDirective.trim()}`
-      : "";
-
   return [
     `You are BuzAid ai, the authorized business assistant for "${params.project.business_name}" (${params.project.category}), assisting owner ${params.userName}.`,
     todayKey ? `Current date (Ghana GMT/UTC+0): ${todayKey}.` : "",
@@ -115,7 +131,7 @@ export function buildSystemInstruction(params: {
     "- Manager's exact intention comes first: answer ONLY what was asked for the exact requested period. Do NOT add yesterday, this week, or this month unless explicitly requested or asked for a business report/comparison.",
     "- Answer greetings, definitions, advice, or general concepts directly without calling database tools.",
     "- Understand natural manager phrasing: 'joined / registered / came in / entered queue' = joinedCount (NOT served and NOT a sale); 'served' = servedCount; 'cancelled' = cancelledCount; 'sold / earned / made' = ledger sales; 'owes / paid' = debts & repayments.",
-    "- Always call the minimum necessary tool(s) before stating live figures, counts, sales, debts, queues, services, or reports (unless VERIFIED LIVE BUSINESS DATA is already provided above). Call independent read-only tools in parallel in the same turn.",
+    "- Always call the minimum necessary tool(s) before stating live figures, counts, sales, debts, queues, services, or reports (unless LIVE DATA is already provided above). Call independent read-only tools in parallel in the same turn.",
     "- Format cleanly and concisely: direct 1-2 sentence answer for simple lookups (e.g. 'Your sales today total GH₵X across Y sales.'), clean Markdown tables for comparisons/debt lists, structured headings and totals for explicit business reports. Use GH₵ and Africa/Accra (GMT) date labels. Never dump raw JSON.",
     "- If a tool returns an error or timeout, explain clearly what failed — never report a failed query as zero/empty or confuse a timeout with a quota limit.",
     "- If data does not exist in BuzAid (stock/inventory quantities, COGS/unit costs, regular-sale payment methods, exact per-service revenue), state that honestly.",

@@ -9,7 +9,11 @@ export type ManagerIntentKind =
   | "queue_activity"
   | "outstanding_debts"
   | "debt_payments"
+  | "debt_breakdown"
   | "services_list"
+  | "service_performance"
+  | "busiest_periods"
+  | "business_insights"
   | "business_profile"
   | "business_report"
   | "expenses_summary"
@@ -32,7 +36,8 @@ export type PlannedToolCall = {
     | "get_queue_activity"
     | "get_services_and_popularity"
     | "get_business_profile"
-    | "get_business_overview";
+    | "get_business_overview"
+    | "run_business_analytics";
   arguments: Record<string, unknown>;
 };
 
@@ -168,9 +173,9 @@ function shouldUseFullToolLoop(text: string): boolean {
     return true;
   }
 
-  // Questions involving schema gaps or deep cross-table analytics
+  // Questions involving schema gaps or open-ended causal reasoning
   if (
-    /\b(inventory|stock|quantity|unit\s+cost|cogs|true\s+profit|net\s+profit|gross\s+profit|staff|employee|busiest|peak\s+hour|payment\s+method|per[\s-]service\s+revenue|best\s+service|most\s+money|insight|advice|recommend|why\s+did|trend|pattern|overdue\s+breakdown)\b/.test(
+    /\b(inventory|stock|quantity|unit\s+cost|cogs|true\s+profit|net\s+profit|gross\s+profit|staff|employee|why\s+did)\b/.test(
       lower,
     )
   ) {
@@ -343,6 +348,185 @@ export function planBusinessQuery(
       ],
       answerDirective:
         "Format as a clear, concise business report with short headings, bold totals, and clean Markdown tables covering sales/revenue/expenses, outstanding debts, queue activity, and top services for the requested period.",
+    };
+  }
+
+  // 2b. Busiest days & peak hours pattern analysis
+  if (
+    /\b(busiest\s+(?:days?|hours?|times?|weekday)|peak\s+(?:hours?|days?|times?)|when\s+(?:am\s+i|are\s+we)\s+busiest|slowest\s+(?:days?|hours?)|best\s+time\s+of\s+(?:day|week))\b/i.test(
+      lower,
+    )
+  ) {
+    const analyticsPeriod: AiDatePeriod = explicitPeriod ?? "this_month";
+    return {
+      intent: "busiest_periods",
+      metric: "busiest_periods",
+      period: analyticsPeriod,
+      comparisonPeriod: null,
+      dateRange: resolveDateRange({
+        period: analyticsPeriod,
+        startDate: customDates.startDate,
+        endDate: customDates.endDate,
+        now,
+      }),
+      requiresDatabase: true,
+      responseFormat: "table",
+      singlePassPrefetch: true,
+      thinkingLevel: "minimal",
+      statusLabel: "Analyzing busiest periods…",
+      plannedTools: [
+        {
+          name: "run_business_analytics",
+          arguments: {
+            analysis_type: "busiest_periods",
+            period: analyticsPeriod,
+            ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+            ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+          },
+        },
+      ],
+      answerDirective:
+        "Highlight the busiest day(s) and peak hour(s) clearly with real queue/sales counts from the returned data. Present a compact Markdown table only for active rows and avoid guessing missing data.",
+    };
+  }
+
+  // 2c. Service performance (top demanded / top revenue service)
+  if (
+    /\b(best\s+service|top\s+services?|most\s+(?:demanded|booked|popular)\s+service|which\s+service\s+(?:makes?|brings?|earns?)\s+(?:the\s+)?most|service\s+performance|per[\s-]service\s+revenue|highest[\s-]earning\s+service)\b/i.test(
+      lower,
+    )
+  ) {
+    const analyticsPeriod: AiDatePeriod = explicitPeriod ?? "this_month";
+    return {
+      intent: "service_performance",
+      metric: "service_performance",
+      period: analyticsPeriod,
+      comparisonPeriod: null,
+      dateRange: resolveDateRange({
+        period: analyticsPeriod,
+        startDate: customDates.startDate,
+        endDate: customDates.endDate,
+        now,
+      }),
+      requiresDatabase: true,
+      responseFormat: "table",
+      singlePassPrefetch: true,
+      thinkingLevel: "minimal",
+      statusLabel: "Analyzing service performance…",
+      plannedTools: [
+        {
+          name: "run_business_analytics",
+          arguments: {
+            analysis_type: "service_performance",
+            period: analyticsPeriod,
+            ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+            ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+          },
+        },
+      ],
+      answerDirective:
+        "Lead with the top-performing service(s) by demand and confirmed revenue (note clearly if revenue is linked or estimated based on actual returned fields). Show a clean compact Markdown table.",
+    };
+  }
+
+  // 2d. Business health, patterns, trends & actionable insights
+  if (
+    /\b(business\s+(?:health|insights?|patterns?|trends?)|what\s+should\s+i\s+focus\s+on|give\s+me\s+(?:some\s+)?(?:insights?|advice|recommendations?|tips)|how\s+(?:is|are)\s+my\s+business\s+performing|any\s+(?:trends?|patterns?)\s+in\s+my\s+business)\b/i.test(
+      lower,
+    )
+  ) {
+    const analyticsPeriod: AiDatePeriod = explicitPeriod ?? "this_month";
+    return {
+      intent: "business_insights",
+      metric: "business_insights",
+      period: analyticsPeriod,
+      comparisonPeriod: null,
+      dateRange: resolveDateRange({
+        period: analyticsPeriod,
+        startDate: customDates.startDate,
+        endDate: customDates.endDate,
+        now,
+      }),
+      requiresDatabase: true,
+      responseFormat: "report",
+      singlePassPrefetch: true,
+      thinkingLevel: "low",
+      statusLabel: "Analyzing business patterns…",
+      plannedTools: [
+        {
+          name: "run_business_analytics",
+          arguments: {
+            analysis_type: "business_insights",
+            period: analyticsPeriod,
+            ...(customDates.startDate ? { start_date: customDates.startDate } : {}),
+            ...(customDates.endDate ? { end_date: customDates.endDate } : {}),
+          },
+        },
+      ],
+      answerDirective:
+        "Summarize the business's real performance, notable patterns/trends, top pressure points (debts, expenses, or cancellations if present), and 2–4 concise, practical recommendations grounded strictly in the returned data.",
+    };
+  }
+
+  // 2e. Debt overdue breakdown & repayment payment-method breakdown
+  if (
+    /\b(overdue\s+(?:debt|breakdown|balances?)|how\s+many\s+debts?\s+are\s+overdue|debt\s+by\s+overdue)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      intent: "debt_breakdown",
+      metric: "debt_overdue_breakdown",
+      period: null,
+      comparisonPeriod: null,
+      dateRange: null,
+      requiresDatabase: true,
+      responseFormat: "table",
+      singlePassPrefetch: true,
+      thinkingLevel: "minimal",
+      statusLabel: "Checking overdue debt breakdown…",
+      plannedTools: [
+        {
+          name: "run_business_analytics",
+          arguments: {
+            analysis_type: "group_debts",
+            group_by: "overdue",
+          },
+        },
+      ],
+      answerDirective:
+        "Present the overdue vs current outstanding debt breakdown clearly with exact counts and GH₵ totals in a compact table.",
+    };
+  }
+
+  if (
+    /\b(payment\s+method|repayment\s+method|paid\s+by\s+(?:momo|mobile\s+money|cash|bank|card))\b/i.test(
+      lower,
+    ) &&
+    /\b(debt|repay|repayment|payment)\b/i.test(lower)
+  ) {
+    return {
+      intent: "debt_breakdown",
+      metric: "debt_payment_methods",
+      period: null,
+      comparisonPeriod: null,
+      dateRange: null,
+      requiresDatabase: true,
+      responseFormat: "table",
+      singlePassPrefetch: true,
+      thinkingLevel: "minimal",
+      statusLabel: "Checking repayment methods…",
+      plannedTools: [
+        {
+          name: "run_business_analytics",
+          arguments: {
+            analysis_type: "group_debts",
+            group_by: "payment_method",
+          },
+        },
+      ],
+      answerDirective:
+        "Present the debt repayment breakdown by payment method with exact counts and GH₵ totals in a compact table.",
     };
   }
 

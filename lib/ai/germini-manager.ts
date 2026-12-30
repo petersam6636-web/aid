@@ -36,7 +36,7 @@ export const GERMINI_KEY_SLOTS = [
 export type GerminiKeyId = (typeof GERMINI_KEY_SLOTS)[number]["id"];
 export type GerminiKeyEnvName = (typeof GERMINI_KEY_SLOTS)[number]["envName"];
 
-export const CHAT_GERMINI_KEY_IDS: readonly GerminiKeyId[] = ["KEY 1", "KEY 2"];
+export const CHAT_GERMINI_KEY_IDS: readonly GerminiKeyId[] = ["KEY 1"];
 export const SEARCH_GERMINI_KEY_IDS: readonly GerminiKeyId[] = ["KEY 3"];
 
 export type GerminiErrorCategory =
