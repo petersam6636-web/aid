@@ -4,34 +4,43 @@ import { requireBusinessOwner } from "@/lib/ai/auth";
 import {
   getAiToolLabel,
   isAiResponseStyle,
-  normalizeAiModel,
   type AiExecutedToolMeta,
   type AiPendingAction,
   type AiResponseStyle,
 } from "@/lib/ai/config";
+import { buildSystemInstruction } from "@/lib/ai/prompt";
 import {
-  buildSystemInstruction,
-  getDefaultGeminiModel,
-  getFriendlyGeminiError,
-  getSafeGerminiErrorDetails,
-  hasGeminiConfig,
-  recordGerminiStreamTelemetry,
-  runWithGerminiFailover,
-} from "@/lib/ai/gemini-server";
+  GrokProviderError,
+  classifyGrokError,
+  convertBuzaidToolsToXaiTools,
+  extractSafeGrokErrorDetails,
+  hasGrokConfig,
+  recordGrokStreamTelemetry,
+  resolveEffectiveGrokModel,
+  streamGrokChatCompletion,
+  type BuzaidRawToolDefinition,
+  type XaiChatMessage,
+} from "@/lib/ai/grok-server";
 import {
   createToolRequestCache,
   executeBuzaidTool,
   getBuzaidTools,
 } from "@/lib/ai/tools";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
-import {
-  extractConversationContext,
-  isComplexAnalyticalQuestion,
-} from "@/lib/ai/schema-map";
+import { extractConversationContext } from "@/lib/ai/schema-map";
 import {
   compactConversationHistory,
   sanitizeUserText,
 } from "@/lib/ai/validation";
+
+/**
+ * BuzAid ChatPage API route — powered strictly by xAI Grok.
+ *
+ * Separation guarantee:
+ * - Never imports gemini-server.ts or germini-manager.ts.
+ * - Gemini remains strictly responsible for AI Search (/api/ai/search)
+ *   and background inbox alerts (/api/ai/message-alert).
+ */
 
 const MAX_TOOL_ROUNDS = 6;
 const HEARTBEAT_INTERVAL_MS = 8_000;
@@ -53,144 +62,41 @@ function sseHeartbeat(): Uint8Array {
   return TEXT_ENCODER.encode(": keepalive\n\n");
 }
 
-async function nextStreamItemWithAbort<T>(
-  iterator: AsyncIterator<T>,
-  signal: AbortSignal,
-): Promise<IteratorResult<T>> {
-  if (signal.aborted) {
-    const err = new Error("GERMINI_REQUEST_ABORTED");
-    err.name = "AbortError";
-    throw err;
-  }
-
-  let onAbort: (() => void) | undefined;
-  const abortPromise = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      const reason = signal.reason;
-      if (reason instanceof Error) {
-        reject(reason);
-      } else {
-        const err = new Error("GERMINI_REQUEST_ABORTED");
-        err.name = "AbortError";
-        reject(err);
-      }
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-
-  const nextPromise = iterator.next();
-  nextPromise.catch(() => {});
-
+function parseToolArguments(rawArgs: string): Record<string, unknown> {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return {};
   try {
-    return await Promise.race([nextPromise, abortPromise]);
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
-  }
-}
-
-type StreamedStepEntry = {
-  index: number;
-  step: Record<string, unknown>;
-  argsBuffer: string;
-  textBuffer: string;
-  thoughtSignature: string;
-};
-
-function parseFunctionArguments(
-  existing: unknown,
-  argsBuffer: string,
-): Record<string, unknown> {
-  const trimmed = argsBuffer.trim();
-  if (trimmed) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Fall back to existing object from step.start / interaction.completed
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
     }
-  }
-  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
-    return existing as Record<string, unknown>;
+  } catch {
+    // Fall back to empty args object so tool validation handles it gracefully
   }
   return {};
-}
-
-function finalizeStreamedSteps(
-  stepMap: Map<number, StreamedStepEntry>,
-  completedSteps: Array<Record<string, unknown>> | null,
-): Array<Record<string, unknown>> {
-  if (completedSteps && completedSteps.length > 0) {
-    const hasUsefulContent = completedSteps.some(
-      (s) => s.type === "function_call" || s.type === "thought" || s.type === "model_output",
-    );
-    if (hasUsefulContent) {
-      return completedSteps;
-    }
-  }
-
-  return Array.from(stepMap.values())
-    .sort((a, b) => a.index - b.index)
-    .map((entry) => {
-      const step = { ...entry.step };
-      if (step.type === "function_call") {
-        step.arguments = parseFunctionArguments(step.arguments, entry.argsBuffer);
-      } else if (step.type === "thought" && entry.thoughtSignature && !step.signature) {
-        step.signature = entry.thoughtSignature;
-      } else if (step.type === "model_output" && entry.textBuffer) {
-        step.content = [{ type: "text", text: entry.textBuffer }];
-      }
-      return step;
-    });
-}
-
-function toUpstreamError(
-  rawError: unknown,
-): Error & { status?: number; code?: string | number; providerStatus?: string } {
-  const record =
-    rawError && typeof rawError === "object"
-      ? (rawError as Record<string, unknown>)
-      : {};
-  const msg =
-    typeof record.message === "string" && record.message.trim()
-      ? record.message.trim()
-      : typeof rawError === "string" && rawError.trim()
-        ? rawError.trim()
-        : typeof record.code === "string" && record.code.trim()
-          ? `GERMINI upstream error (${record.code.trim()})`
-          : "GERMINI upstream stream error";
-  const err = new Error(msg) as Error & {
-    status?: number;
-    code?: string | number;
-    providerStatus?: string;
-  };
-  if (typeof record.status === "number") {
-    err.status = record.status;
-  } else if (typeof record.code === "number") {
-    err.status = record.code;
-  }
-  if (typeof record.code === "string" && record.code.trim()) {
-    err.code = record.code.trim();
-  }
-  if (typeof record.status === "string" && record.status.trim()) {
-    err.providerStatus = record.status.trim();
-  }
-  return err;
 }
 
 export async function POST(request: Request) {
   const requestStart = Date.now();
   const requestId = createRequestId();
 
-  console.info("[BuzaidAI] chat_start", { requestId });
+  console.info("[BuzaidAI] chat_start", { requestId, provider: "xai" });
 
+  // Authenticate once and parse JSON body in parallel to cut initial latency
   const authStart = Date.now();
-  const auth = await requireBusinessOwner();
+  const [auth, rawBodyResult] = await Promise.all([
+    requireBusinessOwner(),
+    request
+      .json()
+      .then((value) => ({ ok: true as const, value }))
+      .catch(() => ({ ok: false as const })),
+  ]);
   const authMs = Math.max(0, Date.now() - authStart);
+
   if (!auth.ok) {
     console.info("[BuzaidAI] chat_complete", {
       requestId,
+      provider: "xai",
       status: "auth_rejected",
       authMs,
       totalMs: Math.max(0, Date.now() - requestStart),
@@ -198,16 +104,14 @@ export async function POST(request: Request) {
     return auth.response;
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  if (!rawBodyResult.ok) {
     return NextResponse.json(
       { error: "Please send a valid JSON request.", requestId },
       { status: 400 },
     );
   }
 
+  const body = rawBodyResult.value;
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return NextResponse.json(
       { error: "Please send a valid message request.", requestId },
@@ -224,16 +128,18 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!hasGeminiConfig()) {
+  if (!hasGrokConfig()) {
     console.warn("[BuzaidAI] chat_complete", {
       requestId,
+      provider: "xai",
       status: "not_configured",
       totalMs: Math.max(0, Date.now() - requestStart),
     });
     return NextResponse.json(
       {
         error:
-          "BuzAid ai is not connected yet because no GERMINI_API_KEY is configured on the server. Add GERMINI_API_KEY (and optional backups GERMINI_API_KEY2–GERMINI_API_KEY7) in your deployment environment variables or Settings > Secrets.",
+          "BuzAid ai is not connected yet because XAI_API_KEY is not configured on the server. Add XAI_API_KEY in your deployment environment variables or Settings > Secrets.",
+        category: "not_configured",
         errorKind: "error",
         retryable: false,
         requestId,
@@ -243,9 +149,7 @@ export async function POST(request: Request) {
   }
 
   const { recentTurns, earlierSummary } = compactConversationHistory(record.history);
-  const model = record.model
-    ? normalizeAiModel(record.model)
-    : getDefaultGeminiModel();
+  const model = resolveEffectiveGrokModel(record.model);
   const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
     ? record.responseStyle
     : "balanced";
@@ -262,8 +166,9 @@ export async function POST(request: Request) {
     auth.context.user.email?.split("@")[0] ||
     "Owner";
   const conversationContext = extractConversationContext(recentTurns);
-  const needsDeeperReasoning = isComplexAnalyticalQuestion(message);
-  const activeTools = getBuzaidTools({ customerMessageMonitoring });
+  const activeTools = convertBuzaidToolsToXaiTools(
+    getBuzaidTools({ customerMessageMonitoring }) as readonly BuzaidRawToolDefinition[],
+  );
   const systemInstruction = buildSystemInstruction({
     project: auth.context.project,
     userName,
@@ -273,24 +178,14 @@ export async function POST(request: Request) {
     customerMessageMonitoring,
   });
 
-  // Build stateless multi-turn input steps (compact recent turns + optional earlier summary)
-  type InteractionInputStep = Record<string, unknown>;
-  const conversationSteps: InteractionInputStep[] = [
-    ...recentTurns.map((turn) =>
-      turn.role === "user"
-        ? {
-            type: "user_input",
-            content: [{ type: "text", text: turn.content }],
-          }
-        : {
-            type: "model_output",
-            content: [{ type: "text", text: turn.content }],
-          },
-    ),
-    {
-      type: "user_input",
-      content: [{ type: "text", text: message }],
-    },
+  // Build stateless OpenAI/xAI-compatible messages list (compact history + optional summary)
+  const chatMessages: XaiChatMessage[] = [
+    { role: "system", content: systemInstruction },
+    ...recentTurns.map((turn): XaiChatMessage => ({
+      role: turn.role,
+      content: turn.content,
+    })),
+    { role: "user", content: message },
   ];
 
   const serverTimingHeader = [
@@ -313,8 +208,6 @@ export async function POST(request: Request) {
       let totalToolMs = 0;
       let totalProviderMs = 0;
       let ttftMs: number | null = null;
-      let lastKeyId: string | null = null;
-      let anySwitched = false;
       let streamedAnyText = false;
       let accumulatedText = "";
       let finalStatus = "unknown";
@@ -351,355 +244,75 @@ export async function POST(request: Request) {
         );
 
         const requestCache = createToolRequestCache();
-        const thinkingLevel =
-          model === "gemini-3.5-flash-lite"
-            ? "minimal"
-            : needsDeeperReasoning
-              ? "medium"
-              : "low";
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
           if (clientDisconnected) break;
 
           let emittedTextThisRound = false;
-          let roundText = "";
-          let finalizedSteps: Array<Record<string, unknown>> = [];
 
-          // TEMP TESTING: Pin ChatPage strictly to KEY 5 (GERMINI_API_KEY5) with no failover.
-          // Other BuzAid AI endpoints keep normal 7-key rotation unchanged.
-          const { value: roundOutcome, meta } = await runWithGerminiFailover({
-            feature: "business_chat",
-            pinnedKeyId: "KEY 5",
-            maxAttempts: 1,
+          console.info("[BuzaidAI] provider_attempt_start", {
+            requestId,
+            provider: "xai",
+            model,
+            round: round + 1,
+          });
+
+          const roundResult = await streamGrokChatCompletion({
+            model,
+            messages: chatMessages,
+            tools: activeTools,
             signal: requestController.signal,
-            canFailover: () => false,
-            onAttemptEvent: (evt) => {
-              if (evt.outcome === "start") {
-                console.info("[BuzaidAI] provider_attempt_start", {
-                  requestId,
-                  round: round + 1,
-                  keyId: evt.keyId,
-                  attempt: evt.attempt,
-                });
-                return;
+            onTextDelta: (deltaText) => {
+              if (clientDisconnected || streamClosed || !deltaText) return;
+              const prefix =
+                !emittedTextThisRound &&
+                accumulatedText.length > 0 &&
+                !accumulatedText.endsWith("\n")
+                  ? "\n\n"
+                  : "";
+              const chunk = prefix + deltaText;
+              if (ttftMs === null) {
+                ttftMs = Math.max(0, Date.now() - requestStart);
               }
-              const logPayload = {
-                requestId,
-                model,
-                round: round + 1,
-                keyId: evt.keyId,
-                attempt: evt.attempt,
-                outcome: evt.outcome,
-                category: evt.category,
-                httpStatus: evt.httpStatus ?? null,
-                errorName: evt.errorName,
-                errorCode: evt.errorCode ?? null,
-                diagnosticMessage: evt.diagnosticMessage,
-                latencyMs: evt.latencyMs,
-                cooldownMs: evt.cooldownMs,
-              };
-              if (evt.outcome === "success") {
-                console.info("[BuzaidAI] provider_attempt_ok", {
-                  requestId,
-                  model,
-                  round: round + 1,
-                  keyId: evt.keyId,
-                  attempt: evt.attempt,
-                  latencyMs: evt.latencyMs,
-                });
-              } else {
-                console.warn("[BuzaidAI] provider_attempt_end", logPayload);
-              }
-            },
-            operation: async (client, { signal: attemptSignal }) => {
-              const stepMap = new Map<number, StreamedStepEntry>();
-              let completedSteps: Array<Record<string, unknown>> | null = null;
-              let completedOutputText = "";
-              let textThisAttempt = "";
-              let localEmitted = false;
-              let receivedAnyEvent = false;
-              let receivedCompletedEvent = false;
-
-              const eventStream = await client.interactions.create(
-                {
-                  model,
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  input: conversationSteps as any,
-                  system_instruction: systemInstruction,
-                  tools: activeTools,
-                  generation_config: {
-                    thinking_level: thinkingLevel,
-                  },
-                  stream: true,
-                  store: false,
-                },
-                { signal: attemptSignal },
-              );
-
-              const iterator = (
-                eventStream as unknown as AsyncIterable<unknown>
-              )[Symbol.asyncIterator]();
-
-              try {
-                while (true) {
-                  if (attemptSignal.aborted || clientDisconnected || streamClosed) {
-                    break;
-                  }
-
-                  const { done, value: rawEvent } = await nextStreamItemWithAbort(
-                    iterator,
-                    attemptSignal,
-                  );
-                  if (done) break;
-                  if (attemptSignal.aborted || clientDisconnected || streamClosed) {
-                    break;
-                  }
-
-                  if (!rawEvent || typeof rawEvent !== "object") continue;
-                  receivedAnyEvent = true;
-
-                  const event = rawEvent as unknown as Record<string, unknown>;
-                  const eventType = event.event_type;
-
-                  if (eventType === "error") {
-                    const err = toUpstreamError(event.error);
-                    if (localEmitted) {
-                      throw Object.assign(err, { __afterFirstToken: true });
-                    }
-                    throw err;
-                  }
-
-                  if (eventType === "step.start") {
-                    const idx =
-                      typeof event.index === "number" ? event.index : stepMap.size;
-                    const stepObj =
-                      event.step && typeof event.step === "object"
-                        ? { ...(event.step as Record<string, unknown>) }
-                        : {};
-                    if (stepObj.error && typeof stepObj.error === "object") {
-                      const err = toUpstreamError(stepObj.error);
-                      if (localEmitted) {
-                        throw Object.assign(err, { __afterFirstToken: true });
-                      }
-                      throw err;
-                    }
-                    stepMap.set(idx, {
-                      index: idx,
-                      step: stepObj,
-                      argsBuffer: "",
-                      textBuffer: "",
-                      thoughtSignature:
-                        typeof stepObj.signature === "string"
-                          ? stepObj.signature
-                          : "",
-                    });
-                    continue;
-                  }
-
-                  if (eventType === "step.delta") {
-                    const idx = typeof event.index === "number" ? event.index : 0;
-                    const delta =
-                      event.delta && typeof event.delta === "object"
-                        ? (event.delta as Record<string, unknown>)
-                        : null;
-                    if (!delta) continue;
-
-                    let entry = stepMap.get(idx);
-                    if (!entry) {
-                      entry = {
-                        index: idx,
-                        step: {
-                          type:
-                            delta.type === "arguments_delta"
-                              ? "function_call"
-                              : "model_output",
-                        },
-                        argsBuffer: "",
-                        textBuffer: "",
-                        thoughtSignature: "",
-                      };
-                      stepMap.set(idx, entry);
-                    }
-
-                    if (
-                      delta.type === "text" &&
-                      typeof delta.text === "string" &&
-                      delta.text.length > 0
-                    ) {
-                      if (attemptSignal.aborted || clientDisconnected || streamClosed) {
-                        break;
-                      }
-                      const prefix =
-                        !localEmitted &&
-                        accumulatedText.length > 0 &&
-                        !accumulatedText.endsWith("\n")
-                          ? "\n\n"
-                          : "";
-                      const chunk = prefix + delta.text;
-                      entry.textBuffer += delta.text;
-                      textThisAttempt += chunk;
-                      if (ttftMs === null) {
-                        ttftMs = Math.max(0, Date.now() - requestStart);
-                      }
-                      localEmitted = true;
-                      emittedTextThisRound = true;
-                      streamedAnyText = true;
-                      safeEnqueue(sseEvent("delta", { text: chunk }));
-                    } else if (
-                      delta.type === "arguments_delta" &&
-                      typeof delta.arguments === "string"
-                    ) {
-                      entry.argsBuffer += delta.arguments;
-                    } else if (
-                      delta.type === "thought_signature" &&
-                      typeof delta.signature === "string"
-                    ) {
-                      entry.thoughtSignature = delta.signature;
-                    }
-                    continue;
-                  }
-
-                  if (eventType === "interaction.completed") {
-                    receivedCompletedEvent = true;
-                    const interaction =
-                      event.interaction && typeof event.interaction === "object"
-                        ? (event.interaction as Record<string, unknown>)
-                        : null;
-                    if (interaction) {
-                      const statusStr =
-                        typeof interaction.status === "string"
-                          ? interaction.status
-                          : "";
-                      if (
-                        statusStr === "failed" ||
-                        statusStr === "cancelled" ||
-                        statusStr === "budget_exceeded"
-                      ) {
-                        const err = toUpstreamError(
-                          interaction.error ?? {
-                            code: statusStr,
-                            message: `Interaction ended with status: ${statusStr}`,
-                          },
-                        );
-                        if (localEmitted) {
-                          throw Object.assign(err, { __afterFirstToken: true });
-                        }
-                        throw err;
-                      }
-                      if (Array.isArray(interaction.steps)) {
-                        completedSteps = interaction.steps as Array<
-                          Record<string, unknown>
-                        >;
-                      }
-                      if (
-                        typeof interaction.output_text === "string" &&
-                        interaction.output_text.trim()
-                      ) {
-                        completedOutputText = interaction.output_text.trim();
-                      }
-                    }
-                  }
-                }
-              } finally {
-                if (typeof iterator.return === "function") {
-                  void Promise.resolve()
-                    .then(() => iterator.return?.())
-                    .catch(() => {});
-                }
-              }
-
-              const finalized = finalizeStreamedSteps(stepMap, completedSteps);
-              const hasFunctionCall = finalized.some(
-                (s) => s.type === "function_call",
-              );
-
-              if (
-                !attemptSignal.aborted &&
-                !clientDisconnected &&
-                !streamClosed &&
-                !localEmitted &&
-                !hasFunctionCall &&
-                !completedOutputText &&
-                (!receivedAnyEvent || !receivedCompletedEvent)
-              ) {
-                const streamErr = new Error(
-                  !receivedAnyEvent
-                    ? "Stream ended with no events received"
-                    : "Incomplete stream: ended before interaction.completed",
-                );
-                streamErr.name = "GerminiStreamError";
-                throw streamErr;
-              }
-
-              if (!localEmitted && !hasFunctionCall && completedOutputText) {
-                textThisAttempt = completedOutputText;
-              }
-
-              return {
-                steps: finalized,
-                text: textThisAttempt,
-                emittedText: localEmitted,
-              };
+              emittedTextThisRound = true;
+              streamedAnyText = true;
+              accumulatedText += chunk;
+              safeEnqueue(sseEvent("delta", { text: chunk }));
             },
           });
 
-          totalProviderMs += meta.latencyMs;
-          lastKeyId = meta.keyId;
-          if (meta.switched) anySwitched = true;
-          roundText = roundOutcome.text;
-          finalizedSteps = roundOutcome.steps;
-          if (roundText) {
-            accumulatedText += roundText;
-          }
+          totalProviderMs += roundResult.latencyMs;
+
+          console.info("[BuzaidAI] provider_attempt_ok", {
+            requestId,
+            provider: "xai",
+            model: roundResult.model,
+            round: round + 1,
+            latencyMs: roundResult.latencyMs,
+            toolCalls: roundResult.toolCalls.length,
+            finishReason: roundResult.finishReason,
+          });
 
           if (clientDisconnected) break;
 
-          const functionCalls = finalizedSteps.filter(
-            (step) => step.type === "function_call",
-          );
-
-          if (functionCalls.length === 0) {
-            // Fallback in case the completed interaction returned output_text without step.delta chunks
-            if (!emittedTextThisRound && !accumulatedText) {
-              const recoveredText = finalizedSteps
-                .filter((s) => s.type === "model_output")
-                .flatMap((s) => (Array.isArray(s.content) ? s.content : []))
-                .filter(
-                  (block): block is { type: string; text: string } =>
-                    typeof block === "object" &&
-                    block !== null &&
-                    (block as Record<string, unknown>).type === "text" &&
-                    typeof (block as Record<string, unknown>).text === "string",
-                )
-                .map((block) => block.text)
-                .join("")
-                .trim();
-              if (recoveredText) {
-                accumulatedText = recoveredText;
-                if (ttftMs === null) {
-                  ttftMs = Math.max(0, Date.now() - requestStart);
-                }
-                streamedAnyText = true;
-                safeEnqueue(sseEvent("delta", { text: recoveredText }));
-              }
-            }
+          if (roundResult.toolCalls.length === 0) {
             break;
           }
 
-          // Preserve all model steps (including thought signatures & tool calls)
-          conversationSteps.push(...finalizedSteps);
+          // Preserve assistant turn with tool calls in xAI format
+          chatMessages.push({
+            role: "assistant",
+            content: roundResult.content || null,
+            tool_calls: roundResult.toolCalls,
+          });
 
-          if (functionCalls.length === 1) {
-            const singleLabel = getAiToolLabel(
-              typeof functionCalls[0].name === "string"
-                ? functionCalls[0].name
-                : "",
-            );
+          if (roundResult.toolCalls.length === 1) {
+            const singleLabel = getAiToolLabel(roundResult.toolCalls[0].function.name);
             safeEnqueue(sseEvent("status", { label: `${singleLabel}…`, requestId }));
           } else {
             safeEnqueue(
               sseEvent("status", {
-                label: `Checking ${functionCalls.length} business sources…`,
+                label: `Checking ${roundResult.toolCalls.length} business sources…`,
                 requestId,
               }),
             );
@@ -707,13 +320,13 @@ export async function POST(request: Request) {
 
           const toolStart = Date.now();
           const executed = await Promise.all(
-            functionCalls.map(async (call) => {
-              const callId = typeof call.id === "string" ? call.id : "";
-              const callName = typeof call.name === "string" ? call.name : "";
+            roundResult.toolCalls.map(async (call) => {
+              const callName = call.function.name;
+              const parsedArgs = parseToolArguments(call.function.arguments);
               const label = getAiToolLabel(callName);
               const result = await executeBuzaidTool(
                 callName,
-                call.arguments,
+                parsedArgs,
                 auth.context,
                 requestCache,
                 {
@@ -722,14 +335,13 @@ export async function POST(request: Request) {
                   requestId,
                 },
               );
-              return { callId, callName, label, result };
+              return { callId: call.id, callName, label, result };
             }),
           );
           totalToolMs += Math.max(0, Date.now() - toolStart);
 
           if (clientDisconnected) break;
 
-          const resultSteps: InteractionInputStep[] = [];
           for (const { callId, callName, label, result } of executed) {
             const toolMeta: AiExecutedToolMeta = {
               name: callName,
@@ -744,15 +356,12 @@ export async function POST(request: Request) {
               safeEnqueue(sseEvent("pending_action", result.pendingAction));
             }
 
-            resultSteps.push({
-              type: "function_result",
-              call_id: callId,
-              name: callName,
-              result: JSON.stringify(result.output),
+            chatMessages.push({
+              role: "tool",
+              tool_call_id: callId,
+              content: JSON.stringify(result.output),
             });
           }
-
-          conversationSteps.push(...resultSteps);
 
           safeEnqueue(
             sseEvent("status", {
@@ -778,8 +387,9 @@ export async function POST(request: Request) {
             safeEnqueue(
               sseEvent("error", {
                 message:
-                  "I checked your business data, but didn't receive a complete answer from the AI service. Please tap Retry to try again.",
+                  "I checked your business data, but didn't receive a complete answer right now. Please tap Retry to try again.",
                 status: 502,
+                category: "stream_error",
                 errorKind: "error",
                 retryable: true,
                 partial: false,
@@ -793,7 +403,7 @@ export async function POST(request: Request) {
         finalStatus = "ok";
         const totalMs = Math.max(0, Date.now() - requestStart);
         queueMicrotask(() => {
-          recordGerminiStreamTelemetry({
+          recordGrokStreamTelemetry({
             ttftMs: ttftMs ?? totalMs,
             toolMs: totalToolMs,
             streamed: streamedAnyText,
@@ -814,8 +424,6 @@ export async function POST(request: Request) {
               ttftMs: ttftMs ?? totalMs,
               toolMs: totalToolMs,
               totalMs,
-              keyId: lastKeyId,
-              switched: anySwitched,
               streamed: streamedAnyText,
             },
           }),
@@ -826,30 +434,32 @@ export async function POST(request: Request) {
           return;
         }
 
-        const safeDetails = getSafeGerminiErrorDetails(error);
-        const mapped = getFriendlyGeminiError(error);
+        const safeDetails =
+          error instanceof GrokProviderError
+            ? error.details
+            : extractSafeGrokErrorDetails(error);
+        const mapped = classifyGrokError(error);
         finalStatus =
           mapped.category === "timeout" ? "timeout" : `error:${mapped.category}`;
 
         console.error("[BuzaidAI] chat_error", {
           requestId,
+          provider: "xai",
           model,
           category: mapped.category,
-          httpStatus: safeDetails.httpStatus ?? mapped.status,
+          httpStatus: safeDetails.httpStatus ?? mapped.httpStatus,
           errorName: safeDetails.errorName,
           errorCode: safeDetails.errorCode,
           causeName: safeDetails.causeName,
           causeCode: safeDetails.causeCode,
           diagnosticMessage: safeDetails.redactedMessage,
-          keyId: lastKeyId,
-          switched: anySwitched,
           streamed: streamedAnyText,
         });
 
         safeEnqueue(
           sseEvent("error", {
-            message: mapped.message,
-            status: mapped.status,
+            message: mapped.userMessage,
+            status: mapped.httpStatus,
             category: mapped.category,
             errorKind:
               mapped.category === "timeout"
@@ -868,6 +478,7 @@ export async function POST(request: Request) {
 
         console.info("[BuzaidAI] chat_complete", {
           requestId,
+          provider: "xai",
           status: finalStatus,
           authMs,
           settingsMs,
@@ -876,8 +487,6 @@ export async function POST(request: Request) {
           toolCount: toolsUsed.length,
           ttftMs,
           totalMs: Math.max(0, Date.now() - requestStart),
-          keyId: lastKeyId,
-          switched: anySwitched,
           streamed: streamedAnyText,
         });
 

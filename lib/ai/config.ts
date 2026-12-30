@@ -1,17 +1,12 @@
 export const ALLOWED_AI_MODELS = [
   {
-    id: "gemini-helium",
-    label: "Gemini Helium",
+    id: "grok-4.3",
+    label: "Fast & Balanced",
     description: "Fast, accurate daily business insights and tool calling (default)",
   },
   {
-    id: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash Lite",
-    description: "Ultra-fast responses optimized for low-bandwidth devices",
-  },
-  {
-    id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
+    id: "grok-4.7",
+    label: "Deep Reasoning",
     description: "Stronger multi-step reasoning for deeper performance reviews",
   },
 ] as const;
@@ -28,7 +23,7 @@ export type AiSettings = {
   customerMessageMonitoring: boolean;
 };
 
-export const DEFAULT_AI_MODEL: AllowedAiModel = "gemini-helium";
+export const DEFAULT_AI_MODEL: AllowedAiModel = "grok-4.3";
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
