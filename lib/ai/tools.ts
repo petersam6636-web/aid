@@ -613,6 +613,12 @@ type ServiceSubRowSummary = {
   price: number | null;
 };
 
+type ConversationMemberRow = {
+  conversation_id: string;
+  user_id: string;
+  project_id: string;
+};
+
 export type ToolRequestCache = {
   ledger: Map<string, Promise<LedgerFetchResult>>;
   debts: Promise<DebtRowSummary[]> | null;
@@ -620,6 +626,8 @@ export type ToolRequestCache = {
   queues: Promise<{ rows: QueueRowSummary[]; truncated: boolean }> | null;
   services: Promise<ServiceRowSummary[]> | null;
   serviceSubs: Promise<ServiceSubRowSummary[]> | null;
+  conversationMembers: Promise<ConversationMemberRow[]> | null;
+  roleNames: Map<string, string>;
 };
 
 export function createToolRequestCache(): ToolRequestCache {
@@ -630,7 +638,95 @@ export function createToolRequestCache(): ToolRequestCache {
     queues: null,
     services: null,
     serviceSubs: null,
+    conversationMembers: null,
+    roleNames: new Map(),
   };
+}
+
+async function fetchConversationMembersCached(
+  ctx: AuthorizedBusinessContext,
+  cache?: ToolRequestCache,
+): Promise<ConversationMemberRow[]> {
+  if (cache?.conversationMembers) {
+    return cache.conversationMembers;
+  }
+  const promise = (async () => {
+    const { data, error } = await ctx.supabase
+      .from("conversation_members")
+      .select("conversation_id, user_id, project_id")
+      .eq("project_id", ctx.project.id)
+      .limit(300);
+    if (error) throw error;
+    return (data ?? []).filter(
+      (row) => row.conversation_id && row.conversation_id !== "announcement",
+    ) as ConversationMemberRow[];
+  })();
+  if (cache) cache.conversationMembers = promise;
+  return promise;
+}
+
+async function fetchRoleNamesCached(
+  ctx: AuthorizedBusinessContext,
+  userIds: string[],
+  cache?: ToolRequestCache,
+): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  const missingIds = cache
+    ? uniqueIds.filter((id) => !cache.roleNames.has(id))
+    : uniqueIds;
+
+  const result = new Map<string, string>();
+  if (cache) {
+    for (const id of uniqueIds) {
+      const existing = cache.roleNames.get(id);
+      if (existing) result.set(id, existing);
+    }
+  }
+
+  if (missingIds.length === 0) {
+    return result;
+  }
+
+  const { data } = await ctx.supabase
+    .from("roles")
+    .select("user_id, user_name")
+    .in("user_id", missingIds);
+
+  for (const id of missingIds) {
+    if (cache && !cache.roleNames.has(id)) {
+      cache.roleNames.set(id, "");
+    }
+  }
+
+  for (const row of data ?? []) {
+    const name = row.user_name?.trim() ?? "";
+    if (name) {
+      result.set(row.user_id, name);
+      cache?.roleNames.set(row.user_id, name);
+    }
+  }
+  return result;
+}
+
+async function fetchServicesCached(
+  ctx: AuthorizedBusinessContext,
+  cache?: ToolRequestCache,
+): Promise<ServiceRowSummary[]> {
+  let servicesPromise = cache?.services ?? null;
+  if (!servicesPromise) {
+    servicesPromise = (async () => {
+      const { data, error } = await ctx.supabase
+        .from("services")
+        .select("id, service_name, category, description, price, created_at")
+        .eq("project_id", ctx.project.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      return (data ?? []) as ServiceRowSummary[];
+    })();
+    if (cache) cache.services = servicesPromise;
+  }
+  return servicesPromise;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -1522,17 +1618,7 @@ export async function executeBuzaidTool(
         const filter = asString(args.filter) ?? "all";
         const limit = asInt(args.limit, 15, 1, 25);
 
-        const { data: memberRows, error: memberError } = await ctx.supabase
-          .from("conversation_members")
-          .select("conversation_id, user_id, project_id")
-          .eq("project_id", ctx.project.id)
-          .limit(300);
-
-        if (memberError) throw memberError;
-
-        const members = (memberRows ?? []).filter(
-          (row) => row.conversation_id && row.conversation_id !== "announcement",
-        );
+        const members = await fetchConversationMembersCached(ctx, cache);
         const ownerConversationIds = new Set(
           members
             .filter((row) => row.user_id === ctx.user.id)
@@ -1566,7 +1652,7 @@ export async function executeBuzaidTool(
           new Set(Array.from(customerByConversation.values())),
         );
 
-        const [messagesRes, rolesRes] = await Promise.all([
+        const [messagesRes, nameByUserId] = await Promise.all([
           ctx.supabase
             .from("messages")
             .select("id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at")
@@ -1574,22 +1660,10 @@ export async function executeBuzaidTool(
             .eq("user_deleted", false)
             .order("created_at", { ascending: false })
             .limit(400),
-          customerIds.length > 0
-            ? ctx.supabase
-                .from("roles")
-                .select("user_id, user_name")
-                .in("user_id", customerIds)
-            : Promise.resolve({ data: [], error: null }),
+          fetchRoleNamesCached(ctx, customerIds, cache),
         ]);
 
         if (messagesRes.error) throw messagesRes.error;
-
-        const nameByUserId = new Map<string, string>();
-        for (const role of rolesRes.data ?? []) {
-          if (role.user_name?.trim()) {
-            nameByUserId.set(role.user_id, role.user_name.trim());
-          }
-        }
 
         const messagesByConv = new Map<
           string,
@@ -1728,17 +1802,7 @@ export async function executeBuzaidTool(
         const requestedName = asString(args.customer_name)?.toLowerCase() ?? "";
         const limit = asInt(args.limit, 18, 1, 25);
 
-        const { data: memberRows, error: memberError } = await ctx.supabase
-          .from("conversation_members")
-          .select("conversation_id, user_id, project_id")
-          .eq("project_id", ctx.project.id)
-          .limit(300);
-
-        if (memberError) throw memberError;
-
-        const members = (memberRows ?? []).filter(
-          (row) => row.conversation_id && row.conversation_id !== "announcement",
-        );
+        const members = await fetchConversationMembersCached(ctx, cache);
         const ownerConvIds = new Set(
           members
             .filter((row) => row.user_id === ctx.user.id)
@@ -1763,18 +1827,7 @@ export async function executeBuzaidTool(
           ),
         );
 
-        const { data: roles } =
-          customerIds.length > 0
-            ? await ctx.supabase
-                .from("roles")
-                .select("user_id, user_name")
-                .in("user_id", customerIds)
-            : { data: [] };
-
-        const nameByUser = new Map<string, string>();
-        for (const r of roles ?? []) {
-          if (r.user_name?.trim()) nameByUser.set(r.user_id, r.user_name.trim());
-        }
+        const nameByUser = await fetchRoleNamesCached(ctx, customerIds, cache);
 
         if (!targetConvId && requestedName) {
           const match = members.find((row) => {
@@ -1810,7 +1863,7 @@ export async function executeBuzaidTool(
           };
         }
 
-        const [messagesRes, servicesRes] = await Promise.all([
+        const [messagesRes, allServices] = await Promise.all([
           ctx.supabase
             .from("messages")
             .select("id, sender_id, content, is_read, attachments, created_at")
@@ -1818,11 +1871,7 @@ export async function executeBuzaidTool(
             .eq("user_deleted", false)
             .order("created_at", { ascending: false })
             .limit(limit),
-          ctx.supabase
-            .from("services")
-            .select("service_name, category, price")
-            .eq("project_id", ctx.project.id)
-            .limit(20),
+          fetchServicesCached(ctx, cache),
         ]);
 
         if (messagesRes.error) throw messagesRes.error;
@@ -1846,7 +1895,11 @@ export async function executeBuzaidTool(
               createdAt: m.created_at,
             })),
             businessHours: ctx.project.working_hours,
-            services: servicesRes.data ?? [],
+            services: allServices.slice(0, 20).map((s) => ({
+              service_name: s.service_name,
+              category: s.category,
+              price: s.price,
+            })),
             note: "Read-only lookup; no messages were marked as read.",
           },
         };
@@ -1864,14 +1917,11 @@ export async function executeBuzaidTool(
         }
 
         const conversationId = asString(args.conversation_id) ?? "";
-        const { data: convMembers, error: memberError } = await ctx.supabase
-          .from("conversation_members")
-          .select("user_id, project_id")
-          .eq("conversation_id", conversationId)
-          .eq("project_id", ctx.project.id);
-
-        if (memberError) throw memberError;
-        const ownerInConv = (convMembers ?? []).some(
+        const allMembers = await fetchConversationMembersCached(ctx, cache);
+        const convMembers = allMembers.filter(
+          (row) => row.conversation_id === conversationId,
+        );
+        const ownerInConv = convMembers.some(
           (row) => row.user_id === ctx.user.id,
         );
         if (!ownerInConv) {
@@ -1884,17 +1934,13 @@ export async function executeBuzaidTool(
         }
 
         const customerId =
-          (convMembers ?? []).find((row) => row.user_id !== ctx.user.id)
+          convMembers.find((row) => row.user_id !== ctx.user.id)
             ?.user_id ?? null;
 
         let customerName = asString(args.customer_name) ?? "";
         if (!customerName && customerId) {
-          const { data: roleRow } = await ctx.supabase
-            .from("roles")
-            .select("user_name")
-            .eq("user_id", customerId)
-            .maybeSingle();
-          customerName = roleRow?.user_name?.trim() || "Customer";
+          const names = await fetchRoleNamesCached(ctx, [customerId], cache);
+          customerName = names.get(customerId) || "Customer";
         }
 
         const validation = validateCustomerReplyProposal({

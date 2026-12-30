@@ -77,6 +77,11 @@ export type GerminiKeyHealthSnapshot = {
   avgLatencyMs: number;
 };
 
+export type GerminiFeatureMetricsSnapshot = {
+  requests: number;
+  avgLatencyMs: number;
+};
+
 export type GerminiHealthSnapshot = {
   totalRequests: number;
   successfulRequests: number;
@@ -84,6 +89,11 @@ export type GerminiHealthSnapshot = {
   keySwitches: number;
   quotaAndRateLimitFailures: number;
   avgResponseTimeMs: number;
+  avgTtftMs: number;
+  avgToolMs: number;
+  avgFailoverMs: number;
+  streamingRequests: number;
+  featureMetrics: Record<GerminiFeature, GerminiFeatureMetricsSnapshot>;
   preferredKeyId: GerminiKeyId | null;
   nextBackupKeyId: GerminiKeyId | null;
   configuredKeyCount: number;
@@ -117,6 +127,12 @@ type ManagerDeps = {
   now?: () => number;
 };
 
+type FeatureMetricBucket = {
+  requests: number;
+  latencyTotalMs: number;
+  latencySamples: number;
+};
+
 type ManagerMetrics = {
   totalRequests: number;
   successfulRequests: number;
@@ -125,6 +141,14 @@ type ManagerMetrics = {
   quotaAndRateLimitFailures: number;
   latencyTotalMs: number;
   latencySamples: number;
+  ttftTotalMs: number;
+  ttftSamples: number;
+  toolTotalMs: number;
+  toolSamples: number;
+  failoverTotalMs: number;
+  failoverSamples: number;
+  streamingRequests: number;
+  features: Record<GerminiFeature, FeatureMetricBucket>;
 };
 
 export class GerminiPoolError extends Error {
@@ -380,8 +404,11 @@ export class GerminiKeyManager {
   private readonly createClientFn: (apiKey: string) => GoogleGenAI;
   private readonly nowFn: () => number;
   private readonly slots: InternalSlotState[];
+  private static readonly ENV_SYNC_TTL_MS = 15_000;
   private preferredSlotIndex = -1;
   private nextBackupSlotIndex = -1;
+  private lastEnvSyncAt = 0;
+  private configuredKeyCountCached = 0;
   private readonly metrics: ManagerMetrics = {
     totalRequests: 0,
     successfulRequests: 0,
@@ -390,6 +417,19 @@ export class GerminiKeyManager {
     quotaAndRateLimitFailures: 0,
     latencyTotalMs: 0,
     latencySamples: 0,
+    ttftTotalMs: 0,
+    ttftSamples: 0,
+    toolTotalMs: 0,
+    toolSamples: 0,
+    failoverTotalMs: 0,
+    failoverSamples: 0,
+    streamingRequests: 0,
+    features: {
+      business_chat: { requests: 0, latencyTotalMs: 0, latencySamples: 0 },
+      message_alert: { requests: 0, latencyTotalMs: 0, latencySamples: 0 },
+      ai_search: { requests: 0, latencyTotalMs: 0, latencySamples: 0 },
+      other: { requests: 0, latencyTotalMs: 0, latencySamples: 0 },
+    },
   };
 
   constructor(deps: ManagerDeps = {}) {
@@ -420,10 +460,22 @@ export class GerminiKeyManager {
 
   /**
    * Synchronizes all 7 GERMINI environment variables without clearing healthy state.
-   * Skips missing, blank, or duplicate key values cleanly.
+   * Skips missing, blank, or duplicate key values cleanly. Throttled by ENV_SYNC_TTL_MS
+   * on the hot path so active chats avoid scanning all env vars on every single call.
    */
-  public syncKeysFromEnv(): void {
+  public syncKeysFromEnv(force = false): void {
+    const nowMs = this.nowFn();
+    if (
+      !force &&
+      this.configuredKeyCountCached > 0 &&
+      this.lastEnvSyncAt > 0 &&
+      nowMs - this.lastEnvSyncAt < GerminiKeyManager.ENV_SYNC_TTL_MS
+    ) {
+      return;
+    }
+
     const seenKeys = new Set<string>();
+    let count = 0;
     for (const slot of this.slots) {
       const raw = this.readEnv(slot.envName)?.trim() ?? "";
       if (!raw || seenKeys.has(raw)) {
@@ -432,6 +484,7 @@ export class GerminiKeyManager {
         continue;
       }
       seenKeys.add(raw);
+      count += 1;
       if (slot.apiKey !== raw) {
         slot.apiKey = raw;
         slot.client = null;
@@ -440,6 +493,8 @@ export class GerminiKeyManager {
         slot.lastFailureCategory = null;
       }
     }
+    this.configuredKeyCountCached = count;
+    this.lastEnvSyncAt = nowMs;
   }
 
   private getSlotStatus(slot: InternalSlotState, nowMs: number): GerminiKeyStatus {
@@ -495,12 +550,39 @@ export class GerminiKeyManager {
 
   public hasConfiguredKeys(): boolean {
     this.syncKeysFromEnv();
-    return this.slots.some((slot) => Boolean(slot.apiKey));
+    return this.configuredKeyCountCached > 0;
   }
 
   public getConfiguredKeyCount(): number {
     this.syncKeysFromEnv();
-    return this.slots.filter((slot) => Boolean(slot.apiKey)).length;
+    return this.configuredKeyCountCached;
+  }
+
+  public recordStreamTelemetry(sample: {
+    ttftMs?: number;
+    toolMs?: number;
+    failoverMs?: number;
+    streamed?: boolean;
+  }): void {
+    if (sample.streamed) {
+      this.metrics.streamingRequests += 1;
+    }
+    if (typeof sample.ttftMs === "number" && Number.isFinite(sample.ttftMs) && sample.ttftMs >= 0) {
+      this.metrics.ttftTotalMs += sample.ttftMs;
+      this.metrics.ttftSamples += 1;
+    }
+    if (typeof sample.toolMs === "number" && Number.isFinite(sample.toolMs) && sample.toolMs >= 0) {
+      this.metrics.toolTotalMs += sample.toolMs;
+      this.metrics.toolSamples += 1;
+    }
+    if (
+      typeof sample.failoverMs === "number" &&
+      Number.isFinite(sample.failoverMs) &&
+      sample.failoverMs > 0
+    ) {
+      this.metrics.failoverTotalMs += sample.failoverMs;
+      this.metrics.failoverSamples += 1;
+    }
   }
 
   private getOrCreateClient(slot: InternalSlotState): GoogleGenAI {
@@ -571,6 +653,7 @@ export class GerminiKeyManager {
     feature: GerminiFeature;
     timeoutMs?: number;
     maxAttempts?: number;
+    canFailover?: () => boolean;
     operation: (
       client: GoogleGenAI,
       context: { keyId: GerminiKeyId; attempt: number },
@@ -579,8 +662,10 @@ export class GerminiKeyManager {
     this.syncKeysFromEnv();
     this.recomputeReadinessPointers();
     this.metrics.totalRequests += 1;
+    const featureBucket = this.metrics.features[options.feature];
+    featureBucket.requests += 1;
 
-    const configuredCount = this.slots.filter((s) => Boolean(s.apiKey)).length;
+    const configuredCount = this.configuredKeyCountCached;
     if (configuredCount === 0) {
       this.metrics.failedRequests += 1;
       throw new GerminiPoolError(
@@ -596,6 +681,7 @@ export class GerminiKeyManager {
     const tried = new Set<number>();
     let lastClassified: ClassifiedGerminiError | null = null;
     let attemptCount = 0;
+    const requestStartedAt = this.nowFn();
 
     while (attemptCount < maxAttempts) {
       const slotIndex = this.pickNextEligibleSlot(tried);
@@ -620,11 +706,12 @@ export class GerminiKeyManager {
           options.operation(client, { keyId: slot.id, attempt: attemptNumber }),
           options.timeoutMs,
         );
-        const latencyMs = Math.max(0, this.nowFn() - callStart);
+        const completedAt = this.nowFn();
+        const latencyMs = Math.max(0, completedAt - callStart);
 
         slot.cooldownUntil = 0;
         slot.consecutiveFailures = 0;
-        slot.lastSuccessAt = this.nowFn();
+        slot.lastSuccessAt = completedAt;
         slot.successCount += 1;
         slot.latencyTotalMs += latencyMs;
         slot.latencySamples += 1;
@@ -632,6 +719,13 @@ export class GerminiKeyManager {
         this.metrics.successfulRequests += 1;
         this.metrics.latencyTotalMs += latencyMs;
         this.metrics.latencySamples += 1;
+        featureBucket.latencyTotalMs += latencyMs;
+        featureBucket.latencySamples += 1;
+        if (attemptNumber > 1) {
+          const failoverMs = Math.max(0, callStart - requestStartedAt);
+          this.metrics.failoverTotalMs += failoverMs;
+          this.metrics.failoverSamples += 1;
+        }
 
         this.recomputeReadinessPointers();
         return {
@@ -661,14 +755,20 @@ export class GerminiKeyManager {
           this.metrics.quotaAndRateLimitFailures += 1;
         }
 
-        if (classified.shouldRotateKey && classified.cooldownMs > 0) {
+        const allowFailover = options.canFailover ? options.canFailover() : true;
+        if (allowFailover && classified.shouldRotateKey && classified.cooldownMs > 0) {
           slot.cooldownUntil = nowMs + classified.cooldownMs;
           // Immediately promote the pre-selected backup for subsequent concurrent requests
           this.recomputeReadinessPointers();
           continue;
         }
 
-        // Non-rotatable error (bad prompt, malformed tool schema, unsupported model, etc.)
+        if (classified.shouldRotateKey && classified.cooldownMs > 0) {
+          slot.cooldownUntil = nowMs + classified.cooldownMs;
+          this.recomputeReadinessPointers();
+        }
+
+        // Non-rotatable error or streaming already emitted tokens to the client
         this.metrics.failedRequests += 1;
         throw new GerminiPoolError(classified, attemptNumber);
       } finally {
@@ -737,6 +837,17 @@ export class GerminiKeyManager {
       };
     });
 
+    const featureSnapshot = (feature: GerminiFeature): GerminiFeatureMetricsSnapshot => {
+      const bucket = this.metrics.features[feature];
+      return {
+        requests: bucket.requests,
+        avgLatencyMs:
+          bucket.latencySamples > 0
+            ? Math.round(bucket.latencyTotalMs / bucket.latencySamples)
+            : 0,
+      };
+    };
+
     return {
       totalRequests: this.metrics.totalRequests,
       successfulRequests: this.metrics.successfulRequests,
@@ -747,6 +858,25 @@ export class GerminiKeyManager {
         this.metrics.latencySamples > 0
           ? Math.round(this.metrics.latencyTotalMs / this.metrics.latencySamples)
           : 0,
+      avgTtftMs:
+        this.metrics.ttftSamples > 0
+          ? Math.round(this.metrics.ttftTotalMs / this.metrics.ttftSamples)
+          : 0,
+      avgToolMs:
+        this.metrics.toolSamples > 0
+          ? Math.round(this.metrics.toolTotalMs / this.metrics.toolSamples)
+          : 0,
+      avgFailoverMs:
+        this.metrics.failoverSamples > 0
+          ? Math.round(this.metrics.failoverTotalMs / this.metrics.failoverSamples)
+          : 0,
+      streamingRequests: this.metrics.streamingRequests,
+      featureMetrics: {
+        business_chat: featureSnapshot("business_chat"),
+        message_alert: featureSnapshot("message_alert"),
+        ai_search: featureSnapshot("ai_search"),
+        other: featureSnapshot("other"),
+      },
       preferredKeyId:
         this.preferredSlotIndex >= 0
           ? this.slots[this.preferredSlotIndex].id

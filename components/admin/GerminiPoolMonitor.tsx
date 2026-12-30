@@ -114,6 +114,59 @@ export default function GerminiPoolMonitor() {
             </div>
           </div>
 
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-[#253247] dark:bg-[#0B1220]/70">
+              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Avg First Token (TTFT)</p>
+              <p className="mt-1 text-base font-bold text-[#0F172A] dark:text-white">
+                {snapshot.avgTtftMs > 0 ? `${snapshot.avgTtftMs}ms` : "—"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-[#253247] dark:bg-[#0B1220]/70">
+              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Avg Tool Latency</p>
+              <p className="mt-1 text-base font-bold text-[#0F172A] dark:text-white">
+                {snapshot.avgToolMs > 0 ? `${snapshot.avgToolMs}ms` : "—"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-[#253247] dark:bg-[#0B1220]/70">
+              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Avg Failover Switch</p>
+              <p className="mt-1 text-base font-bold text-[#0F172A] dark:text-white">
+                {snapshot.avgFailoverMs > 0 ? `${snapshot.avgFailoverMs}ms` : "—"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-[#253247] dark:bg-[#0B1220]/70">
+              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Streamed Replies</p>
+              <p className="mt-1 text-base font-bold text-[#2563EB] dark:text-blue-400">
+                {snapshot.streamingRequests ?? 0}
+              </p>
+            </div>
+          </div>
+
+          {snapshot.featureMetrics && (
+            <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+              {(
+                [
+                  ["business_chat", "BuzAid AI Chat"],
+                  ["ai_search", "AI Search"],
+                  ["message_alert", "Message Alerts"],
+                ] as const
+              ).map(([key, label]) => {
+                const metric = snapshot.featureMetrics[key];
+                return (
+                  <span
+                    key={key}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-slate-600 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300"
+                  >
+                    <span className="font-semibold text-[#0F172A] dark:text-white">{label}:</span>
+                    <span>{metric?.requests ?? 0} req</span>
+                    <span className="text-[#64748B] dark:text-[#94A3B8]">
+                      ({metric?.avgLatencyMs ? `${metric.avgLatencyMs}ms avg` : "—"})
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[540px] text-left text-xs">
               <thead>

@@ -279,12 +279,20 @@ export function verifyPendingActionToken({
   }
 }
 
-export function sanitizeConversationHistory(raw: unknown): Array<{
+export type ConversationTurn = {
   role: "user" | "assistant";
   content: string;
-}> {
+};
+
+const MAX_FULL_HISTORY_TURNS = 8;
+const MAX_OLDER_HISTORY_SCAN = 20;
+const MAX_USER_TURN_CHARS = 1000;
+const MAX_ASSISTANT_TURN_CHARS = 1200;
+const MAX_EARLIER_SUMMARY_CHARS = 280;
+
+export function sanitizeConversationHistory(raw: unknown): ConversationTurn[] {
   if (!Array.isArray(raw)) return [];
-  const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
+  const cleaned: ConversationTurn[] = [];
   for (const item of raw.slice(-12)) {
     if (typeof item !== "object" || item === null) continue;
     const rec = item as Record<string, unknown>;
@@ -295,4 +303,56 @@ export function sanitizeConversationHistory(raw: unknown): Array<{
     cleaned.push({ role, content });
   }
   return cleaned;
+}
+
+/**
+ * Keeps the most recent turns verbatim (within tight character caps) and compresses
+ * any earlier user questions into a single compact summary line so long chats stay
+ * fast and accurate without bloating prompt tokens.
+ */
+export function compactConversationHistory(raw: unknown): {
+  recentTurns: ConversationTurn[];
+  earlierSummary: string | null;
+} {
+  if (!Array.isArray(raw)) {
+    return { recentTurns: [], earlierSummary: null };
+  }
+
+  const valid: ConversationTurn[] = [];
+  for (const item of raw.slice(-MAX_OLDER_HISTORY_SCAN)) {
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    const role = rec.role === "user" || rec.role === "assistant" ? rec.role : null;
+    if (!role) continue;
+    const maxLen = role === "user" ? MAX_USER_TURN_CHARS : MAX_ASSISTANT_TURN_CHARS;
+    const content = sanitizeUserText(rec.content, maxLen);
+    if (!content) continue;
+    valid.push({ role, content });
+  }
+
+  if (valid.length <= MAX_FULL_HISTORY_TURNS) {
+    return { recentTurns: valid, earlierSummary: null };
+  }
+
+  const splitIndex = valid.length - MAX_FULL_HISTORY_TURNS;
+  const older = valid.slice(0, splitIndex);
+  const recentTurns = valid.slice(splitIndex);
+
+  const olderUserTopics: string[] = [];
+  for (const turn of older) {
+    if (turn.role !== "user") continue;
+    const snippet = turn.content.replace(/\s+/g, " ").trim().slice(0, 72);
+    if (snippet) olderUserTopics.push(snippet);
+  }
+
+  if (olderUserTopics.length === 0) {
+    return { recentTurns, earlierSummary: null };
+  }
+
+  let summary = `Earlier owner questions: ${olderUserTopics.join(" | ")}`;
+  if (summary.length > MAX_EARLIER_SUMMARY_CHARS) {
+    summary = `${summary.slice(0, MAX_EARLIER_SUMMARY_CHARS - 1).trimEnd()}…`;
+  }
+
+  return { recentTurns, earlierSummary: summary };
 }

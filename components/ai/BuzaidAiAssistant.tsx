@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -258,6 +259,141 @@ function PendingActionCard({
   );
 }
 
+const ChatMessageRow = memo(function ChatMessageRow({
+  msg,
+  copied,
+  confirmingActionId,
+  onCopy,
+  onConfirmAction,
+  onCancelAction,
+  onEditReplyInInbox,
+  onRetry,
+  canRetry,
+}: {
+  msg: AiChatMessage;
+  copied: boolean;
+  confirmingActionId: string | null;
+  onCopy: (id: string, content: string) => void;
+  onConfirmAction: (messageId: string, action: AiPendingAction) => void;
+  onCancelAction: (messageId: string, actionId: string) => void;
+  onEditReplyInInbox: (conversationId: string, replyText: string) => void;
+  onRetry?: () => void;
+  canRetry?: boolean;
+}) {
+  return (
+    <article
+      className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+    >
+      {msg.role === "user" ? (
+        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:max-w-[75%]">
+          <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+        </div>
+      ) : (
+        <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+            <Sparkles size={15} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div
+              className={`rounded-2xl rounded-tl-md border px-4 py-3 ${
+                msg.error
+                  ? "border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+                  : "border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]"
+              }`}
+            >
+              {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {msg.toolsUsed.map((tool, index) => (
+                    <span
+                      key={`${msg.id}-${tool.name}-${index}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
+                    >
+                      <CheckCircle2
+                        size={11}
+                        className={
+                          tool.status === "error"
+                            ? "text-amber-500"
+                            : "text-emerald-600 dark:text-emerald-400"
+                        }
+                        aria-hidden="true"
+                      />
+                      {tool.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {msg.error ? (
+                <p className="text-sm leading-relaxed">{msg.content}</p>
+              ) : (
+                <SafeMarkdown content={msg.content} />
+              )}
+
+              {msg.pendingActions?.map((action) => (
+                <PendingActionCard
+                  key={action.id}
+                  action={action}
+                  busy={confirmingActionId === action.id}
+                  onConfirm={() => onConfirmAction(msg.id, action)}
+                  onCancel={() => onCancelAction(msg.id, action.id)}
+                  onEditInInbox={
+                    action.payload.actionType === "send_customer_reply"
+                      ? () => {
+                          if (action.payload.actionType !== "send_customer_reply") {
+                            return;
+                          }
+                          onEditReplyInInbox(
+                            action.payload.conversationId,
+                            action.payload.replyText,
+                          );
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
+
+            {msg.error ? (
+              canRetry && onRetry ? (
+                <div className="mt-1 flex items-center gap-3 px-1">
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 transition hover:text-red-700 dark:text-red-300 dark:hover:text-red-200"
+                  >
+                    <RotateCcw size={12} aria-hidden="true" />
+                    Retry
+                  </button>
+                </div>
+              ) : null
+            ) : (
+              <div className="mt-1 flex items-center gap-3 px-1">
+                <button
+                  type="button"
+                  onClick={() => onCopy(msg.id, msg.content)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
+                >
+                  {copied ? (
+                    <>
+                      <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={12} />
+                      Copy
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </article>
+  );
+});
+
 export default function BuzaidAiAssistant() {
   const router = useRouter();
   const { project, loadProject } = useUserWorkspace();
@@ -284,9 +420,16 @@ export default function BuzaidAiAssistant() {
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const [historyHydratedKey, setHistoryHydratedKey] = useState<string | null>(null);
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const messagesRef = useRef<AiChatMessage[]>([]);
+  const lastFailedPromptRef = useRef<string | null>(null);
+  const pendingStreamTextRef = useRef("");
+  const streamRafRef = useRef<number | null>(null);
+  const stickToBottomRef = useRef(true);
 
   const userId = project.data?.user_id ?? "";
   const projectId = project.data?.id ?? "";
@@ -336,7 +479,12 @@ export default function BuzaidAiAssistant() {
     };
   }, [projectId, scopeKey, userId]);
 
-  // Persist history only when saveHistory is enabled
+  // Keep a ref mirror so sendMessage stays stable without recreating callbacks every render
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // Persist history only when saveHistory is enabled (and not during rapid streaming ticks)
   useEffect(() => {
     if (!userId || !projectId || historyHydratedKey !== scopeKey) return;
     if (settings.saveHistory) {
@@ -418,10 +566,25 @@ export default function BuzaidAiAssistant() {
     };
   }, [project.data, project.status]);
 
-  // Auto-scroll when new content arrives
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom < 120;
+  }, []);
+
+  // Auto-scroll smoothly on new messages and cheaply (auto) during live token streaming
   useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    if (streamingContent) {
+      const el = scrollContainerRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+      return;
+    }
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, streamingContent, statusLabel, streamingActions.length]);
+  }, [messages.length, streamingContent, statusLabel, streamingActions.length]);
 
   // Auto-resize composer textarea based on content, capping height with a scrollbar
   useEffect(() => {
@@ -434,14 +597,17 @@ export default function BuzaidAiAssistant() {
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [input]);
 
-  // Cancel any in-flight stream on unmount
+  // Cancel any in-flight stream and RAF flush on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (streamRafRef.current !== null) {
+        window.cancelAnimationFrame(streamRafRef.current);
+      }
     };
   }, []);
 
-  const handleCopy = async (id: string, text: string) => {
+  const handleCopy = useCallback(async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
@@ -451,10 +617,17 @@ export default function BuzaidAiAssistant() {
     } catch {
       // Ignore clipboard permission denials quietly
     }
-  };
+  }, []);
 
   const handleNewChat = () => {
     abortRef.current?.abort();
+    inFlightRef.current = false;
+    lastFailedPromptRef.current = null;
+    if (streamRafRef.current !== null) {
+      window.cancelAnimationFrame(streamRafRef.current);
+      streamRafRef.current = null;
+    }
+    pendingStreamTextRef.current = "";
     setIsSending(false);
     setStreamingContent("");
     setStreamingTools([]);
@@ -462,6 +635,7 @@ export default function BuzaidAiAssistant() {
     setStatusLabel("");
     setMessages([]);
     setInput("");
+    stickToBottomRef.current = true;
     if (userId && projectId) {
       clearStoredAiHistory(userId, projectId);
     }
@@ -471,7 +645,11 @@ export default function BuzaidAiAssistant() {
   const sendMessage = useCallback(
     async (rawPrompt: string) => {
       const prompt = rawPrompt.trim();
-      if (!prompt || isSending || !settings.enabled) return;
+      if (!prompt || inFlightRef.current || !settings.enabled) return;
+
+      inFlightRef.current = true;
+      lastFailedPromptRef.current = null;
+      stickToBottomRef.current = true;
 
       const userMessage: AiChatMessage = {
         id: createId(),
@@ -480,9 +658,9 @@ export default function BuzaidAiAssistant() {
         createdAt: new Date().toISOString(),
       };
 
-      const priorHistory = messages
+      const priorHistory = messagesRef.current
         .filter((m) => !m.error)
-        .slice(-12)
+        .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }));
 
       setMessages((current) => [...current, userMessage]);
@@ -492,13 +670,23 @@ export default function BuzaidAiAssistant() {
       setStreamingContent("");
       setStreamingTools([]);
       setStreamingActions([]);
+      pendingStreamTextRef.current = "";
 
       const controller = new AbortController();
       abortRef.current = controller;
 
       let finalText = "";
+      let receivedDone = false;
       const collectedTools: AiExecutedToolMeta[] = [];
       const collectedActions: AiPendingAction[] = [];
+
+      const scheduleStreamFlush = () => {
+        if (streamRafRef.current !== null) return;
+        streamRafRef.current = window.requestAnimationFrame(() => {
+          streamRafRef.current = null;
+          setStreamingContent(pendingStreamTextRef.current);
+        });
+      };
 
       try {
         const response = await fetch("/api/ai/chat", {
@@ -571,8 +759,9 @@ export default function BuzaidAiAssistant() {
               setStreamingActions([...collectedActions]);
             } else if (evt.event === "delta" && typeof data.text === "string") {
               finalText += data.text;
-              setStreamingContent(finalText);
+              pendingStreamTextRef.current = finalText;
               setStatusLabel("");
+              scheduleStreamFlush();
             } else if (evt.event === "error") {
               throw new Error(
                 typeof data.message === "string"
@@ -580,19 +769,33 @@ export default function BuzaidAiAssistant() {
                   : "BuzAid AI couldn't complete that request right now.",
               );
             } else if (evt.event === "done") {
+              receivedDone = true;
               if (typeof data.content === "string" && data.content.trim()) {
                 finalText = data.content;
+                pendingStreamTextRef.current = finalText;
               }
             }
           }
         }
 
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+
+        const cleanedFinal = finalText.trim();
+        const interruptedNote =
+          !receivedDone && cleanedFinal
+            ? "\n\n*(Response stopped early due to a connection interruption. Please retry if you need the full answer.)*"
+            : "";
+
         const assistantMessage: AiChatMessage = {
           id: createId(),
           role: "assistant",
           content:
-            finalText.trim() ||
-            "I finished checking your business records. Please ask if you need anything else.",
+            (cleanedFinal
+              ? `${cleanedFinal}${interruptedNote}`
+              : "I finished checking your business records. Please ask if you need anything else."),
           createdAt: new Date().toISOString(),
           toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
           pendingActions:
@@ -603,23 +806,51 @@ export default function BuzaidAiAssistant() {
         if ((error as { name?: string })?.name === "AbortError") {
           return;
         }
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
         const friendly = getFriendlyErrorMessage(
           error,
           "BuzAid AI couldn't complete that request right now. Please try again.",
           "BuzaidAiChat",
         );
-        setMessages((current) => [
-          ...current,
-          {
-            id: createId(),
-            role: "assistant",
-            content: friendly,
-            createdAt: new Date().toISOString(),
-            error: true,
-          },
-        ]);
+        lastFailedPromptRef.current = prompt;
+
+        const partialText = finalText.trim();
+        if (partialText) {
+          setMessages((current) => [
+            ...current,
+            {
+              id: createId(),
+              role: "assistant",
+              content: `${partialText}\n\n*(Connection interrupted before completion.)*`,
+              createdAt: new Date().toISOString(),
+              toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+              pendingActions:
+                collectedActions.length > 0 ? collectedActions : undefined,
+            },
+          ]);
+        } else {
+          setMessages((current) => [
+            ...current,
+            {
+              id: createId(),
+              role: "assistant",
+              content: friendly,
+              createdAt: new Date().toISOString(),
+              error: true,
+            },
+          ]);
+        }
       } finally {
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        pendingStreamTextRef.current = "";
         abortRef.current = null;
+        inFlightRef.current = false;
         setIsSending(false);
         setStatusLabel("");
         setStreamingContent("");
@@ -628,8 +859,6 @@ export default function BuzaidAiAssistant() {
       }
     },
     [
-      isSending,
-      messages,
       settings.customerMessageMonitoring,
       settings.enabled,
       settings.model,
@@ -649,76 +878,101 @@ export default function BuzaidAiAssistant() {
     }
   };
 
-  const updateActionState = (
-    messageId: string,
-    actionId: string,
-    patch: Partial<AiPendingAction>,
-  ) => {
-    setMessages((current) =>
-      current.map((msg) => {
-        if (msg.id !== messageId || !msg.pendingActions) return msg;
-        return {
-          ...msg,
-          pendingActions: msg.pendingActions.map((act) =>
-            act.id === actionId ? { ...act, ...patch } : act,
-          ),
-        };
-      }),
-    );
-  };
+  const updateActionState = useCallback(
+    (messageId: string, actionId: string, patch: Partial<AiPendingAction>) => {
+      setMessages((current) =>
+        current.map((msg) => {
+          if (msg.id !== messageId || !msg.pendingActions) return msg;
+          return {
+            ...msg,
+            pendingActions: msg.pendingActions.map((act) =>
+              act.id === actionId ? { ...act, ...patch } : act,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
 
-  const handleConfirmAction = async (messageId: string, action: AiPendingAction) => {
-    if (confirmingActionId || !action.token) return;
-    setConfirmingActionId(action.id);
-    try {
-      const response = await fetch("/api/ai/confirm-action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: action.token }),
-      });
-      const data = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-      } | null;
+  const handleConfirmAction = useCallback(
+    async (messageId: string, action: AiPendingAction) => {
+      if (confirmingActionId || !action.token) return;
+      setConfirmingActionId(action.id);
+      try {
+        const response = await fetch("/api/ai/confirm-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: action.token }),
+        });
+        const data = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+        } | null;
 
-      if (!response.ok || !data?.ok) {
+        if (!response.ok || !data?.ok) {
+          updateActionState(messageId, action.id, {
+            status: "failed",
+            resultMessage:
+              data?.error ?? "We couldn't save that change. Please try again.",
+            token: "",
+          });
+          return;
+        }
+
         updateActionState(messageId, action.id, {
-          status: "failed",
-          resultMessage:
-            data?.error ?? "We couldn't save that change. Please try again.",
+          status: "confirmed",
+          resultMessage: data.message ?? "Saved successfully.",
           token: "",
         });
-        return;
+      } catch (error) {
+        updateActionState(messageId, action.id, {
+          status: "failed",
+          resultMessage: getFriendlyErrorMessage(
+            error,
+            "We couldn't save that change right now. Please try again.",
+            "BuzaidAiConfirm",
+          ),
+          token: "",
+        });
+      } finally {
+        setConfirmingActionId(null);
       }
+    },
+    [confirmingActionId, updateActionState],
+  );
 
-      updateActionState(messageId, action.id, {
-        status: "confirmed",
-        resultMessage: data.message ?? "Saved successfully.",
+  const handleCancelAction = useCallback(
+    (messageId: string, actionId: string) => {
+      updateActionState(messageId, actionId, {
+        status: "cancelled",
+        resultMessage: "Cancelled — no changes were saved to your business records.",
         token: "",
       });
-    } catch (error) {
-      updateActionState(messageId, action.id, {
-        status: "failed",
-        resultMessage: getFriendlyErrorMessage(
-          error,
-          "We couldn't save that change right now. Please try again.",
-          "BuzaidAiConfirm",
-        ),
-        token: "",
-      });
-    } finally {
-      setConfirmingActionId(null);
-    }
-  };
+    },
+    [updateActionState],
+  );
 
-  const handleCancelAction = (messageId: string, actionId: string) => {
-    updateActionState(messageId, actionId, {
-      status: "cancelled",
-      resultMessage: "Cancelled — no changes were saved to your business records.",
-      token: "",
+  const handleEditReplyInInbox = useCallback(
+    (conversationId: string, replyText: string) => {
+      savePendingCustomerReplyDraft(conversationId, replyText);
+      router.push(
+        `/user/inbox?conversationId=${encodeURIComponent(conversationId)}`,
+      );
+    },
+    [router],
+  );
+
+  const handleRetryLastFailed = useCallback(() => {
+    const failedPrompt = lastFailedPromptRef.current;
+    if (!failedPrompt || inFlightRef.current) return;
+    setMessages((current) => {
+      const last = current[current.length - 1];
+      return last?.error ? current.slice(0, -1) : current;
     });
-  };
+    void sendMessage(failedPrompt);
+  }, [sendMessage]);
 
   if (project.status === "idle" || project.status === "loading") {
     return (
@@ -890,7 +1144,11 @@ export default function BuzaidAiAssistant() {
         )}
 
         {/* Messages Scroll Area */}
-        <div className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
+        >
           {messages.length === 0 && !isSending ? (
             <div className="mx-auto flex max-w-2xl flex-col items-center py-6 text-center sm:py-10">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
@@ -932,117 +1190,23 @@ export default function BuzaidAiAssistant() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-5">
-              {messages.map((msg) => (
-                <article
+              {messages.map((msg, index) => (
+                <ChatMessageRow
                   key={msg.id}
-                  className={`flex ${
-                    msg.role === "user" ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  {msg.role === "user" ? (
-                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:max-w-[75%]">
-                      <p className="whitespace-pre-wrap break-words">{msg.content}</p>
-                    </div>
-                  ) : (
-                    <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
-                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-                        <Sparkles size={15} aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={`rounded-2xl rounded-tl-md border px-4 py-3 ${
-                            msg.error
-                              ? "border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
-                              : "border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]"
-                          }`}
-                        >
-                          {msg.toolsUsed && msg.toolsUsed.length > 0 && (
-                            <div className="mb-2 flex flex-wrap gap-1.5">
-                              {msg.toolsUsed.map((tool, index) => (
-                                <span
-                                  key={`${msg.id}-${tool.name}-${index}`}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
-                                >
-                                  <CheckCircle2
-                                    size={11}
-                                    className={
-                                      tool.status === "error"
-                                        ? "text-amber-500"
-                                        : "text-emerald-600 dark:text-emerald-400"
-                                    }
-                                    aria-hidden="true"
-                                  />
-                                  {tool.label}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {msg.error ? (
-                            <p className="text-sm leading-relaxed">{msg.content}</p>
-                          ) : (
-                            <SafeMarkdown content={msg.content} />
-                          )}
-
-                          {msg.pendingActions?.map((action) => (
-                            <PendingActionCard
-                              key={action.id}
-                              action={action}
-                              busy={confirmingActionId === action.id}
-                              onConfirm={() =>
-                                void handleConfirmAction(msg.id, action)
-                              }
-                              onCancel={() =>
-                                handleCancelAction(msg.id, action.id)
-                              }
-                              onEditInInbox={
-                                action.payload.actionType === "send_customer_reply"
-                                  ? () => {
-                                      if (
-                                        action.payload.actionType !==
-                                        "send_customer_reply"
-                                      ) {
-                                        return;
-                                      }
-                                      savePendingCustomerReplyDraft(
-                                        action.payload.conversationId,
-                                        action.payload.replyText,
-                                      );
-                                      router.push(
-                                        `/user/inbox?conversationId=${encodeURIComponent(action.payload.conversationId)}`,
-                                      );
-                                    }
-                                  : undefined
-                              }
-                            />
-                          ))}
-                        </div>
-
-                        {!msg.error && (
-                          <div className="mt-1 flex items-center gap-3 px-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleCopy(msg.id, msg.content)}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
-                            >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={12} />
-                                  Copy
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                  msg={msg}
+                  copied={copiedId === msg.id}
+                  confirmingActionId={confirmingActionId}
+                  onCopy={handleCopy}
+                  onConfirmAction={handleConfirmAction}
+                  onCancelAction={handleCancelAction}
+                  onEditReplyInInbox={handleEditReplyInInbox}
+                  onRetry={handleRetryLastFailed}
+                  canRetry={Boolean(
+                    msg.error &&
+                      index === messages.length - 1 &&
+                      !isSending,
                   )}
-                </article>
+                />
               ))}
 
               {/* Active streaming / thinking message */}

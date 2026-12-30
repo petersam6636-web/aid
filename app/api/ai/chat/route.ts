@@ -13,6 +13,7 @@ import {
   getDefaultGeminiModel,
   getFriendlyGeminiError,
   hasGeminiConfig,
+  recordGerminiStreamTelemetry,
   runWithGerminiFailover,
 } from "@/lib/ai/gemini-server";
 import {
@@ -26,34 +27,100 @@ import {
   isComplexAnalyticalQuestion,
 } from "@/lib/ai/schema-map";
 import {
-  sanitizeConversationHistory,
+  compactConversationHistory,
   sanitizeUserText,
 } from "@/lib/ai/validation";
 
 const MAX_TOOL_ROUNDS = 6;
+const TEXT_ENCODER = new TextEncoder();
 
 function sseEvent(event: string, data: unknown): Uint8Array {
-  const encoder = new TextEncoder();
-  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  return TEXT_ENCODER.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function splitForSmoothStreaming(text: string): string[] {
-  const chunks: string[] = [];
-  const parts = text.split(/(\s+)/);
-  let buffer = "";
-  for (const part of parts) {
-    buffer += part;
-    if (buffer.length >= 28 || part.includes("\n")) {
-      chunks.push(buffer);
-      buffer = "";
+type StreamedStepEntry = {
+  index: number;
+  step: Record<string, unknown>;
+  argsBuffer: string;
+  textBuffer: string;
+  thoughtSignature: string;
+};
+
+function parseFunctionArguments(
+  existing: unknown,
+  argsBuffer: string,
+): Record<string, unknown> {
+  const trimmed = argsBuffer.trim();
+  if (trimmed) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Fall back to existing object from step.start / interaction.completed
     }
   }
-  if (buffer) chunks.push(buffer);
-  return chunks.length > 0 ? chunks : [text];
+  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+    return existing as Record<string, unknown>;
+  }
+  return {};
+}
+
+function finalizeStreamedSteps(
+  stepMap: Map<number, StreamedStepEntry>,
+  completedSteps: Array<Record<string, unknown>> | null,
+): Array<Record<string, unknown>> {
+  if (completedSteps && completedSteps.length > 0) {
+    const hasUsefulContent = completedSteps.some(
+      (s) => s.type === "function_call" || s.type === "thought" || s.type === "model_output",
+    );
+    if (hasUsefulContent) {
+      return completedSteps;
+    }
+  }
+
+  return Array.from(stepMap.values())
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => {
+      const step = { ...entry.step };
+      if (step.type === "function_call") {
+        step.arguments = parseFunctionArguments(step.arguments, entry.argsBuffer);
+      } else if (step.type === "thought" && entry.thoughtSignature && !step.signature) {
+        step.signature = entry.thoughtSignature;
+      } else if (step.type === "model_output" && entry.textBuffer) {
+        step.content = [{ type: "text", text: entry.textBuffer }];
+      }
+      return step;
+    });
+}
+
+function toUpstreamError(rawError: unknown): Error & { status?: number } {
+  const record =
+    rawError && typeof rawError === "object"
+      ? (rawError as Record<string, unknown>)
+      : {};
+  const msg =
+    typeof record.message === "string"
+      ? record.message
+      : typeof rawError === "string"
+        ? rawError
+        : "GERMINI upstream stream error";
+  const err = new Error(msg) as Error & { status?: number };
+  if (typeof record.status === "number") {
+    err.status = record.status;
+  } else if (typeof record.code === "number") {
+    err.status = record.code;
+  }
+  return err;
 }
 
 export async function POST(request: Request) {
+  const requestStart = Date.now();
+
+  const authStart = Date.now();
   const auth = await requireBusinessOwner();
+  const authMs = Math.max(0, Date.now() - authStart);
   if (!auth.ok) return auth.response;
 
   let body: unknown;
@@ -82,14 +149,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const history = sanitizeConversationHistory(record.history);
-  const model = record.model
-    ? normalizeAiModel(record.model)
-    : getDefaultGeminiModel();
-  const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
-    ? record.responseStyle
-    : "balanced";
-
   if (!hasGeminiConfig()) {
     return NextResponse.json(
       {
@@ -100,8 +159,17 @@ export async function POST(request: Request) {
     );
   }
 
-  // Verify AI Customer Message Monitoring toggle on the server (fails closed to false)
+  const { recentTurns, earlierSummary } = compactConversationHistory(record.history);
+  const model = record.model
+    ? normalizeAiModel(record.model)
+    : getDefaultGeminiModel();
+  const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
+    ? record.responseStyle
+    : "balanced";
+
+  const settingsStart = Date.now();
   const serverMonitoring = await getServerCustomerMessageMonitoring(auth.context);
+  const settingsMs = Math.max(0, Date.now() - settingsStart);
   const customerMessageMonitoring = serverMonitoring.persistedInDatabase
     ? serverMonitoring.customerMessageMonitoring
     : record.customerMessageMonitoring === true;
@@ -110,7 +178,7 @@ export async function POST(request: Request) {
     auth.context.role.user_name?.trim() ||
     auth.context.user.email?.split("@")[0] ||
     "Owner";
-  const conversationContext = extractConversationContext(history);
+  const conversationContext = extractConversationContext(recentTurns);
   const needsDeeperReasoning = isComplexAnalyticalQuestion(message);
   const activeTools = getBuzaidTools({ customerMessageMonitoring });
   const systemInstruction = buildSystemInstruction({
@@ -118,13 +186,14 @@ export async function POST(request: Request) {
     userName,
     responseStyle,
     conversationContext,
+    earlierSummary,
     customerMessageMonitoring,
   });
 
-  // Build stateless multi-turn input steps (preserving full context across turns without server retention)
+  // Build stateless multi-turn input steps (compact recent turns + optional earlier summary)
   type InteractionInputStep = Record<string, unknown>;
   const conversationSteps: InteractionInputStep[] = [
-    ...history.map((turn) =>
+    ...recentTurns.map((turn) =>
       turn.role === "user"
         ? {
             type: "user_input",
@@ -141,16 +210,36 @@ export async function POST(request: Request) {
     },
   ];
 
+  const serverTimingHeader = [
+    `auth;dur=${authMs}`,
+    `settings;dur=${settingsMs}`,
+  ].join(", ");
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const toolsUsed: AiExecutedToolMeta[] = [];
       const pendingActions: AiPendingAction[] = [];
+      let clientDisconnected = request.signal.aborted;
+      let totalToolMs = 0;
+      let ttftMs: number | null = null;
+      let lastKeyId: string | null = null;
+      let anySwitched = false;
+      let streamedAnyText = false;
+      let accumulatedText = "";
 
-      const safeEnqueue = (chunk: Uint8Array) => {
+      const onAbort = () => {
+        clientDisconnected = true;
+      };
+      request.signal.addEventListener("abort", onAbort, { once: true });
+
+      const safeEnqueue = (chunk: Uint8Array): boolean => {
+        if (clientDisconnected) return false;
         try {
           controller.enqueue(chunk);
+          return true;
         } catch {
-          // Client disconnected
+          clientDisconnected = true;
+          return false;
         }
       };
 
@@ -161,47 +250,189 @@ export async function POST(request: Request) {
           }),
         );
 
-        let finalAnswer = "";
         const requestCache = createToolRequestCache();
+        const thinkingLevel =
+          model === "gemini-3.5-flash-lite"
+            ? "minimal"
+            : needsDeeperReasoning
+              ? "medium"
+              : "low";
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-          // Only wrap the stateless model call so tool/DB side effects never run twice during key failover.
-          const { value: interaction } = await runWithGerminiFailover({
+          if (clientDisconnected) break;
+
+          let emittedTextThisRound = false;
+          let roundText = "";
+          let finalizedSteps: Array<Record<string, unknown>> = [];
+
+          // Only wrap opening/reading the stateless model call before text is emitted.
+          // Tool/DB side effects ALWAYS execute outside failover so writes never duplicate.
+          const { value: roundOutcome, meta } = await runWithGerminiFailover({
             feature: "business_chat",
             timeoutMs: 25_000,
-            operation: (client) =>
-              client.interactions.create({
+            canFailover: () => !emittedTextThisRound,
+            operation: async (client) => {
+              const stepMap = new Map<number, StreamedStepEntry>();
+              let completedSteps: Array<Record<string, unknown>> | null = null;
+              let textThisAttempt = "";
+              let localEmitted = false;
+
+              const eventStream = await client.interactions.create({
                 model,
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 input: conversationSteps as any,
                 system_instruction: systemInstruction,
                 tools: activeTools,
                 generation_config: {
-                  thinking_level:
-                    model === "gemini-3.5-flash-lite"
-                      ? "minimal"
-                      : needsDeeperReasoning
-                        ? "medium"
-                        : "low",
+                  thinking_level: thinkingLevel,
                 },
+                stream: true,
                 store: false,
-              }),
+              });
+
+              for await (const rawEvent of eventStream) {
+                if (clientDisconnected) break;
+                const event = rawEvent as unknown as Record<string, unknown>;
+                const eventType = event.event_type;
+
+                if (eventType === "error") {
+                  const err = toUpstreamError(event.error);
+                  if (localEmitted) {
+                    // Already sent tokens to user; signal clean interruption without duplicating.
+                    throw Object.assign(err, { __afterFirstToken: true });
+                  }
+                  throw err;
+                }
+
+                if (eventType === "step.start") {
+                  const idx = typeof event.index === "number" ? event.index : stepMap.size;
+                  const stepObj =
+                    event.step && typeof event.step === "object"
+                      ? ({ ...(event.step as Record<string, unknown>) })
+                      : {};
+                  stepMap.set(idx, {
+                    index: idx,
+                    step: stepObj,
+                    argsBuffer: "",
+                    textBuffer: "",
+                    thoughtSignature:
+                      typeof stepObj.signature === "string" ? stepObj.signature : "",
+                  });
+                  continue;
+                }
+
+                if (eventType === "step.delta") {
+                  const idx = typeof event.index === "number" ? event.index : 0;
+                  const delta =
+                    event.delta && typeof event.delta === "object"
+                      ? (event.delta as Record<string, unknown>)
+                      : null;
+                  if (!delta) continue;
+
+                  let entry = stepMap.get(idx);
+                  if (!entry) {
+                    entry = {
+                      index: idx,
+                      step: { type: delta.type === "arguments_delta" ? "function_call" : "model_output" },
+                      argsBuffer: "",
+                      textBuffer: "",
+                      thoughtSignature: "",
+                    };
+                    stepMap.set(idx, entry);
+                  }
+
+                  if (delta.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
+                    const prefix =
+                      !localEmitted && accumulatedText.length > 0 && !accumulatedText.endsWith("\n")
+                        ? "\n\n"
+                        : "";
+                    const chunk = prefix + delta.text;
+                    entry.textBuffer += delta.text;
+                    textThisAttempt += chunk;
+                    if (ttftMs === null) {
+                      ttftMs = Math.max(0, Date.now() - requestStart);
+                    }
+                    localEmitted = true;
+                    emittedTextThisRound = true;
+                    streamedAnyText = true;
+                    safeEnqueue(sseEvent("delta", { text: chunk }));
+                  } else if (
+                    delta.type === "arguments_delta" &&
+                    typeof delta.arguments === "string"
+                  ) {
+                    entry.argsBuffer += delta.arguments;
+                  } else if (
+                    delta.type === "thought_signature" &&
+                    typeof delta.signature === "string"
+                  ) {
+                    entry.thoughtSignature = delta.signature;
+                  }
+                  continue;
+                }
+
+                if (eventType === "interaction.completed") {
+                  const interaction =
+                    event.interaction && typeof event.interaction === "object"
+                      ? (event.interaction as Record<string, unknown>)
+                      : null;
+                  if (interaction && Array.isArray(interaction.steps)) {
+                    completedSteps = interaction.steps as Array<Record<string, unknown>>;
+                  }
+                }
+              }
+
+              return {
+                steps: finalizeStreamedSteps(stepMap, completedSteps),
+                text: textThisAttempt,
+                emittedText: localEmitted,
+              };
+            },
           });
 
-          const steps = (interaction.steps ?? []) as Array<
-            Record<string, unknown>
-          >;
-          const functionCalls = steps.filter(
+          lastKeyId = meta.keyId;
+          if (meta.switched) anySwitched = true;
+          roundText = roundOutcome.text;
+          finalizedSteps = roundOutcome.steps;
+          if (roundText) {
+            accumulatedText += roundText;
+          }
+
+          if (clientDisconnected) break;
+
+          const functionCalls = finalizedSteps.filter(
             (step) => step.type === "function_call",
           );
 
           if (functionCalls.length === 0) {
-            finalAnswer = interaction.output_text?.trim() ?? "";
+            // Fallback in case the completed interaction returned output_text without step.delta chunks
+            if (!emittedTextThisRound && !accumulatedText) {
+              const recoveredText = finalizedSteps
+                .filter((s) => s.type === "model_output")
+                .flatMap((s) => (Array.isArray(s.content) ? s.content : []))
+                .filter(
+                  (block): block is { type: string; text: string } =>
+                    typeof block === "object" &&
+                    block !== null &&
+                    (block as Record<string, unknown>).type === "text" &&
+                    typeof (block as Record<string, unknown>).text === "string",
+                )
+                .map((block) => block.text)
+                .join("")
+                .trim();
+              if (recoveredText) {
+                accumulatedText = recoveredText;
+                if (ttftMs === null) {
+                  ttftMs = Math.max(0, Date.now() - requestStart);
+                }
+                streamedAnyText = true;
+                safeEnqueue(sseEvent("delta", { text: recoveredText }));
+              }
+            }
             break;
           }
 
           // Preserve all model steps (including thought signatures & tool calls)
-          conversationSteps.push(...steps);
+          conversationSteps.push(...finalizedSteps);
 
           if (functionCalls.length === 1) {
             const singleLabel = getAiToolLabel(
@@ -218,6 +449,7 @@ export async function POST(request: Request) {
             );
           }
 
+          const toolStart = Date.now();
           const executed = await Promise.all(
             functionCalls.map(async (call) => {
               const callId = typeof call.id === "string" ? call.id : "";
@@ -233,6 +465,7 @@ export async function POST(request: Request) {
               return { callId, callName, label, result };
             }),
           );
+          totalToolMs += Math.max(0, Date.now() - toolStart);
 
           const resultSteps: InteractionInputStep[] = [];
           for (const { callId, callName, label, result } of executed) {
@@ -266,34 +499,58 @@ export async function POST(request: Request) {
           );
         }
 
-        if (!finalAnswer) {
-          finalAnswer =
-            pendingActions.length > 0
-              ? "I have prepared a confirmation card below. Please review the details and click **Confirm & save** to apply this change."
-              : "I checked your business data, but I couldn't generate a full answer right now. Please try rephrasing your question.";
-        }
+        if (!clientDisconnected) {
+          let finalAnswer = accumulatedText.trim();
+          if (!finalAnswer) {
+            finalAnswer =
+              pendingActions.length > 0
+                ? "I have prepared a confirmation card below. Please review the details and click **Confirm & save** to apply this change."
+                : "I checked your business data, but I couldn't generate a full answer right now. Please try rephrasing your question.";
+            safeEnqueue(sseEvent("delta", { text: finalAnswer }));
+          }
 
-        for (const chunk of splitForSmoothStreaming(finalAnswer)) {
-          safeEnqueue(sseEvent("delta", { text: chunk }));
-        }
+          const totalMs = Math.max(0, Date.now() - requestStart);
+          // Non-blocking metrics recording in the background
+          queueMicrotask(() => {
+            recordGerminiStreamTelemetry({
+              ttftMs: ttftMs ?? totalMs,
+              toolMs: totalToolMs,
+              streamed: streamedAnyText,
+            });
+          });
 
-        safeEnqueue(
-          sseEvent("done", {
-            content: finalAnswer,
-            toolsUsed,
-            pendingActions,
-            model,
-          }),
-        );
+          safeEnqueue(
+            sseEvent("done", {
+              content: finalAnswer,
+              toolsUsed,
+              pendingActions,
+              model,
+              metrics: {
+                authMs,
+                settingsMs,
+                ttftMs: ttftMs ?? totalMs,
+                toolMs: totalToolMs,
+                totalMs,
+                keyId: lastKeyId,
+                switched: anySwitched,
+                streamed: streamedAnyText,
+              },
+            }),
+          );
+        }
       } catch (error) {
         const mapped = getFriendlyGeminiError(error);
-        safeEnqueue(
-          sseEvent("error", {
-            message: mapped.message,
-            status: mapped.status,
-          }),
-        );
+        if (!clientDisconnected) {
+          safeEnqueue(
+            sseEvent("error", {
+              message: mapped.message,
+              status: mapped.status,
+              partial: streamedAnyText,
+            }),
+          );
+        }
       } finally {
+        request.signal.removeEventListener("abort", onAbort);
         try {
           controller.close();
         } catch {
@@ -310,6 +567,7 @@ export async function POST(request: Request) {
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
+      "Server-Timing": serverTimingHeader,
     },
   });
 }

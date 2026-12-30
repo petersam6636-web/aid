@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 
 type TableAlign = "left" | "center" | "right";
 
@@ -81,7 +81,7 @@ function alignClass(align: TableAlign): string {
   return "text-left";
 }
 
-export default function SafeMarkdown({ content }: { content: string }) {
+function SafeMarkdownInner({ content }: { content: string }) {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let index = 0;
@@ -291,3 +291,6 @@ export default function SafeMarkdown({ content }: { content: string }) {
 
   return <div className="space-y-0.5 break-words">{blocks}</div>;
 }
+
+const SafeMarkdown = memo(SafeMarkdownInner);
+export default SafeMarkdown;

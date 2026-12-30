@@ -37,6 +37,7 @@ export async function runWithGerminiFailover<T>(options: {
   feature: GerminiFeature;
   timeoutMs?: number;
   maxAttempts?: number;
+  canFailover?: () => boolean;
   operation: (
     client: GoogleGenAI,
     context: { keyId: string; attempt: number },
@@ -210,6 +211,15 @@ export function getFriendlyGeminiError(error: unknown): {
   return mapGeminiError(error);
 }
 
+export function recordGerminiStreamTelemetry(sample: {
+  ttftMs?: number;
+  toolMs?: number;
+  failoverMs?: number;
+  streamed?: boolean;
+}): void {
+  getGerminiManager().recordStreamTelemetry(sample);
+}
+
 export function buildSystemInstruction(params: {
   project: Pick<
     ProjectRow,
@@ -217,7 +227,11 @@ export function buildSystemInstruction(params: {
   >;
   userName: string;
   responseStyle: string;
-  conversationContext?: unknown;
+  conversationContext?:
+    | string
+    | { lastPeriodHint?: string | null; lastTopicHint?: string | null }
+    | null;
+  earlierSummary?: string | null;
   customerMessageMonitoring?: boolean;
 }): string {
   const styleNote =
@@ -232,32 +246,44 @@ export function buildSystemInstruction(params: {
       ? JSON.stringify(params.project.working_hours)
       : "Not specified";
 
-  const contextNote =
-    params.conversationContext && typeof params.conversationContext === "string"
-      ? `Recent conversation focus: ${params.conversationContext}`
+  let contextNote = "";
+  if (typeof params.conversationContext === "string" && params.conversationContext.trim()) {
+    contextNote = `Recent focus: ${params.conversationContext.trim()}`;
+  } else if (
+    params.conversationContext &&
+    typeof params.conversationContext === "object"
+  ) {
+    const hints = [
+      params.conversationContext.lastTopicHint
+        ? `topic=${params.conversationContext.lastTopicHint}`
+        : "",
+      params.conversationContext.lastPeriodHint
+        ? `period=${params.conversationContext.lastPeriodHint}`
+        : "",
+    ].filter(Boolean);
+    if (hints.length > 0) {
+      contextNote = `Recent focus: ${hints.join(", ")}.`;
+    }
+  }
+
+  const summaryNote =
+    params.earlierSummary && params.earlierSummary.trim()
+      ? `Earlier chat summary: ${params.earlierSummary.trim()}`
       : "";
 
   const monitoringNote = params.customerMessageMonitoring
-    ? [
-        "Customer Message Monitoring is ENABLED for this business.",
-        "You can check unread messages, conversations awaiting a reply, customer complaints, summarize customer conversations, and prepare draft customer replies using:",
-        "- get_customer_messages_overview",
-        "- get_customer_conversation",
-        "- propose_customer_reply (ALWAYS prepares a draft confirmation card; NEVER claim a message was sent automatically).",
-        "When drafting a customer reply, ground prices, services, and working hours strictly in actual business data returned by tools. Never invent prices or promises.",
-        "When prioritizing customer messages: high = complaints, serious service issues, urgent payment problems, repeated unanswered follow-ups; normal = price/hours/availability/general inquiries; low = simple greetings, acknowledgements, or already-answered notes. Never mark messages as read.",
-      ].join("\n")
-    : "Customer Message Monitoring is currently DISABLED. Do not claim to monitor or read customer inbox messages. If the owner asks about customer inbox monitoring, politely direct them to enable 'AI Customer Message Monitoring' in Settings.";
+    ? "Message Monitoring: ON. Tools: get_customer_messages_overview, get_customer_conversation, propose_customer_reply (draft card only; never auto-send, never mark read). Ground prices/hours in tool data. Priority: high=complaints/urgent/repeated follow-ups; normal=inquiries; low=greetings."
+    : "Message Monitoring: OFF. Do not claim to read customer inbox messages; direct owners to Settings -> AI Customer Message Monitoring if asked.";
 
   return [
-    `You are BuzAid AI, the single central business management assistant for ${params.project.business_name} (${params.project.category}).`,
-    `You are assisting ${params.userName}.`,
-    params.project.description ? `Business description: ${params.project.description}` : "",
-    `Working hours: ${workingHours}`,
+    `You are BuzAid AI for ${params.project.business_name} (${params.project.category}), assisting ${params.userName}.`,
+    params.project.description ? `Description: ${params.project.description}` : "",
+    `Hours: ${workingHours}`,
     contextNote,
+    summaryNote,
     styleNote,
     monitoringNote,
-    "Use available tools to look up real business records before answering numeric or status questions. Never invent financial figures, customer counts, or inventory values. Always ask for confirmation before performing destructive or modifying actions.",
+    "Rules: Use tools for live figures (Ghana GMT/UTC+0, GH₵). Never invent numbers, profit/COGS, or inventory. Modifying actions always require confirmation cards.",
   ]
     .filter(Boolean)
     .join("\n");

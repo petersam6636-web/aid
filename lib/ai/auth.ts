@@ -22,6 +22,63 @@ type AuthSuccess = {
   context: AuthorizedBusinessContext;
 };
 
+type CachedAuthProfile = {
+  role: Pick<RolesRow, "role" | "user_name" | "phone_number">;
+  project: ProjectRow;
+  expiresAt: number;
+};
+
+const AUTH_PROFILE_CACHE_TTL_MS = 15_000;
+const AUTH_PROFILE_CACHE_MAX_ENTRIES = 250;
+
+const globalForAiAuth = globalThis as typeof globalThis & {
+  __buzaidAiAuthProfileCache?: Map<string, CachedAuthProfile>;
+};
+
+function getAuthProfileCache(): Map<string, CachedAuthProfile> {
+  if (!globalForAiAuth.__buzaidAiAuthProfileCache) {
+    globalForAiAuth.__buzaidAiAuthProfileCache = new Map();
+  }
+  return globalForAiAuth.__buzaidAiAuthProfileCache;
+}
+
+function readCachedAuthProfile(userId: string): CachedAuthProfile | null {
+  const cache = getAuthProfileCache();
+  const entry = cache.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function writeCachedAuthProfile(
+  userId: string,
+  role: Pick<RolesRow, "role" | "user_name" | "phone_number">,
+  project: ProjectRow,
+): void {
+  const cache = getAuthProfileCache();
+  if (cache.size >= AUTH_PROFILE_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey) cache.delete(oldestKey);
+  }
+  cache.set(userId, {
+    role,
+    project,
+    expiresAt: Date.now() + AUTH_PROFILE_CACHE_TTL_MS,
+  });
+}
+
+export function invalidateBusinessAuthCache(userId?: string): void {
+  const cache = getAuthProfileCache();
+  if (userId) {
+    cache.delete(userId);
+  } else {
+    cache.clear();
+  }
+}
+
 export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure> {
   const supabase = await createClient();
   const {
@@ -39,6 +96,20 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
         },
         { status: 401 },
       ),
+    };
+  }
+
+  // Always verify session above; reuse short-TTL role/project metadata to save 2 DB reads on rapid follow-ups.
+  const cached = readCachedAuthProfile(user.id);
+  if (cached) {
+    return {
+      ok: true,
+      context: {
+        supabase,
+        user,
+        role: cached.role,
+        project: cached.project,
+      },
     };
   }
 
@@ -102,13 +173,16 @@ export async function requireBusinessOwner(): Promise<AuthSuccess | AuthFailure>
     };
   }
 
+  const projectRow = projectResult.data as ProjectRow;
+  writeCachedAuthProfile(user.id, roleResult.data, projectRow);
+
   return {
     ok: true,
     context: {
       supabase,
       user,
       role: roleResult.data,
-      project: projectResult.data as ProjectRow,
+      project: projectRow,
     },
   };
 }
