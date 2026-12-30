@@ -226,11 +226,13 @@ export class GerminiPoolError extends Error {
   resetAt?: string;
   resetSource?: GerminiResetSource;
   retryAfterSeconds?: number;
+  diagnosticDetails?: SafeProviderErrorDetails | null;
 
   constructor(
     classified: ClassifiedGerminiError,
     attempts: number,
     sharedQuotaSuspected = false,
+    diagnosticDetails?: SafeProviderErrorDetails | null,
   ) {
     super(classified.userMessage);
     this.name = "GerminiPoolError";
@@ -242,6 +244,7 @@ export class GerminiPoolError extends Error {
     this.resetAt = classified.resetAt;
     this.resetSource = classified.resetSource;
     this.retryAfterSeconds = classified.retryAfterSeconds;
+    this.diagnosticDetails = diagnosticDetails ?? null;
   }
 }
 
@@ -1741,6 +1744,7 @@ export class GerminiKeyManager {
         );
     let triedMask = 0;
     let lastClassified: ClassifiedGerminiError | null = null;
+    let lastErrorDetails: SafeProviderErrorDetails | null = null;
     let attemptCount = 0;
     const quotaOrRateLimitKeys = new Set<GerminiKeyId>();
     let sharedQuotaSuspected = false;
@@ -1909,6 +1913,7 @@ export class GerminiKeyManager {
         const errorDetails = extractSafeProviderErrorDetails(error, slotSecrets);
         const classified = classifyGerminiError(error, nowMs, slotSecrets);
         lastClassified = classified;
+        lastErrorDetails = errorDetails;
 
         slot.lastFailureAt = nowMs;
         slot.lastFailureCategory = classified.category;
@@ -2051,7 +2056,12 @@ export class GerminiKeyManager {
 
         // Non-rotatable error, exhausted budget, or streaming already emitted tokens to the client
         this.metrics.failedRequests += 1;
-        throw new GerminiPoolError(finalClassified, attemptNumber, sharedQuotaSuspected);
+        throw new GerminiPoolError(
+          finalClassified,
+          attemptNumber,
+          sharedQuotaSuspected,
+          errorDetails,
+        );
       } finally {
         slot.inFlight = Math.max(0, slot.inFlight - 1);
       }
@@ -2085,7 +2095,12 @@ export class GerminiKeyManager {
         resetSource: "cooldown",
         retryAfterSeconds: Math.max(1, Math.ceil((fallbackResetMs - nowAtFinish) / 1000)),
       };
-    throw new GerminiPoolError(finalError, attemptCount, sharedQuotaSuspected);
+    throw new GerminiPoolError(
+      finalError,
+      attemptCount,
+      sharedQuotaSuspected,
+      lastErrorDetails,
+    );
   }
 
   /**

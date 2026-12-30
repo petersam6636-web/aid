@@ -16,9 +16,11 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   HandCoins,
@@ -26,10 +28,10 @@ import {
   Loader2,
   Plus,
   RotateCcw,
-  Send,
   Settings,
   ShieldAlert,
   Sparkles,
+  Square,
   XCircle,
 } from "lucide-react";
 
@@ -47,12 +49,15 @@ import {
   readStoredAiSettings,
   savePendingCustomerReplyDraft,
   writeStoredAiHistory,
+  writeStoredAiSettings,
   type AiChatMessage,
+  type AiDebugErrorInfo,
   type AiExecutedToolMeta,
   type AiLimitResetSource,
   type AiPendingAction,
   type AiSettings,
   type AiStatusResponse,
+  type AllowedAiModel,
 } from "@/lib/ai/config";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 
@@ -107,6 +112,7 @@ class ChatStreamError extends Error {
   resetAt?: string;
   resetSource?: AiLimitResetSource;
   sharedQuotaSuspected?: boolean;
+  debugError?: AiDebugErrorInfo;
 
   constructor(
     message: string,
@@ -119,6 +125,7 @@ class ChatStreamError extends Error {
       resetAt?: string;
       resetSource?: AiLimitResetSource;
       sharedQuotaSuspected?: boolean;
+      debugError?: AiDebugErrorInfo;
     },
   ) {
     super(message);
@@ -131,7 +138,167 @@ class ChatStreamError extends Error {
     this.resetAt = meta?.resetAt;
     this.resetSource = meta?.resetSource;
     this.sharedQuotaSuspected = meta?.sharedQuotaSuspected;
+    this.debugError = meta?.debugError;
   }
+}
+
+function normalizeDebugError(
+  raw: unknown,
+  fallback?: Partial<AiDebugErrorInfo>,
+): AiDebugErrorInfo | undefined {
+  const rec =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
+
+  const info: AiDebugErrorInfo = {
+    category:
+      typeof rec?.category === "string" && rec.category.trim()
+        ? rec.category.trim()
+        : fallback?.category,
+    httpStatus:
+      typeof rec?.httpStatus === "number" && Number.isFinite(rec.httpStatus)
+        ? rec.httpStatus
+        : fallback?.httpStatus,
+    errorName:
+      typeof rec?.errorName === "string" && rec.errorName.trim()
+        ? rec.errorName.trim()
+        : fallback?.errorName,
+    errorCode:
+      typeof rec?.errorCode === "string" && rec.errorCode.trim()
+        ? rec.errorCode.trim()
+        : fallback?.errorCode,
+    causeName:
+      typeof rec?.causeName === "string" && rec.causeName.trim()
+        ? rec.causeName.trim()
+        : fallback?.causeName,
+    causeCode:
+      typeof rec?.causeCode === "string" && rec.causeCode.trim()
+        ? rec.causeCode.trim()
+        : fallback?.causeCode,
+    message:
+      typeof rec?.message === "string" && rec.message.trim()
+        ? rec.message.trim()
+        : fallback?.message,
+    requestId:
+      typeof rec?.requestId === "string" && rec.requestId.trim()
+        ? rec.requestId.trim()
+        : fallback?.requestId,
+    keySlot:
+      typeof rec?.keySlot === "string" && rec.keySlot.trim()
+        ? rec.keySlot.trim()
+        : fallback?.keySlot,
+    model:
+      typeof rec?.model === "string" && rec.model.trim()
+        ? rec.model.trim()
+        : fallback?.model,
+  };
+
+  const hasAnyValue = Boolean(
+    info.message ||
+      info.errorName ||
+      info.errorCode ||
+      info.causeCode ||
+      info.httpStatus ||
+      info.category ||
+      info.requestId,
+  );
+  return hasAnyValue ? info : undefined;
+}
+
+function formatDebugSummaryParts(debug: AiDebugErrorInfo): string[] {
+  return [
+    debug.httpStatus ? `HTTP ${debug.httpStatus}` : "",
+    debug.category ?? "",
+    debug.errorName ?? "",
+    debug.errorCode ? `code: ${debug.errorCode}` : "",
+    debug.causeCode ? `cause: ${debug.causeCode}` : "",
+    debug.keySlot ?? "",
+    debug.model ?? "",
+    debug.requestId ? `req: ${debug.requestId}` : "",
+  ].filter(Boolean);
+}
+
+function ErrorDebugDetails({
+  debug,
+  tone = "error",
+}: {
+  debug: AiDebugErrorInfo;
+  tone?: "error" | "neutral";
+}) {
+  const [copied, setCopied] = useState(false);
+  const parts = formatDebugSummaryParts(debug);
+  const fullText = [
+    parts.join(" · "),
+    debug.message ? `Actual error: ${debug.message}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const handleCopyDebug = async () => {
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard denials quietly
+    }
+  };
+
+  return (
+    <div
+      className={`mt-2.5 rounded-xl border px-3 py-2.5 ${
+        tone === "error"
+          ? "border-red-200/80 bg-white/80 dark:border-red-500/20 dark:bg-[#0B1220]"
+          : "border-slate-200/80 bg-[#F8FAFC] dark:border-[#253247] dark:bg-[#0B1220]"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className={`text-[11px] font-semibold ${
+            tone === "error"
+              ? "text-red-800 dark:text-red-200"
+              : "text-[#0F172A] dark:text-[#F8FAFC]"
+          }`}
+        >
+          Actual error
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopyDebug()}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+            tone === "error"
+              ? "text-red-700 hover:bg-red-100/70 dark:text-red-300 dark:hover:bg-red-500/15"
+              : "text-[#64748B] hover:bg-slate-200/60 dark:text-[#94A3B8] dark:hover:bg-[#172A46]"
+          }`}
+        >
+          {copied ? (
+            <>
+              <Check size={11} aria-hidden="true" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy size={11} aria-hidden="true" />
+              Copy details
+            </>
+          )}
+        </button>
+      </div>
+
+      {parts.length > 0 && (
+        <p className="mt-1 font-mono text-[11px] leading-relaxed tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+          {parts.join(" · ")}
+        </p>
+      )}
+
+      {debug.message && (
+        <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#0F172A] dark:text-[#F8FAFC]">
+          {debug.message}
+        </pre>
+      )}
+    </div>
+  );
 }
 
 function formatResetCountdown(remainingMs: number): string {
@@ -260,6 +427,15 @@ function UsageLimitCard({
           </p>
         )}
       </div>
+
+      {msg.debugError && (
+        <details className="mx-4 mb-3">
+          <summary className="cursor-pointer select-none text-[11px] font-medium text-[#64748B] transition hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]">
+            View actual error details
+          </summary>
+          <ErrorDebugDetails debug={msg.debugError} tone="neutral" />
+        </details>
+      )}
 
       {canRetry && onRetry && (
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 dark:border-[#253247] dark:bg-[#080F1C]/40">
@@ -518,7 +694,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   )}
 
                   {msg.error ? (
-                    <p className="text-sm leading-relaxed">{msg.content}</p>
+                    <div>
+                      <p className="text-sm font-medium leading-relaxed">{msg.content}</p>
+                      {msg.debugError && <ErrorDebugDetails debug={msg.debugError} />}
+                    </div>
                   ) : (
                     <SafeMarkdown content={msg.content} />
                   )}
@@ -620,12 +799,14 @@ export default function BuzaidAiAssistant() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const [historyHydratedKey, setHistoryHydratedKey] = useState<string | null>(null);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const abortReasonRef = useRef<"new_chat" | "superseded" | "unmount" | null>(
+  const abortReasonRef = useRef<"new_chat" | "superseded" | "unmount" | "user_stop" | null>(
     null,
   );
   const activeRequestIdRef = useRef(0);
@@ -803,12 +984,33 @@ export default function BuzaidAiAssistant() {
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const maxHeight = 160;
+    const maxHeight = 180;
     el.style.height = "auto";
     const nextHeight = Math.min(el.scrollHeight, maxHeight);
-    el.style.height = `${Math.max(nextHeight, 40)}px`;
+    el.style.height = `${Math.max(nextHeight, 44)}px`;
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [input]);
+
+  // Close model menu on outside click or Escape
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(event.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setModelMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelMenuOpen]);
 
   // Cancel any in-flight stream and RAF flush on unmount
   useEffect(() => {
@@ -860,6 +1062,25 @@ export default function BuzaidAiAssistant() {
     }
     textareaRef.current?.focus();
   };
+
+  const handleSelectModel = useCallback(
+    (modelId: AllowedAiModel) => {
+      const next: AiSettings = { ...settings, model: modelId };
+      setSettings(next);
+      setModelMenuOpen(false);
+      if (userId && projectId) {
+        writeStoredAiSettings(userId, projectId, next);
+      }
+      textareaRef.current?.focus();
+    },
+    [projectId, settings, userId],
+  );
+
+  const handleStopGenerating = useCallback(() => {
+    if (!isSending) return;
+    abortReasonRef.current = "user_stop";
+    abortRef.current?.abort();
+  }, [isSending]);
 
   const sendMessage = useCallback(
     async (
@@ -1006,25 +1227,32 @@ export default function BuzaidAiAssistant() {
               data.resetSource === "daily_pacific"
                 ? data.resetSource
                 : undefined;
-            throw new ChatStreamError(
+            const reqId =
+              typeof data.requestId === "string" ? data.requestId : undefined;
+            const category =
+              typeof data.category === "string" ? data.category : undefined;
+            const statusCode =
+              typeof data.status === "number" ? data.status : undefined;
+            const msgText =
               typeof data.message === "string" && data.message.trim()
                 ? data.message.trim()
-                : "BuzAid AI couldn't complete that request right now.",
-              kind,
-              data.retryable !== false,
-              {
-                category:
-                  typeof data.category === "string" ? data.category : undefined,
-                status:
-                  typeof data.status === "number" ? data.status : undefined,
-                requestId:
-                  typeof data.requestId === "string" ? data.requestId : undefined,
-                resetAt:
-                  typeof data.resetAt === "string" ? data.resetAt : undefined,
-                resetSource,
-                sharedQuotaSuspected: data.sharedQuotaSuspected === true,
-              },
-            );
+                : "BuzAid AI couldn't complete that request right now.";
+            throw new ChatStreamError(msgText, kind, data.retryable !== false, {
+              category,
+              status: statusCode,
+              requestId: reqId,
+              resetAt:
+                typeof data.resetAt === "string" ? data.resetAt : undefined,
+              resetSource,
+              sharedQuotaSuspected: data.sharedQuotaSuspected === true,
+              debugError: normalizeDebugError(data.debugError, {
+                category,
+                httpStatus: statusCode,
+                requestId: reqId,
+                model: settings.model,
+                message: msgText,
+              }),
+            });
           } else if (evt.event === "done") {
             receivedDone = true;
             if (typeof data.content === "string" && data.content.trim()) {
@@ -1079,23 +1307,32 @@ export default function BuzaidAiAssistant() {
             payload?.resetSource === "daily_pacific"
               ? payload.resetSource
               : undefined;
-          throw new ChatStreamError(
+          const reqId =
+            payload?.requestId ??
+            response.headers.get("x-request-id") ??
+            undefined;
+          const baseMsg =
             payload?.error?.trim() ||
-              "BuzAid AI couldn't answer right now. Please try again in a moment.",
-            kind,
-            payload?.retryable !== false,
-            {
-              category: payload?.category,
-              status: response.status,
-              requestId:
-                payload?.requestId ??
-                response.headers.get("x-request-id") ??
-                undefined,
-              resetAt: payload?.resetAt,
-              resetSource,
-              sharedQuotaSuspected: payload?.sharedQuotaSuspected === true,
-            },
-          );
+            "BuzAid AI couldn't answer right now. Please try again in a moment.";
+          throw new ChatStreamError(baseMsg, kind, payload?.retryable !== false, {
+            category: payload?.category,
+            status: response.status,
+            requestId: reqId,
+            resetAt: payload?.resetAt,
+            resetSource,
+            sharedQuotaSuspected: payload?.sharedQuotaSuspected === true,
+            debugError: normalizeDebugError(
+              (payload as { debugError?: unknown } | null)?.debugError,
+              {
+                category: payload?.category ?? kind,
+                httpStatus: response.status,
+                errorName: response.statusText || undefined,
+                message: baseMsg,
+                requestId: reqId,
+                model: settings.model,
+              },
+            ),
+          });
         }
 
         if (!response.body) {
@@ -1195,6 +1432,24 @@ export default function BuzaidAiAssistant() {
         if (reason === "unmount" || reason === "new_chat" || reason === "superseded") {
           return;
         }
+        if (reason === "user_stop") {
+          const stoppedText = finalText.trim();
+          if (stoppedText) {
+            setMessages((current) => [
+              ...current,
+              {
+                id: createId(),
+                role: "assistant",
+                content: `${stoppedText}\n\n*(Stopped before finishing.)*`,
+                createdAt: new Date().toISOString(),
+                toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+                pendingActions:
+                  collectedActions.length > 0 ? collectedActions : undefined,
+              },
+            ]);
+          }
+          return;
+        }
 
         const errorKind: "error" | "timeout" | "interrupted" | "limit" =
           error instanceof ChatStreamError ? error.errorKind : "error";
@@ -1212,22 +1467,47 @@ export default function BuzaidAiAssistant() {
             : undefined;
 
         let friendly: string;
+        let debugError: AiDebugErrorInfo | undefined;
         if (error instanceof ChatStreamError) {
           console.warn("[BuzaidAiChat] stream_error", {
             category: error.category ?? error.errorKind,
             status: error.status ?? null,
             requestId: error.requestId ?? null,
             message: error.message,
+            debugError: error.debugError ?? null,
           });
           friendly =
             error.message.trim() ||
             "BuzAid AI couldn't complete that request right now. Please try again.";
+          debugError =
+            error.debugError ??
+            normalizeDebugError(undefined, {
+              category: error.category ?? error.errorKind,
+              httpStatus: error.status,
+              errorName: error.name,
+              message: error.message,
+              requestId: error.requestId,
+              model: settings.model,
+            });
         } else {
+          const rawMessage =
+            error instanceof Error
+              ? error.message
+              : typeof error === "string"
+                ? error
+                : "";
+          const rawName = error instanceof Error ? error.name : undefined;
           friendly = getFriendlyErrorMessage(
             error,
             "BuzAid AI couldn't complete that request right now. Please try again.",
             "BuzaidAiChat",
           );
+          debugError = normalizeDebugError(undefined, {
+            category: "client_error",
+            errorName: rawName,
+            message: rawMessage || undefined,
+            model: settings.model,
+          });
         }
 
         const partialText = finalText.trim();
@@ -1244,6 +1524,7 @@ export default function BuzaidAiAssistant() {
                 collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
               errorKind: "interrupted",
+              debugError,
               retryPrompt: prompt,
             },
           ]);
@@ -1260,6 +1541,7 @@ export default function BuzaidAiAssistant() {
                 collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
               errorKind,
+              debugError,
               retryPrompt: prompt,
               ...limitMeta,
             },
@@ -1706,21 +1988,21 @@ export default function BuzaidAiAssistant() {
           )}
         </div>
 
-        {/* Composer */}
-        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5 dark:border-[#253247] dark:bg-[#111C2E] sm:px-4 lg:pb-2.5">
+        {/* Composer — AI Studio inspired prompt bar */}
+        <footer className="shrink-0 bg-gradient-to-t from-white via-white to-white/95 px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-2 dark:from-[#111C2E] dark:via-[#111C2E] dark:to-[#111C2E]/95 sm:px-5 lg:pb-4">
           <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
             <div
               className={
                 isSending
-                  ? "buzaid-ai-input-glow transition-all duration-300"
-                  : "rounded-[28px] transition-all duration-300"
+                  ? "buzaid-ai-input-glow transition-all duration-200"
+                  : "rounded-[26px] transition-all duration-200"
               }
             >
               <div
-                className={`flex items-end gap-2 rounded-[26px] p-1.5 pl-4 transition ${
+                className={`relative rounded-[24px] transition-all duration-200 ${
                   isSending
-                    ? "bg-white dark:bg-[#101B2D]"
-                    : "border border-slate-200 bg-slate-50/70 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-1 focus-within:ring-blue-500/30 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#101B2D]"
+                    ? "bg-white dark:bg-[#0B1220]"
+                    : "border border-slate-200/90 bg-[#F8FAFC] shadow-[0_6px_24px_-12px_rgba(15,23,42,0.12)] focus-within:border-[#2563EB] focus-within:bg-white focus-within:shadow-[0_10px_32px_-12px_rgba(37,99,235,0.22)] focus-within:ring-2 focus-within:ring-[#2563EB]/15 dark:border-[#253247] dark:bg-[#0B1220] dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.55)] dark:focus-within:border-[#3B82F6] dark:focus-within:bg-[#0D1626] dark:focus-within:ring-[#2563EB]/25"
                 }`}
               >
                 <textarea
@@ -1735,32 +2017,132 @@ export default function BuzaidAiAssistant() {
                     !settings.enabled
                       ? "BuzAid ai is paused — enable it in Settings"
                       : isSending
-                        ? "Still thinking… or type a new message to replace it"
+                        ? "Thinking… press Stop or type a follow-up"
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
-                  className="chat-scrollbar max-h-[160px] min-h-[40px] flex-1 resize-none overflow-y-hidden rounded-full bg-transparent py-2 pr-1 text-sm leading-5 text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-400"
+                  className="chat-scrollbar block max-h-[180px] min-h-[44px] w-full resize-none overflow-y-hidden bg-transparent px-4 pb-2 pt-3.5 text-[15px] leading-6 text-[#0F172A] outline-none placeholder:text-[#64748B] disabled:cursor-not-allowed disabled:opacity-65 dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] sm:px-5"
                 />
-                <button
-                  type="submit"
-                  disabled={
-                    !input.trim() ||
-                    !settings.enabled ||
-                    aiUnconfigured
-                  }
-                  aria-label="Send message"
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                    isSending && !input.trim()
-                      ? "buzaid-ai-send-glow cursor-wait"
-                      : "bg-blue-600 shadow-sm shadow-blue-600/20 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  }`}
-                >
-                  {isSending && !input.trim() ? (
-                    <Loader2 size={17} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Send size={17} aria-hidden="true" />
-                  )}
-                </button>
+
+                {/* Bottom Studio Toolbar */}
+                <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1 sm:px-3.5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div ref={modelMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setModelMenuOpen((open) => !open)}
+                        aria-haspopup="listbox"
+                        aria-expanded={modelMenuOpen}
+                        aria-label="Select AI mode"
+                        className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-200/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
+                      >
+                        <Sparkles
+                          size={13}
+                          className="shrink-0 text-[#2563EB] dark:text-blue-400"
+                          aria-hidden="true"
+                        />
+                        <span className="max-w-[140px] truncate sm:max-w-none">
+                          {activeModelMeta.label}
+                        </span>
+                        <ChevronDown
+                          size={13}
+                          className={`shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
+                            modelMenuOpen ? "rotate-180" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {modelMenuOpen && (
+                        <div
+                          role="listbox"
+                          aria-label="AI modes"
+                          className="absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#253247] dark:bg-[#111C2E]"
+                        >
+                          {ALLOWED_AI_MODELS.map((option) => {
+                            const selected = option.id === settings.model;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => handleSelectModel(option.id)}
+                                className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+                                  selected
+                                    ? "bg-[#EFF6FF] dark:bg-[#172A46]"
+                                    : "hover:bg-slate-50 dark:hover:bg-[#0B1220]"
+                                }`}
+                              >
+                                <Check
+                                  size={14}
+                                  className={`mt-0.5 shrink-0 ${
+                                    selected
+                                      ? "text-[#2563EB] opacity-100 dark:text-blue-400"
+                                      : "opacity-0"
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                                    {option.label}
+                                  </span>
+                                  <span className="mt-0.5 block text-[11px] leading-snug text-[#64748B] dark:text-[#94A3B8]">
+                                    {option.description}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="hidden text-[11px] text-[#64748B] dark:text-[#94A3B8] sm:inline">
+                      Enter to send · Shift+Enter for new line
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    {input.length > 0 && (
+                      <span
+                        className={`text-[11px] tabular-nums ${
+                          input.length > 1800
+                            ? "font-medium text-amber-600 dark:text-amber-400"
+                            : "text-[#64748B] dark:text-[#94A3B8]"
+                        }`}
+                      >
+                        {input.length}/2000
+                      </span>
+                    )}
+
+                    {isSending && !input.trim() ? (
+                      <button
+                        type="button"
+                        onClick={handleStopGenerating}
+                        aria-label="Stop response"
+                        title="Stop response"
+                        className="buzaid-ai-send-glow flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                      >
+                        <Square size={14} fill="currentColor" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!input.trim() || !settings.enabled || aiUnconfigured}
+                        aria-label="Send message"
+                        title="Send message"
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                          input.trim() && settings.enabled && !aiUnconfigured
+                            ? "bg-[#2563EB] text-white shadow-sm shadow-[#2563EB]/30 hover:bg-blue-700 active:scale-95"
+                            : "cursor-not-allowed bg-slate-200 text-[#64748B] dark:bg-[#1E293B] dark:text-[#94A3B8]"
+                        }`}
+                      >
+                        <ArrowUp size={19} strokeWidth={2.25} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           </form>

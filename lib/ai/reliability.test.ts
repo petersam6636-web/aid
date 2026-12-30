@@ -697,4 +697,37 @@ test("classifyGerminiError classifies ECONNABORTED, EPIPE, and unexpected end as
   }
 });
 
+test("GerminiPoolError preserves redacted diagnosticDetails without leaking API keys", async () => {
+  const secretKey = "super-secret-live-key-999";
+  const manager = makeManager({
+    GERMINI_API_KEY: secretKey,
+  });
+
+  await assert.rejects(
+    async () => {
+      await manager.runWithFailover({
+        feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        operation: async () => {
+          throw Object.assign(
+            new Error(`INVALID_ARGUMENT: unknown field foo with key ${secretKey}`),
+            { name: "BadRequestError", status: 400 },
+          );
+        },
+      });
+    },
+    (err: unknown) => {
+      assert.ok(err instanceof GerminiPoolError);
+      assert.ok(err.diagnosticDetails);
+      assert.equal(err.diagnosticDetails.httpStatus, 400);
+      assert.equal(err.diagnosticDetails.errorName, "BadRequestError");
+      assert.ok(err.diagnosticDetails.redactedMessage.includes("unknown field foo"));
+      assert.equal(err.diagnosticDetails.redactedMessage.includes(secretKey), false);
+      assert.ok(err.diagnosticDetails.redactedMessage.includes("[REDACTED_KEY]"));
+      return true;
+    },
+  );
+  manager.dispose();
+});
+
 

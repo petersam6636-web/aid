@@ -117,6 +117,19 @@ export type AiPendingAction = {
 
 export type AiLimitResetSource = "retry_after" | "cooldown" | "daily_pacific";
 
+export type AiDebugErrorInfo = {
+  category?: string;
+  httpStatus?: number | null;
+  errorName?: string;
+  errorCode?: string | null;
+  causeName?: string | null;
+  causeCode?: string | null;
+  message?: string;
+  requestId?: string;
+  keySlot?: string;
+  model?: string;
+};
+
 export type AiChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -130,6 +143,7 @@ export type AiChatMessage = {
   resetSource?: AiLimitResetSource;
   limitCategory?: "quota" | "rate_limit";
   sharedQuotaSuspected?: boolean;
+  debugError?: AiDebugErrorInfo;
   retryPrompt?: string;
 };
 

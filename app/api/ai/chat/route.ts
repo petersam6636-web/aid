@@ -350,6 +350,7 @@ export async function POST(request: Request) {
             signal: requestController.signal,
             canFailover: () => !streamedRoundText && !streamedAnyText,
             onAttemptEvent: (evt) => {
+              lastKeyUsed = evt.keyId || lastKeyUsed;
               if (evt.sharedQuotaSuspected) sharedQuotaSuspected = true;
               if (evt.outcome === "start") {
                 console.info("[BuzaidAI] provider_attempt_start", {
@@ -595,6 +596,16 @@ export async function POST(request: Request) {
                 retryable: true,
                 partial: false,
                 requestId,
+                debugError: {
+                  category: "stream_error",
+                  httpStatus: 502,
+                  errorName: "EmptyStreamResponse",
+                  message:
+                    "The stream finished without emitting any text content or confirmation cards.",
+                  requestId,
+                  keySlot: lastKeyUsed || undefined,
+                  model,
+                },
               }),
             );
             return;
@@ -635,7 +646,10 @@ export async function POST(request: Request) {
           return;
         }
 
-        const safeDetails = getSafeGerminiErrorDetails(error);
+        const safeDetails =
+          error instanceof GerminiPoolError && error.diagnosticDetails
+            ? error.diagnosticDetails
+            : getSafeGerminiErrorDetails(error);
         const mapped = mapGeminiError(error);
         const poolSharedQuota =
           error instanceof GerminiPoolError && error.sharedQuotaSuspected;
@@ -678,6 +692,18 @@ export async function POST(request: Request) {
             retryable: mapped.retryable,
             partial: streamedAnyText,
             requestId,
+            debugError: {
+              category: mapped.category,
+              httpStatus: safeDetails.httpStatus ?? mapped.status,
+              errorName: safeDetails.errorName,
+              errorCode: safeDetails.errorCode,
+              causeName: safeDetails.causeName,
+              causeCode: safeDetails.causeCode,
+              message: safeDetails.redactedMessage.slice(0, 420),
+              requestId,
+              keySlot: lastKeyUsed || undefined,
+              model,
+            },
             ...(mapped.resetAt ? { resetAt: mapped.resetAt } : {}),
             ...(mapped.resetSource ? { resetSource: mapped.resetSource } : {}),
             ...(typeof mapped.retryAfterSeconds === "number"
