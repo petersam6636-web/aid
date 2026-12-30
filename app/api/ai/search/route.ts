@@ -363,7 +363,7 @@ export async function POST(request: Request) {
     if (aiEnabled) {
       if (!aiAvailable) {
         aiError =
-          "AI Search is not configured yet (missing GEMINI_API_KEY). Showing smart local results instead.";
+          "AI Search is not configured yet (missing GERMINI_API_KEY). Showing smart local results instead.";
       } else {
         try {
           activeIntent = await refineIntentWithGemini(

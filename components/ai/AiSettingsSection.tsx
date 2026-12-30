@@ -315,7 +315,7 @@ export default function AiSettingsSection({
         <p className="px-4 py-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           For security, BuzAid ai reads{" "}
           <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            GEMINI_API_KEY
+            GERMINI_API_KEY
           </code>{" "}
           (and optional{" "}
           <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">

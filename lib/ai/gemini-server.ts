@@ -11,14 +11,14 @@ let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey: string | null = null;
 
 export function hasGeminiConfig(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY?.trim());
+  return Boolean(process.env.GERMINI_API_KEY?.trim());
 }
 
 export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = process.env.GERMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error(
-      "BuzAid AI is not configured yet. Add GEMINI_API_KEY on the server to enable AI analysis.",
+      "BuzAid AI is not configured yet. Add GERMINI_API_KEY on the server to enable AI analysis.",
     );
   }
   if (!cachedClient || cachedApiKey !== apiKey) {
@@ -60,7 +60,7 @@ export function mapGeminiError(error: unknown): {
     return {
       status: 503,
       message:
-        "BuzAid AI could not authenticate. Check your GEMINI_API_KEY in Settings > Secrets.",
+        "BuzAid AI could not authenticate. Check your GERMINI_API_KEY in Settings > Secrets.",
     };
   }
   if (upper.includes("RESOURCE_EXHAUSTED") || upper.includes("429")) {
@@ -70,11 +70,11 @@ export function mapGeminiError(error: unknown): {
         "BuzAid AI reached its usage limit right now. Please try again in a moment.",
     };
   }
-  if (upper.includes("GEMINI_API_KEY") || upper.includes("NOT CONFIGURED")) {
+  if (upper.includes("GERMINI_API_KEY") || upper.includes("GEMINI_API_KEY") || upper.includes("NOT CONFIGURED")) {
     return {
       status: 503,
       message:
-        "BuzAid AI is not configured yet. Add GEMINI_API_KEY in Settings > Secrets.",
+        "BuzAid AI is not configured yet. Add GERMINI_API_KEY in Settings > Secrets.",
     };
   }
   return {

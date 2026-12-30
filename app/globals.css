@@ -191,16 +191,16 @@ body {
   padding: 2px;
   background: conic-gradient(
     from var(--buzaid-ai-angle),
-    #2563eb 0deg,
-    #38bdf8 65deg,
-    #6366f1 140deg,
-    #a855f7 205deg,
-    #60a5fa 280deg,
-    #2563eb 360deg
+    #1d4ed8 0deg,
+    #2563eb 75deg,
+    #60a5fa 155deg,
+    #93c5fd 210deg,
+    #3b82f6 285deg,
+    #1d4ed8 360deg
   );
   box-shadow:
-    0 2px 10px -2px rgb(37 99 235 / 22%),
-    0 0 0 1px rgb(99 102 241 / 14%);
+    0 2px 10px -2px rgb(37 99 235 / 26%),
+    0 0 0 1px rgb(37 99 235 / 16%);
   animation: buzaid-ai-spin 2.8s linear infinite;
 }
 
@@ -212,15 +212,15 @@ body {
   border-radius: 1.25rem;
   background: conic-gradient(
     from var(--buzaid-ai-angle),
-    #2563eb 0deg,
-    #38bdf8 65deg,
-    #6366f1 140deg,
-    #a855f7 205deg,
-    #60a5fa 280deg,
-    #2563eb 360deg
+    #1d4ed8 0deg,
+    #2563eb 75deg,
+    #60a5fa 155deg,
+    #93c5fd 210deg,
+    #3b82f6 285deg,
+    #1d4ed8 360deg
   );
   filter: blur(11px);
-  opacity: 0.65;
+  opacity: 0.45;
   pointer-events: none;
   animation:
     buzaid-ai-spin 2.8s linear infinite,
@@ -228,8 +228,8 @@ body {
 }
 
 .dark .buzaid-ai-input-glow::before {
-  opacity: 0.78;
-  filter: blur(13px);
+  opacity: 0.6;
+  filter: blur(12px);
 }
 
 .buzaid-ai-send-glow {
@@ -237,17 +237,17 @@ body {
   isolation: isolate;
   background-image: linear-gradient(
     130deg,
+    #1d4ed8,
     #2563eb,
-    #38bdf8,
-    #6366f1,
-    #8b5cf6,
+    #3b82f6,
+    #60a5fa,
     #2563eb
   );
   background-size: 260% 260%;
   animation: buzaid-ai-shimmer 2s ease-in-out infinite;
   box-shadow:
     0 0 0 1px rgb(255 255 255 / 28%) inset,
-    0 4px 14px -2px rgb(37 99 235 / 50%);
+    0 4px 14px -2px rgb(37 99 235 / 48%);
 }
 
 .buzaid-ai-send-glow::before {
@@ -258,14 +258,14 @@ body {
   border-radius: 0.9rem;
   background: conic-gradient(
     from var(--buzaid-ai-angle),
+    #1d4ed8,
     #2563eb,
-    #38bdf8,
-    #6366f1,
-    #a855f7,
-    #2563eb
+    #60a5fa,
+    #3b82f6,
+    #1d4ed8
   );
   filter: blur(8px);
-  opacity: 0.65;
+  opacity: 0.5;
   pointer-events: none;
   animation:
     buzaid-ai-spin 2.4s linear infinite,

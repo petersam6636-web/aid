@@ -218,7 +218,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "BuzAid AI is not configured yet. Add GEMINI_API_KEY in Settings > Secrets to enable AI analysis.",
+          "BuzAid AI is not configured yet. Add GERMINI_API_KEY in Settings > Secrets to enable AI analysis.",
       },
       { status: 503 },
     );

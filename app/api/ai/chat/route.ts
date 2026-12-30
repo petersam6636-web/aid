@@ -93,7 +93,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "BuzAid ai is not connected yet because GEMINI_API_KEY is missing on the server. Add GEMINI_API_KEY in your deployment environment variables or Settings > Secrets.",
+          "BuzAid ai is not connected yet because GERMINI_API_KEY is missing on the server. Add GERMINI_API_KEY in your deployment environment variables or Settings > Secrets.",
       },
       { status: 503 },
     );
