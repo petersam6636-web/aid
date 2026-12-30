@@ -3,7 +3,10 @@ import "server-only";
 import type { ProjectRow } from "@/types";
 import { getAccraDateKey } from "@/lib/ai/analytics";
 import { buildCreatorKnowledgePromptBlock } from "@/lib/ai/creator-profile";
-import { buildSchemaAwarenessPromptBlock } from "@/lib/ai/schema-map";
+import {
+  BUZAID_FEATURE_GUIDE,
+  buildSchemaAwarenessPromptBlock,
+} from "@/lib/ai/schema-map";
 
 export function buildSystemInstruction(params: {
   project: Pick<
@@ -30,6 +33,7 @@ export function buildSystemInstruction(params: {
   prefetchedContext?: string | null;
   answerDirective?: string | null;
   compactMode?: boolean;
+  includeFeatureGuide?: boolean;
   now?: Date;
 }): string {
   const todayKey = getAccraDateKey(params.now ?? new Date()) ?? "";
@@ -50,13 +54,17 @@ export function buildSystemInstruction(params: {
       ? `LIVE DATA (exact verified results for this question — use ONLY these numbers, never invent missing fields):\n${params.prefetchedContext.trim()}`
       : "";
 
-  // Ultra-fast lean prompt for single-pass prefetched lookups, creator questions, and greetings
+  // Ultra-fast lean prompt for single-pass prefetched lookups, creator questions, app help, and greetings
   if (params.compactMode) {
+    const featureGuideBlock = params.includeFeatureGuide
+      ? `BUZAID APPLICATION GUIDE (use ONLY these real screens & capabilities):\n${BUZAID_FEATURE_GUIDE.map((f) => `- ${f.area} (${f.route}): ${f.howItWorks}`).join("\n")}`
+      : "";
     return [
       `You are BuzAid ai for "${params.project.business_name}" (${params.project.category}), helping ${params.userName}.`,
       todayKey ? `Date (Ghana GMT): ${todayKey}.` : "",
       styleNote,
       buildCreatorKnowledgePromptBlock(),
+      featureGuideBlock,
       "Rules: Answer ONLY what was asked using GH₵ formatting and clean Markdown (short sentence for single numbers, table for comparisons/lists, headings for reports). Never invent figures, never reveal internal tech/API/database details, and if live data contains an error explain it plainly.",
       directiveNote,
       prefetchedNote,

@@ -15,8 +15,10 @@ export type ManagerIntentKind =
   | "busiest_periods"
   | "business_insights"
   | "business_profile"
+  | "business_engagement"
   | "business_report"
   | "expenses_summary"
+  | "app_help"
   | "complex_or_tool_loop";
 
 export type PlannedResponseFormat =
@@ -36,6 +38,7 @@ export type PlannedToolCall = {
     | "get_queue_activity"
     | "get_services_and_popularity"
     | "get_business_profile"
+    | "get_business_engagement"
     | "get_business_overview"
     | "run_business_analytics";
   arguments: Record<string, unknown>;
@@ -251,6 +254,36 @@ export function planBusinessQuery(
       plannedTools: [],
       answerDirective:
         "Answer naturally and concisely using ONLY the confirmed creator profile facts for what was specifically asked. Do not repeat the full biography unnecessarily, do not mention any technology stack, frameworks, databases, hosting, APIs, or internal tools, and do not invent unconfirmed personal details.",
+    };
+  }
+
+  // Detect read-only "how do I / where do I / how does X work" app feature help
+  const isAppFeatureHelp =
+    /\b(how\s+(?:do|can)\s+i|where\s+(?:do|can)\s+i|how\s+to\s+(?:use|share|create|set\s+up|enable|manage|turn\s+on|record|view|find)|how\s+does\s+(?:the\s+|buzaid'?s?\s+)?(?:queue|qr|code|sales|ledger|debt|inbox|monitoring|service|product|saved|bookmark|report|settings|approval|search)\b[^?]*\bwork)\b/i.test(
+      lower,
+    ) &&
+    !/\b(how\s+many|how\s+much|perform\w*|doing|today|yesterday|this\s+week|this\s+month|last\s+week|last\s+month)\b/i.test(
+      lower,
+    ) &&
+    !/\b(record\s+(?:a\s+)?(?:sale|expense|income|capital|payment)|update\s+my\s+(?:business|description|hours|name|location)|reply\s+to|send\s+(?:a\s+)?message)\b/i.test(
+      lower,
+    );
+
+  if (isAppFeatureHelp) {
+    return {
+      intent: "app_help",
+      metric: "app_feature_guide",
+      period: null,
+      comparisonPeriod: null,
+      dateRange: null,
+      requiresDatabase: false,
+      responseFormat: "sentence",
+      singlePassPrefetch: false,
+      thinkingLevel: "minimal",
+      statusLabel: "Responding…",
+      plannedTools: [],
+      answerDirective:
+        "Answer clearly and concisely using ONLY the BuzAid application feature guide provided. Point the owner to the exact screen name/path without inventing missing features or exposing raw database/technical internals.",
     };
   }
 
@@ -635,6 +668,29 @@ export function planBusinessQuery(
       plannedTools: [{ name: "get_business_profile", arguments: {} }],
       answerDirective:
         "Answer directly using the business profile details returned (no unrequested financial or queue data).",
+    };
+  }
+
+  // 6b. Saved businesses, queue approvals, check-in code counts, and issue reports
+  if (
+    /\b(how\s+many\s+(?:people|customers?)?\s*(?:have\s+)?(?:saved|bookmarked)|saved\s+(?:my\s+)?business|bookmarks?|queue\s+codes?|check[\s-]?in\s+codes?|approval\s+requests?|service\s+requests?|issue\s+reports?|any\s+reports?\s+(?:against|about)|customer\s+reports?|pending\s+reports?)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      intent: "business_engagement",
+      metric: "business_engagement",
+      period: null,
+      comparisonPeriod: null,
+      dateRange: null,
+      requiresDatabase: true,
+      responseFormat: "sentence",
+      singlePassPrefetch: true,
+      thinkingLevel: "minimal",
+      statusLabel: "Checking business engagement…",
+      plannedTools: [{ name: "get_business_engagement", arguments: {} }],
+      answerDirective:
+        "Answer directly using ONLY the aggregate counts returned (saved/bookmarks, queue approval requests, QR check-in code count, issue report counts by status). Never reveal customer user IDs, reporter identities, or raw check-in codes.",
     };
   }
 

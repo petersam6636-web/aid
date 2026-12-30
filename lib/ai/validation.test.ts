@@ -4,6 +4,7 @@ import {
   sanitizeConversationHistory,
   sanitizeUserText,
   signPendingActionToken,
+  validateBusinessProfileUpdateProposal,
   validateDebtPaymentProposal,
   validateMoneyAmount,
   validateSaleProposal,
@@ -135,4 +136,48 @@ test("sanitizeUserText and sanitizeConversationHistory drop invalid roles and co
   assert.equal(cleaned.length, 2);
   assert.equal(cleaned[0].role, "user");
   assert.equal(cleaned[1].role, "assistant");
+});
+
+test("validateBusinessProfileUpdateProposal validates allowed fields, strips control chars, and signs safely", () => {
+  assert.equal(validateBusinessProfileUpdateProposal({}).ok, false);
+  assert.equal(validateBusinessProfileUpdateProposal({ business_name: "A" }).ok, false);
+  assert.equal(validateBusinessProfileUpdateProposal({ category: "X" }).ok, false);
+  assert.equal(
+    validateBusinessProfileUpdateProposal({ working_hours: "9 to 5" }).ok,
+    false,
+  );
+  assert.equal(
+    validateBusinessProfileUpdateProposal({ working_hours: {} }).ok,
+    false,
+  );
+
+  const valid = validateBusinessProfileUpdateProposal({
+    business_name: "Glow\u0000 Studio",
+    description: "Modern salon in Yamoransa",
+    city: "Cape Coast",
+    working_hours: { monday: { open: "08:00", close: "18:00", closed: false } },
+    user_id: "ignored-attacker-id",
+    id: "ignored-project-id",
+  } as Record<string, unknown>);
+  assert.equal(valid.ok, true);
+  if (valid.ok && valid.payload.actionType === "update_business_profile") {
+    assert.equal(valid.payload.updates.business_name, "Glow Studio");
+    assert.equal(valid.payload.updates.description, "Modern salon in Yamoransa");
+    assert.equal(valid.payload.updates.city, "Cape Coast");
+    assert.equal("user_id" in valid.payload.updates, false);
+    assert.equal("id" in valid.payload.updates, false);
+
+    const { token } = signPendingActionToken({
+      actionId: "prof-1",
+      userId: "owner-1",
+      projectId: "proj-1",
+      payload: valid.payload,
+    });
+    const verified = verifyPendingActionToken({
+      token,
+      expectedUserId: "owner-1",
+      expectedProjectId: "proj-1",
+    });
+    assert.equal(verified.ok, true);
+  }
 });

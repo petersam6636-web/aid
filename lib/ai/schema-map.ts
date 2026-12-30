@@ -162,6 +162,145 @@ export const BUZAID_BUSINESS_SCHEMA: readonly BusinessTableInfo[] = [
       "userMode is 'phone' or 'phoneless'.",
     ],
   },
+  {
+    table: "saved_businesses",
+    businessLabel: "Saved businesses (bookmarks)",
+    purpose: "Tracks how many customers have saved or bookmarked this business.",
+    ownerScope: "saved_businesses.project_id equals the authenticated owner's project.id.",
+    safeColumns: ["id", "project_id", "created_at"],
+    excludedPrivateColumns: ["user_id"],
+    relationships: ["Belongs to project via project_id."],
+    notes: ["Expose aggregate counts only — never reveal individual customer user IDs who bookmarked the business."],
+  },
+  {
+    table: "queue_service_requests",
+    businessLabel: "Queue service approvals",
+    purpose: "Tracks customer approval requests when a business owner marks a phone queue customer as served.",
+    ownerScope: "queue_service_requests.project_id equals the authenticated owner's project.id and owner_id equals authenticated owner user ID.",
+    safeColumns: ["id", "queue_id", "status", "created_at", "responded_at"],
+    excludedPrivateColumns: ["customer_id", "owner_id"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "Belongs to service_queues via queue_id.",
+    ],
+    notes: ["Statuses: pending, approved, declined."],
+  },
+  {
+    table: "queue_code",
+    businessLabel: "Business queue check-in codes",
+    purpose: "Stores generated QR/check-in queue codes linked to the business.",
+    ownerScope: "queue_code.project_id equals the authenticated owner's project.id.",
+    safeColumns: ["id", "project_id", "created_at"],
+    excludedPrivateColumns: ["queue_code"],
+    relationships: ["Belongs to project via project_id."],
+    notes: ["Report counts/availability only — do not expose raw check-in code values via AI chat."],
+  },
+  {
+    table: "reports",
+    businessLabel: "Business reports & feedback",
+    purpose: "Stores issue reports submitted against the business or one of its services.",
+    ownerScope: "reports.project_id equals the authenticated owner's project.id.",
+    safeColumns: ["id", "service_id", "reason", "description", "status", "created_at"],
+    excludedPrivateColumns: ["user_id"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "Optionally belongs to services via service_id.",
+    ],
+    notes: ["Statuses: pending, reviewing, resolved, rejected. Never reveal reporter identities."],
+  },
+  {
+    table: "conversation_members",
+    businessLabel: "Customer inbox conversations",
+    purpose: "Links customers and the business owner to chat conversations for this business.",
+    ownerScope: "conversation_members.project_id equals the authenticated owner's project.id and owner participates as user_id.",
+    safeColumns: ["conversation_id", "project_id", "created_at"],
+    excludedPrivateColumns: ["user_id"],
+    relationships: [
+      "Belongs to project via project_id.",
+      "Links to conversations via conversation_id.",
+    ],
+    notes: ["Only readable by BuzAid ai when AI Customer Message Monitoring is enabled in Settings."],
+  },
+  {
+    table: "messages",
+    businessLabel: "Customer inbox messages",
+    purpose: "Stores messages exchanged inside authorized business-customer conversations.",
+    ownerScope: "Scoped strictly to conversation_id values belonging to the owner's business.",
+    safeColumns: ["id", "conversation_id", "content", "is_read", "created_at"],
+    excludedPrivateColumns: ["sender_id", "attachments", "link_deleted"],
+    relationships: ["Belongs to conversations via conversation_id."],
+    notes: [
+      "Only readable when AI Customer Message Monitoring is enabled.",
+      "Reading messages via AI never marks them as read; replies require confirmation.",
+    ],
+  },
+  {
+    table: "roles",
+    businessLabel: "User profile & roles",
+    purpose: "Stores account role ('customer', 'user', or 'admin'), display name, and optional phone number.",
+    ownerScope: "Authenticated owner's own profile row (or display names of customers participating in authorized business conversations).",
+    safeColumns: ["role", "user_name", "phone_number"],
+    excludedPrivateColumns: ["user_id", "photo"],
+    relationships: ["Links one-to-one with authenticated user accounts."],
+    notes: ["Roles cannot be changed through BuzAid ai."],
+  },
+] as const;
+
+export type AppFeatureInfo = {
+  area: string;
+  route: string;
+  howItWorks: string;
+};
+
+export const BUZAID_FEATURE_GUIDE: readonly AppFeatureInfo[] = [
+  {
+    area: "Business Dashboard & Overview",
+    route: "/user",
+    howItWorks:
+      "Central workspace showing live queue stats, business shortcuts, and quick navigation to queues, sales, services, inbox, AI assistant, and settings.",
+  },
+  {
+    area: "Queue Management & QR Check-In",
+    route: "/user/queue",
+    howItWorks:
+      "Manage waiting customers in order, call the next customer, mark served (with optional customer approval requests for phone queues), skip or cancel entries, and share the business QR code (/qrcode/[projectId] or /share-queue/[projectId]) so customers join from their phones or via phoneless walk-in registration.",
+  },
+  {
+    area: "Sales, Financial Ledger & Debts",
+    route: "/user/sales",
+    howItWorks:
+      "Track daily sales, other income, expenses, and capital entries in GH₵, record customer debts (with mandatory evidence photo in Create debt), and log partial or full debt repayments.",
+  },
+  {
+    area: "Services & Sub-Services",
+    route: "/user/service",
+    howItWorks:
+      "Create, edit, and price services and optional sub-service variants/packages displayed to customers on Home and Search.",
+  },
+  {
+    area: "Products Screen",
+    route: "/user/product",
+    howItWorks:
+      "Manages business offerings alongside Services (there is no separate inventory stock quantity table yet).",
+  },
+  {
+    area: "Customer Inbox & AI Message Monitoring",
+    route: "/user/inbox",
+    howItWorks:
+      "Chat directly with customers. When AI Customer Message Monitoring is enabled in Settings, BuzAid ai can summarize unread/unanswered messages, flag complaints, and prepare editable reply drafts (never auto-sending or marking read).",
+  },
+  {
+    area: "Business Settings & Profile",
+    route: "/user/settings",
+    howItWorks:
+      "Update business name, category, description, location, and working hours. BuzAid ai can also prepare a confirmation card to update profile fields safely.",
+  },
+  {
+    area: "Customer Discovery & Saved Businesses",
+    route: "/home",
+    howItWorks:
+      "Customers discover nearby businesses, search services with Fast Search or AI Search, bookmark/save favorite businesses, join queues, track waiting position (/queue), view history (/history), and manage their own profile (/settings).",
+  },
 ] as const;
 
 export const BUZAID_KNOWN_SCHEMA_GAPS: readonly SchemaGapInfo[] = [
@@ -252,6 +391,15 @@ export function inspectDatabaseCapabilities(topic?: string | null) {
       )
     : [...BUZAID_KNOWN_SCHEMA_GAPS];
 
+  const matchingFeatures = query
+    ? BUZAID_FEATURE_GUIDE.filter(
+        (feature) =>
+          feature.area.toLowerCase().includes(query) ||
+          feature.route.toLowerCase().includes(query) ||
+          feature.howItWorks.toLowerCase().includes(query),
+      )
+    : [...BUZAID_FEATURE_GUIDE];
+
   return {
     query: query || "all",
     calculationRules: [...BUZAID_FINANCIAL_RULES],
@@ -265,21 +413,26 @@ export function inspectDatabaseCapabilities(topic?: string | null) {
       notes: entry.notes,
       availableFields: entry.safeColumns,
     })),
+    applicationFeatures:
+      matchingFeatures.length > 0 ? matchingFeatures : [...BUZAID_FEATURE_GUIDE],
     knownLimitations: matchingGaps,
     securityBoundary:
-      "All queries are read-only for analytics, scoped automatically to the authenticated owner's business, never execute arbitrary SQL, and never expose private documents, PIN hashes, or credentials.",
+      "All queries are scoped automatically to the authenticated owner's business via Supabase Auth and RLS, never execute arbitrary SQL, never expose private documents, PIN hashes, queue codes, reporter IDs, or credentials, and require owner confirmation for write actions.",
   };
 }
 
 export function buildSchemaAwarenessPromptBlock(): string {
   return [
-    "DATABASE UNDERSTANDING & CALCULATION RULES (internal knowledge — never print raw table or column names to business owners):",
-    "- Business profile: name, category, location, description, working hours.",
+    "DATABASE & APPLICATION UNDERSTANDING (internal knowledge — never print raw table or column names to business owners):",
+    "- Business profile: name, category, location, description, working hours (updatable via propose_update_business_profile confirmation card).",
     "- Sales & financial ledger: types are sale, income (other income), expense, capital, debt. Has amount, description, service mode, and date (NO service link, NO payment method, NO unit cost/COGS).",
     "- Customer debts: original amount, amount paid, remaining balance, due date, status (pending / partially_paid / paid), phone number, customer name. Evidence photos & Ghana Card paths are strictly private.",
     "- Debt repayments: amount, payment method (e.g. Cash / Mobile Money), note, date linked to each customer debt.",
     "- Services & sub-service options: name, category, description, optional listed price (no separate products/inventory stock table yet).",
-    "- Customer queues: customer name, service, phone/phoneless mode, joined/called/served/cancelled timestamps (active = not served and not cancelled).",
+    "- Customer queues: customer name, service, phone/phoneless mode, joined/called/served/cancelled timestamps (active = not served and not cancelled), plus queue service approval requests and QR check-in code counts.",
+    "- Engagement & feedback: saved/bookmarked business counts and issue report counts by status (pending / reviewing / resolved / rejected) without exposing customer identities.",
+    "- Cross-record customer search: search_customers matches a customer by name or phone across queues, debts, repayments, and (if Message Monitoring is ON) inbox conversations.",
+    "- App screens for guidance: Dashboard (/user), Queue & QR (/user/queue), Sales/Ledger/Create debt (/user/sales), Services (/user/service), Products (/user/product), Inbox (/user/inbox), BuzAid ai (/user/ai), Settings (/user/settings). Customer side: Home & Search (/home), Active Queue (/queue), History (/history), Settings (/settings).",
     "- Exact formulas: Revenue = sales + other income. Net cash = sales + other income - expenses (NOT true accounting profit because COGS/unit costs are not recorded). Capital and debt repayments are separate from sales. Always use Ghana time (GMT/UTC+0) and GH₵ formatting.",
   ].join("\n");
 }

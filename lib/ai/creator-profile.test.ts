@@ -97,4 +97,7 @@ test("buildCreatorKnowledgePromptBlock contains all confirmed facts and zero tec
       `Creator knowledge block must not include tech stack term: ${forbidden}`,
     );
   }
+
+  assert.ok(block.includes("Facebook friends"));
+  assert.ok(block.includes("private personal relationships"));
 });

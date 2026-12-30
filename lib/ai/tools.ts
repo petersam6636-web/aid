@@ -32,6 +32,7 @@ import type { AiPendingAction } from "./config";
 import {
   sanitizeUserText,
   signPendingActionToken,
+  validateBusinessProfileUpdateProposal,
   validateCustomerReplyProposal,
   validateDebtPaymentProposal,
   validateLedgerEntryProposal,
@@ -532,6 +533,68 @@ export const BUZAID_AI_TOOLS = [
         },
       },
       required: ["amount"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "search_customers",
+    description:
+      "Search customers belonging to this business by name or phone number across queues, debts, repayments, and (only when AI Customer Message Monitoring is enabled) inbox conversations. Returns safe business activity only (never private documents, PINs, or queue codes).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Customer name or phone number (or partial phone digits) to search for.",
+        },
+        limit: {
+          type: "integer",
+          description: "Maximum matched customers to return per category (1-20).",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "get_business_engagement",
+    description:
+      "Get aggregate customer engagement & feedback counts for this business: total saved/bookmarked counts, queue service approval request counts by status (pending/approved/declined), QR check-in code count (never raw codes), and issue report counts/summaries by status (never reporter identities).",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    type: "function" as const,
+    name: "propose_update_business_profile",
+    description:
+      "Prepare a confirmation card for updating this business's profile details (name, category, description, location, or working hours). NEVER writes immediately — the owner must click Confirm & save.",
+    parameters: {
+      type: "object",
+      properties: {
+        business_name: {
+          type: "string",
+          description: "Updated business name (optional).",
+        },
+        category: {
+          type: "string",
+          description: "Updated business category (optional).",
+        },
+        description: {
+          type: "string",
+          description: "Updated short business description (optional).",
+        },
+        country: { type: "string", description: "Updated country (optional)." },
+        city: { type: "string", description: "Updated city (optional)." },
+        town: { type: "string", description: "Updated town (optional)." },
+        village: { type: "string", description: "Updated village (optional)." },
+        suburb: { type: "string", description: "Updated suburb (optional)." },
+        working_hours: {
+          type: "object",
+          description: "Updated structured working hours schedule object (optional).",
+        },
+      },
     },
   },
 ];
@@ -2471,6 +2534,344 @@ async function executeBuzaidToolCore(
           output: {
             requiresConfirmation: true,
             message: `Prepared a reply draft card for ${payload.customerName}. Tell the owner it has NOT been sent yet and they can edit it in Inbox, reject it, or click Confirm & send.`,
+          },
+        };
+      }
+
+      case "search_customers": {
+        const rawQuery = sanitizeUserText(args.query, 80);
+        if (!rawQuery || rawQuery.length < 2) {
+          return {
+            status: "error",
+            output: {
+              error: "Please provide at least 2 characters of a customer name or phone number.",
+            },
+          };
+        }
+        const limit = asInt(args.limit, 10, 1, 20);
+        const queryLower = rawQuery.toLowerCase();
+        const queryDigits = rawQuery.replace(/\D/g, "");
+
+        const matchesText = (name: string | null | undefined, phone: string | null | undefined) => {
+          const nameHit = Boolean(name && name.toLowerCase().includes(queryLower));
+          const phoneRawHit = Boolean(phone && phone.toLowerCase().includes(queryLower));
+          const phoneDigits = phone ? phone.replace(/\D/g, "") : "";
+          const phoneDigitHit = Boolean(
+            queryDigits.length >= 4 && phoneDigits.includes(queryDigits),
+          );
+          return nameHit || phoneRawHit || phoneDigitHit;
+        };
+
+        const [queueBundle, debtBundle, convMembers] = await Promise.all([
+          fetchQueuesAndServices(ctx, { includeSubServices: false }, cache),
+          fetchDebtsAndPayments(ctx, { includePayments: true }, cache),
+          monitoringEnabled
+            ? fetchConversationMembersCached(ctx, cache).catch(() => [] as ConversationMemberRow[])
+            : Promise.resolve([] as ConversationMemberRow[]),
+        ]);
+
+        const serviceNameById = new Map(
+          queueBundle.services.map((s) => [s.id, s.service_name]),
+        );
+
+        const matchingQueues = queueBundle.queues.filter((q) =>
+          matchesText(q.name, q.phone_number),
+        );
+        const queueGroups = new Map<
+          string,
+          {
+            name: string;
+            phone_number: string | null;
+            visits: number;
+            servedCount: number;
+            cancelledCount: number;
+            activeStatus: "waiting" | "called" | null;
+            lastService: string | null;
+            lastVisitAt: string;
+          }
+        >();
+
+        for (const q of matchingQueues) {
+          const key = `${(q.name ?? "").trim().toLowerCase()}|${(q.phone_number ?? "").replace(/\D/g, "")}`;
+          const existing = queueGroups.get(key);
+          const isActive = !q.served && !q.cancelled;
+          const activeStatus: "waiting" | "called" | null = isActive
+            ? q.called_at
+              ? "called"
+              : "waiting"
+            : null;
+          const serviceName = q.service_id ? serviceNameById.get(q.service_id) ?? null : null;
+
+          if (!existing) {
+            queueGroups.set(key, {
+              name: q.name?.trim() || "Customer",
+              phone_number: q.phone_number ?? null,
+              visits: 1,
+              servedCount: q.served ? 1 : 0,
+              cancelledCount: q.cancelled ? 1 : 0,
+              activeStatus,
+              lastService: serviceName,
+              lastVisitAt: q.created_at,
+            });
+          } else {
+            existing.visits += 1;
+            if (q.served) existing.servedCount += 1;
+            if (q.cancelled) existing.cancelledCount += 1;
+            if (!existing.activeStatus && activeStatus) {
+              existing.activeStatus = activeStatus;
+            }
+            if (q.created_at > existing.lastVisitAt) {
+              existing.lastVisitAt = q.created_at;
+              existing.lastService = serviceName;
+            }
+          }
+        }
+
+        const queueMatches = Array.from(queueGroups.values())
+          .sort((a, b) => b.lastVisitAt.localeCompare(a.lastVisitAt))
+          .slice(0, limit);
+
+        const paymentsByDebt = new Map<
+          string,
+          Array<{ amount: number; payment_method: string | null; created_at: string }>
+        >();
+        for (const p of debtBundle.payments) {
+          const list = paymentsByDebt.get(p.debt_id) ?? [];
+          if (list.length < 3) {
+            list.push({
+              amount: Number(p.amount),
+              payment_method: p.payment_method,
+              created_at: p.created_at,
+            });
+          }
+          paymentsByDebt.set(p.debt_id, list);
+        }
+
+        const debtMatches = debtBundle.debts
+          .filter((d) => matchesText(d.full_name, d.phone_number))
+          .slice(0, limit)
+          .map((d) => ({
+            id: d.id,
+            full_name: d.full_name,
+            phone_number: d.phone_number,
+            amount: Number(d.amount),
+            amount_paid: Number(d.amount_paid),
+            remaining_balance: computeDebtBalance(d),
+            status: d.status,
+            due_date: d.due_date,
+            recent_payments: paymentsByDebt.get(d.id) ?? [],
+          }));
+
+        let inboxMatches: Array<{ conversation_id: string; customer_name: string }> = [];
+        if (monitoringEnabled && convMembers.length > 0) {
+          const ownerConvIds = new Set(
+            convMembers
+              .filter((row) => row.user_id === ctx.user.id)
+              .map((row) => row.conversation_id),
+          );
+          const customerRows = convMembers.filter(
+            (row) => ownerConvIds.has(row.conversation_id) && row.user_id !== ctx.user.id,
+          );
+          const customerIds = Array.from(new Set(customerRows.map((row) => row.user_id)));
+          if (customerIds.length > 0) {
+            const nameByUser = await fetchRoleNamesCached(ctx, customerIds, cache);
+            inboxMatches = customerRows
+              .map((row) => ({
+                conversation_id: row.conversation_id,
+                customer_name: nameByUser.get(row.user_id) || "Customer",
+              }))
+              .filter((entry) => entry.customer_name.toLowerCase().includes(queryLower))
+              .slice(0, limit);
+          }
+        }
+
+        return {
+          status: "ok",
+          output: {
+            query: rawQuery,
+            queueMatches,
+            debtMatches,
+            ...(monitoringEnabled
+              ? { inboxMatches }
+              : {
+                  inboxMatchesNote:
+                    "AI Customer Message Monitoring is OFF; inbox conversations were not searched.",
+                }),
+            totalQueueRowsMatched: matchingQueues.length,
+            totalDebtRowsMatched: debtMatches.length,
+            queuesDatasetTruncated: queueBundle.queuesTruncated,
+            note: "Walk-in/phoneless queues and ledger sales do not share a unified customer ID; matches are grouped by name and phone.",
+          },
+        };
+      }
+
+      case "get_business_engagement": {
+        const [
+          savedRes,
+          reqTotalRes,
+          reqPendingRes,
+          reqApprovedRes,
+          reqDeclinedRes,
+          codeCountRes,
+          reportsRes,
+        ] = await Promise.all([
+          ctx.supabase
+            .from("saved_businesses")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id),
+          ctx.supabase
+            .from("queue_service_requests")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id)
+            .eq("owner_id", ctx.user.id),
+          ctx.supabase
+            .from("queue_service_requests")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id)
+            .eq("owner_id", ctx.user.id)
+            .eq("status", "pending"),
+          ctx.supabase
+            .from("queue_service_requests")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id)
+            .eq("owner_id", ctx.user.id)
+            .eq("status", "approved"),
+          ctx.supabase
+            .from("queue_service_requests")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id)
+            .eq("owner_id", ctx.user.id)
+            .eq("status", "declined"),
+          ctx.supabase
+            .from("queue_code")
+            .select("id", { count: "exact", head: true })
+            .eq("project_id", ctx.project.id),
+          ctx.supabase
+            .from("reports")
+            .select("id, reason, description, status, created_at")
+            .eq("project_id", ctx.project.id)
+            .order("created_at", { ascending: false })
+            .limit(20),
+        ]);
+
+        const partialWarnings: string[] = [];
+        if (savedRes.error) partialWarnings.push("saved_businesses unavailable");
+        if (reqTotalRes.error) partialWarnings.push("queue_service_requests unavailable");
+        if (codeCountRes.error) partialWarnings.push("queue_code count unavailable");
+        if (reportsRes.error) partialWarnings.push("reports unavailable");
+
+        const reportRows = reportsRes.error ? [] : (reportsRes.data ?? []);
+        const reportCounts = {
+          total: reportRows.length,
+          pending: 0,
+          reviewing: 0,
+          resolved: 0,
+          rejected: 0,
+        };
+        for (const r of reportRows) {
+          if (r.status === "pending") reportCounts.pending += 1;
+          else if (r.status === "reviewing") reportCounts.reviewing += 1;
+          else if (r.status === "resolved") reportCounts.resolved += 1;
+          else if (r.status === "rejected") reportCounts.rejected += 1;
+        }
+
+        return {
+          status: "ok",
+          output: {
+            savedBusinessCount: savedRes.error ? null : (savedRes.count ?? 0),
+            queueServiceRequests: reqTotalRes.error
+              ? null
+              : {
+                  total: reqTotalRes.count ?? 0,
+                  pending: reqPendingRes.error ? null : (reqPendingRes.count ?? 0),
+                  approved: reqApprovedRes.error ? null : (reqApprovedRes.count ?? 0),
+                  declined: reqDeclinedRes.error ? null : (reqDeclinedRes.count ?? 0),
+                },
+            queueCheckInCodeCount: codeCountRes.error ? null : (codeCountRes.count ?? 0),
+            reports: reportsRes.error
+              ? null
+              : {
+                  counts: reportCounts,
+                  recent: reportRows.slice(0, 5).map((r) => ({
+                    reason: r.reason,
+                    status: r.status,
+                    created_at: r.created_at,
+                  })),
+                },
+            datasetTruncated: false,
+            ...(partialWarnings.length > 0 ? { partialWarnings } : {}),
+            privacyNote:
+              "Aggregate counts only. Customer user IDs, reporter identities, and raw check-in codes are never exposed.",
+          },
+        };
+      }
+
+      case "propose_update_business_profile": {
+        const validation = validateBusinessProfileUpdateProposal(args);
+        if (!validation.ok) {
+          return { status: "error", output: { error: validation.error } };
+        }
+        const payload = validation.payload;
+        if (payload.actionType !== "update_business_profile") {
+          return { status: "error", output: { error: "Invalid profile update proposal." } };
+        }
+
+        const labelMap: Record<keyof typeof payload.updates, string> = {
+          business_name: "Business name",
+          category: "Category",
+          description: "Description",
+          country: "Country",
+          city: "City",
+          town: "Town",
+          village: "Village",
+          suburb: "Suburb",
+          working_hours: "Working hours",
+        };
+
+        const formatField = (val: unknown) => {
+          if (val === null || val === undefined || val === "") return "Not set";
+          if (typeof val === "object") return JSON.stringify(val);
+          return String(val);
+        };
+
+        const details: Array<{ label: string; value: string }> = [];
+        for (const [key, nextVal] of Object.entries(payload.updates)) {
+          const typedKey = key as keyof typeof payload.updates;
+          const currentVal = ctx.project[typedKey];
+          details.push({
+            label: labelMap[typedKey] ?? key,
+            value: `${formatField(currentVal)} → ${formatField(nextVal)}`,
+          });
+        }
+
+        const actionId = crypto.randomUUID();
+        const { token, expiresAt } = signPendingActionToken({
+          actionId,
+          userId: ctx.user.id,
+          projectId: ctx.project.id,
+          payload,
+        });
+
+        const pendingAction: AiPendingAction = {
+          id: actionId,
+          title: `Update ${ctx.project.business_name} profile`,
+          summary:
+            "Review the changes below before saving them to your business profile.",
+          details,
+          token,
+          expiresAt,
+          payload,
+          status: "pending",
+        };
+
+        return {
+          status: "ok",
+          pendingAction,
+          output: {
+            requiresConfirmation: true,
+            updatedFields: Object.keys(payload.updates),
+            message:
+              "Prepared a confirmation card for the business profile update. Tell the owner NOTHING has been saved yet until they click Confirm & save.",
           },
         };
       }

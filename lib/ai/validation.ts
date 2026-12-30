@@ -177,6 +177,122 @@ export function validateCustomerReplyProposal(args: {
   return { ok: true as const, payload };
 }
 
+export function validateBusinessProfileUpdateProposal(args: {
+  business_name?: unknown;
+  category?: unknown;
+  description?: unknown;
+  country?: unknown;
+  city?: unknown;
+  town?: unknown;
+  village?: unknown;
+  suburb?: unknown;
+  working_hours?: unknown;
+}) {
+  const updates: {
+    business_name?: string;
+    category?: string;
+    description?: string | null;
+    country?: string | null;
+    city?: string | null;
+    town?: string | null;
+    village?: string | null;
+    suburb?: string | null;
+    working_hours?: Record<string, unknown> | null;
+  } = {};
+
+  if (args.business_name !== undefined) {
+    const cleaned = sanitizeUserText(args.business_name, 100);
+    if (cleaned.length < 2) {
+      return {
+        ok: false as const,
+        error: "Business name must be at least 2 characters long.",
+      };
+    }
+    updates.business_name = cleaned;
+  }
+
+  if (args.category !== undefined) {
+    const cleaned = sanitizeUserText(args.category, 80);
+    if (cleaned.length < 2) {
+      return {
+        ok: false as const,
+        error: "Business category must be at least 2 characters long.",
+      };
+    }
+    updates.category = cleaned;
+  }
+
+  if (args.description !== undefined) {
+    updates.description =
+      args.description === null ? null : sanitizeUserText(args.description, 600) || null;
+  }
+
+  for (const field of ["country", "city", "town", "village", "suburb"] as const) {
+    const raw = args[field];
+    if (raw !== undefined) {
+      updates[field] = raw === null ? null : sanitizeUserText(raw, 80) || null;
+    }
+  }
+
+  if (args.working_hours !== undefined) {
+    if (args.working_hours === null) {
+      updates.working_hours = null;
+    } else if (
+      typeof args.working_hours === "object" &&
+      !Array.isArray(args.working_hours)
+    ) {
+      const sanitizedHours: Record<string, unknown> = {};
+      const entries = Object.entries(args.working_hours as Record<string, unknown>).slice(
+        0,
+        14,
+      );
+      for (const [k, v] of entries) {
+        const key = sanitizeUserText(k, 32);
+        if (!key) continue;
+        if (typeof v === "string") {
+          sanitizedHours[key] = sanitizeUserText(v, 80);
+        } else if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) {
+          sanitizedHours[key] = v;
+        } else if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+          const nested: Record<string, string | boolean> = {};
+          for (const [nk, nv] of Object.entries(v as Record<string, unknown>).slice(0, 6)) {
+            const nKey = sanitizeUserText(nk, 24);
+            if (!nKey) continue;
+            if (typeof nv === "string") nested[nKey] = sanitizeUserText(nv, 40);
+            else if (typeof nv === "boolean") nested[nKey] = nv;
+          }
+          if (Object.keys(nested).length > 0) sanitizedHours[key] = nested;
+        }
+      }
+      if (Object.keys(sanitizedHours).length === 0) {
+        return {
+          ok: false as const,
+          error: "Working hours must contain at least one valid schedule entry.",
+        };
+      }
+      updates.working_hours = sanitizedHours;
+    } else {
+      return {
+        ok: false as const,
+        error: "Working hours must be a structured schedule object.",
+      };
+    }
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return {
+      ok: false as const,
+      error: "Please specify at least one business profile field to update.",
+    };
+  }
+
+  const payload: AiPendingActionPayload = {
+    actionType: "update_business_profile",
+    updates,
+  };
+  return { ok: true as const, payload };
+}
+
 type SignedEnvelope = {
   id: string;
   userId: string;

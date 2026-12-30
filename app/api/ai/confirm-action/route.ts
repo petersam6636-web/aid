@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireBusinessOwner } from "@/lib/ai/auth";
+import { invalidateBusinessAuthCache, requireBusinessOwner } from "@/lib/ai/auth";
 import { computeDebtBalance, formatGhs } from "@/lib/ai/analytics";
 import { invalidateBusinessAiCache } from "@/lib/ai/business-cache";
 import { verifyPendingActionToken } from "@/lib/ai/validation";
@@ -243,6 +243,55 @@ export async function POST(request: Request) {
         recordId: insertedMessage.id,
         conversationId: payload.conversationId,
         message: `Reply sent to ${payload.customerName}.`,
+      });
+    }
+
+    if (payload.actionType === "update_business_profile") {
+      const allowedUpdates: Record<string, unknown> = {};
+      const allowedKeys = [
+        "business_name",
+        "category",
+        "description",
+        "country",
+        "city",
+        "town",
+        "village",
+        "suburb",
+        "working_hours",
+      ] as const;
+
+      for (const key of allowedKeys) {
+        if (key in payload.updates && payload.updates[key] !== undefined) {
+          allowedUpdates[key] = payload.updates[key];
+        }
+      }
+
+      if (Object.keys(allowedUpdates).length === 0) {
+        return NextResponse.json(
+          { error: "No valid business profile fields were provided to update." },
+          { status: 400 },
+        );
+      }
+
+      const { error: updateError } = await supabase
+        .from("project")
+        .update({
+          ...allowedUpdates,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", project.id)
+        .eq("user_id", user.id);
+
+      if (updateError) throw updateError;
+
+      invalidateBusinessAiCache(user.id, project.id);
+      invalidateBusinessAuthCache(user.id);
+
+      return NextResponse.json({
+        ok: true,
+        actionType: payload.actionType,
+        recordId: project.id,
+        message: "Your business profile has been updated.",
       });
     }
 

@@ -4,6 +4,21 @@ import Link from "next/link";
 import { useEffect, useTransition } from "react";
 import { isSessionError } from "@/lib/errors";
 
+function isChunkLoadError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { name?: string; message?: string };
+  const name = record.name ?? "";
+  const message = record.message ?? "";
+  return (
+    name === "ChunkLoadError" ||
+    /ChunkLoadError/i.test(message) ||
+    /Failed to load chunk/i.test(message) ||
+    /Loading chunk [\w-]+ failed/i.test(message)
+  );
+}
+
+const CHUNK_RELOAD_KEY = "buzaid_chunk_reload_attempted";
+
 export default function GlobalError({
   error,
   reset,
@@ -13,10 +28,34 @@ export default function GlobalError({
 }) {
   const [isPending, startTransition] = useTransition();
   const sessionExpired = isSessionError(error);
+  const chunkError = isChunkLoadError(error);
 
   useEffect(() => {
     console.error("Global error boundary:", error);
-  }, [error]);
+    if (!chunkError || typeof window === "undefined") return;
+    try {
+      const lastAttempt = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
+      if (!Number.isFinite(lastAttempt) || Date.now() - lastAttempt > 30_000) {
+        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [chunkError, error]);
+
+  const handlePrimaryAction = () => {
+    if (chunkError && typeof window !== "undefined") {
+      try {
+        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // Ignore storage access errors
+      }
+      window.location.reload();
+      return;
+    }
+    startTransition(() => reset());
+  };
 
   return (
     <html lang="en">
@@ -38,7 +77,7 @@ export default function GlobalError({
 
             <div
               className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl ${
-                sessionExpired
+                sessionExpired || chunkError
                   ? "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
                   : "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"
               }`}
@@ -61,12 +100,18 @@ export default function GlobalError({
             </div>
 
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-              {sessionExpired ? "Session expired" : "Something went wrong"}
+              {sessionExpired
+                ? "Session expired"
+                : chunkError
+                  ? "App updated"
+                  : "Something went wrong"}
             </h1>
             <p className="mt-2.5 text-sm leading-6 text-slate-600 dark:text-slate-400">
               {sessionExpired
                 ? "Your session has expired or is no longer valid. Please sign in again to continue."
-                : "Buzaid ran into an unexpected issue. Please refresh the page or try again in a moment."}
+                : chunkError
+                  ? "A newer version of Buzaid is ready. Reload this page to load the latest files."
+                  : "Buzaid ran into an unexpected issue. Please refresh the page or try again in a moment."}
             </p>
 
             <div className="mt-7 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
@@ -80,11 +125,15 @@ export default function GlobalError({
               ) : (
                 <button
                   type="button"
-                  onClick={() => startTransition(() => reset())}
+                  onClick={handlePrimaryAction}
                   disabled={isPending}
                   className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:opacity-70"
                 >
-                  {isPending ? "Reloading..." : "Try again"}
+                  {isPending
+                    ? "Reloading..."
+                    : chunkError
+                      ? "Reload page"
+                      : "Try again"}
                 </button>
               )}
               <Link

@@ -134,7 +134,9 @@ test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), an
       err instanceof GerminiPoolError &&
       err.category === "quota" &&
       err.attempts === 1 &&
-      err.sharedQuotaSuspected === false,
+      err.sharedQuotaSuspected === false &&
+      err.userMessage ===
+        "The AI assistant has temporarily reached its usage limit. Please try again later.",
   );
   assert.deepEqual(chatTried, ["KEY 1:chat-key-1"]);
 

@@ -10,13 +10,13 @@ import type {
  * Centralized 3-key GERMINI API management system for BuzAid.
  *
  * CRITICAL: Environment variable prefix is strictly "GERMINI" (G-E-R-M-I-N-I):
- *   KEY 1 — GERMINI_API_KEY   (ChatPage primary)
- *   KEY 2 — GERMINI_API_KEY2  (ChatPage fallback)
+ *   KEY 1 — GERMINI_API_KEY   (ChatPage ONLY — no fallback key, no alternative provider)
+ *   KEY 2 — GERMINI_API_KEY2  (Reserved / unused by ChatPage and AI Search)
  *   KEY 3 — GERMINI_API_KEY3  (Home Page AI Search ONLY)
  *
  * Strict allocation guarantee:
- * - ChatPage requests use ONLY KEY 1 and KEY 2.
- * - AI Search requests use ONLY KEY 3.
+ * - ChatPage requests use ONLY KEY 1 (GERMINI_API_KEY).
+ * - AI Search requests use ONLY KEY 3 (GERMINI_API_KEY3).
  *
  * Never exposes, returns, or logs actual API key values.
  * Features:
@@ -560,7 +560,7 @@ export function classifyGerminiError(
       cooldownMs,
       httpStatus: 429,
       userMessage:
-        "BuzAid AI reached its API quota limit right now. Please try again after the reset time.",
+        "The AI assistant has temporarily reached its usage limit. Please try again later.",
       resetAt: new Date(resetAtMs).toISOString(),
       resetSource,
       retryAfterSeconds: Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)),
@@ -587,7 +587,7 @@ export function classifyGerminiError(
       cooldownMs,
       httpStatus: 429,
       userMessage:
-        "BuzAid AI hit its rate limit right now. Please wait a moment and try again.",
+        "The AI assistant has temporarily reached its usage limit. Please try again later.",
       resetAt: new Date(resetAtMs).toISOString(),
       resetSource,
       retryAfterSeconds: Math.max(1, Math.ceil(cooldownMs / 1000)),
@@ -2090,7 +2090,7 @@ export class GerminiKeyManager {
         cooldownMs: 0,
         httpStatus: 429,
         userMessage:
-          "BuzAid AI reached its usage limit right now. Please try again after the reset time.",
+          "The AI assistant has temporarily reached its usage limit. Please try again later.",
         resetAt: new Date(fallbackResetMs).toISOString(),
         resetSource: "cooldown",
         retryAfterSeconds: Math.max(1, Math.ceil((fallbackResetMs - nowAtFinish) / 1000)),

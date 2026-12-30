@@ -478,6 +478,7 @@ export async function POST(request: Request) {
           prefetchedContext,
           answerDirective: queryPlan.answerDirective,
           compactMode: skipToolsForRound,
+          includeFeatureGuide: queryPlan.intent === "app_help",
           now: new Date(),
         });
 

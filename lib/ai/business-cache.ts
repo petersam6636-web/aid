@@ -19,6 +19,8 @@ const TOOL_CACHE_TTL_MS: Record<string, number> = {
   get_business_profile: 120_000,
   get_business_overview: 15_000,
   run_business_analytics: 20_000,
+  search_customers: 10_000,
+  get_business_engagement: 15_000,
 };
 
 type CacheEntry = {

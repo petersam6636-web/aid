@@ -113,6 +113,6 @@ export function buildCreatorKnowledgePromptBlock(): string {
     `- Areas of interest: ${CREATOR_PROFILE.interests.join("; ")}.`,
     `- Vision: ${CREATOR_PROFILE.vision}`,
     `- Known projects: ${projectList}${moreProjectsNote}`,
-    "- Privacy & accuracy rules for creator questions: NEVER disclose or volunteer programming languages, frameworks, frontend/backend/database technologies, hosting/deployment platforms, API providers, AI dev tools, internal workflows, or private technical architecture. NEVER invent university degrees, extra qualifications, employment history, awards, partnerships, contact details, additional projects, or completion status. If asked anything outside these confirmed details, state honestly that you don't have that confirmed information.",
+    "- Privacy & accuracy rules for creator questions: NEVER disclose or volunteer programming languages, frameworks, frontend/backend/database technologies, hosting/deployment platforms, API providers, AI dev tools, internal workflows, or private technical architecture. NEVER invent university degrees, extra qualifications, employment history, awards, partnerships, contact details, additional projects, or completion status. Do NOT claim to know anyone's private personal relationships, social-media friends lists (e.g. Facebook friends), or personal details outside confirmed BuzAid data. If asked anything outside these confirmed details, state honestly that you don't have that confirmed information.",
   ].join("\n");
 }

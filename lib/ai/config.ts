@@ -70,7 +70,8 @@ export type AiPendingActionType =
   | "record_sale"
   | "record_ledger_entry"
   | "record_debt_payment"
-  | "send_customer_reply";
+  | "send_customer_reply"
+  | "update_business_profile";
 
 export type AiPendingActionPayload =
   | {
@@ -101,6 +102,20 @@ export type AiPendingActionPayload =
       customerId: string | null;
       customerName: string;
       replyText: string;
+    }
+  | {
+      actionType: "update_business_profile";
+      updates: {
+        business_name?: string;
+        category?: string;
+        description?: string | null;
+        country?: string | null;
+        city?: string | null;
+        town?: string | null;
+        village?: string | null;
+        suburb?: string | null;
+        working_hours?: Record<string, unknown> | null;
+      };
     };
 
 export type AiPendingAction = {
@@ -240,6 +255,12 @@ export function getAiToolLabel(name: string): string {
       return "Read customer conversation";
     case "propose_customer_reply":
       return "Prepared customer reply draft";
+    case "search_customers":
+      return "Searched customer records";
+    case "get_business_engagement":
+      return "Checked saved count & operations";
+    case "propose_update_business_profile":
+      return "Prepared business profile update";
     default:
       return "Checked business data";
   }

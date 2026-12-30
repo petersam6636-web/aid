@@ -50,3 +50,50 @@ test("extractConversationContext recognizes weekend and informal manager phrasin
   assert.equal(hint.lastPeriodHint, "last weekend");
   assert.equal(hint.lastTopicHint, "queues/customers");
 });
+
+test("inspectDatabaseCapabilities includes all owner-relevant tables, feature guide, and excludes sensitive fields", () => {
+  const all = inspectDatabaseCapabilities();
+  assert.equal(all.availableSources.length, 14);
+  assert.ok(all.applicationFeatures.length >= 8);
+
+  const areaNames = all.availableSources.map((s) => s.area);
+  for (const expected of [
+    "Business profile",
+    "Sales & financial ledger",
+    "Customer debts",
+    "Debt repayments",
+    "Business services",
+    "Service options",
+    "Customer queues",
+    "Saved businesses (bookmarks)",
+    "Queue service approvals",
+    "Business queue check-in codes",
+    "Business reports & feedback",
+    "Customer inbox conversations",
+    "Customer inbox messages",
+    "User profile & roles",
+  ]) {
+    assert.ok(areaNames.includes(expected), `Missing table label: ${expected}`);
+  }
+
+  const flatFields = all.availableSources.flatMap((s) => s.availableFields);
+  for (const forbidden of [
+    "pin_hash",
+    "ghana_card_image",
+    "queue_code",
+    "sender_id",
+    "photo",
+    "user_id",
+  ]) {
+    assert.equal(
+      flatFields.includes(forbidden),
+      false,
+      `Sensitive field must not be exposed: ${forbidden}`,
+    );
+  }
+
+  const promptBlock = buildSchemaAwarenessPromptBlock();
+  assert.ok(promptBlock.includes("search_customers"));
+  assert.ok(promptBlock.includes("propose_update_business_profile"));
+  assert.ok(promptBlock.includes("/user/settings"));
+});

@@ -184,3 +184,61 @@ test("planBusinessQuery single-pass routes analytics patterns and debt breakdown
   assert.equal(payMethod.plannedTools[0].arguments.group_by, "payment_method");
 });
 
+test("planBusinessQuery routes engagement, app_help, profile updates, and customer search accurately", () => {
+  const saved = planBusinessQuery("How many customers saved my business?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(saved.intent, "business_engagement");
+  assert.equal(saved.singlePassPrefetch, true);
+  assert.equal(saved.plannedTools[0].name, "get_business_engagement");
+
+  const reports = planBusinessQuery("Are there any pending reports against my business?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(reports.intent, "business_engagement");
+  assert.equal(reports.plannedTools[0].name, "get_business_engagement");
+
+  const codes = planBusinessQuery("How many queue codes do I have?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(codes.intent, "business_engagement");
+  assert.equal(codes.plannedTools[0].name, "get_business_engagement");
+
+  const helpDebt = planBusinessQuery("How do I create a debt record?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(helpDebt.intent, "app_help");
+  assert.equal(helpDebt.requiresDatabase, false);
+  assert.equal(helpDebt.singlePassPrefetch, false);
+
+  const helpQr = planBusinessQuery("Where can I share my QR code?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(helpQr.intent, "app_help");
+  assert.equal(helpQr.requiresDatabase, false);
+
+  const helpQueue = planBusinessQuery("How does the queue approval work?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(helpQueue.intent, "app_help");
+  assert.equal(helpQueue.requiresDatabase, false);
+
+  // Must NOT hijack real business performance or update commands
+  const perf = planBusinessQuery("How is my business performing this month?", {
+    now: FIXED_NOW,
+  });
+  assert.equal(perf.intent, "business_insights");
+  assert.equal(perf.requiresDatabase, true);
+
+  const updateDesc = planBusinessQuery(
+    "Update my business description to Best salon in town",
+    { now: FIXED_NOW },
+  );
+  assert.equal(updateDesc.intent, "complex_or_tool_loop");
+  assert.equal(updateDesc.requiresDatabase, true);
+
+  const searchCust = planBusinessQuery("Find customer Ama", { now: FIXED_NOW });
+  assert.equal(searchCust.intent, "complex_or_tool_loop");
+  assert.equal(searchCust.requiresDatabase, true);
+});
+

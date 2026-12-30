@@ -294,6 +294,8 @@ function PendingActionCard({
   const replyPayload =
     action.payload.actionType === "send_customer_reply" ? action.payload : null;
   const isReplyAction = Boolean(replyPayload);
+  const isProfileUpdateAction =
+    action.payload.actionType === "update_business_profile";
 
   return (
     <div
@@ -430,11 +432,17 @@ function PendingActionCard({
           href={
             replyPayload
               ? `/user/inbox?conversationId=${encodeURIComponent(replyPayload.conversationId)}`
-              : "/user/sales"
+              : isProfileUpdateAction
+                ? "/user/settings"
+                : "/user/sales"
           }
           className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
         >
-          {isReplyAction ? "View in Inbox" : "View in Sales & ledger"}
+          {isReplyAction
+            ? "View in Inbox"
+            : isProfileUpdateAction
+              ? "View business settings"
+              : "View in Sales & ledger"}
           <ArrowRight size={13} aria-hidden="true" />
         </Link>
       )}
@@ -620,9 +628,9 @@ export default function BuzaidAiAssistant() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const abortReasonRef = useRef<"new_chat" | "superseded" | "unmount" | "user_stop" | null>(
-    null,
-  );
+  const abortReasonRef = useRef<
+    "new_chat" | "superseded" | "unmount" | "user_stop" | "timeout" | null
+  >(null);
   const activeRequestIdRef = useRef(0);
   const isMountedRef = useRef(true);
   const confirmInFlightRef = useRef(false);
@@ -969,6 +977,42 @@ export default function BuzaidAiAssistant() {
       const controller = new AbortController();
       abortRef.current = controller;
 
+      // Client-side watchdog timers so a silently dropped mobile/proxy connection never hangs forever.
+      // Server sends SSE keepalive comments every 8s and enforces a 120s total deadline.
+      const CLIENT_IDLE_TIMEOUT_MS = 30_000;
+      const CLIENT_TOTAL_TIMEOUT_MS = 125_000;
+      let idleTimer: number | null = null;
+      let totalTimer: number | null = null;
+
+      const clearWatchdogs = () => {
+        if (idleTimer !== null) {
+          window.clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        if (totalTimer !== null) {
+          window.clearTimeout(totalTimer);
+          totalTimer = null;
+        }
+      };
+
+      const resetIdleTimer = () => {
+        if (idleTimer !== null) {
+          window.clearTimeout(idleTimer);
+        }
+        idleTimer = window.setTimeout(() => {
+          if (!isCurrentRequest()) return;
+          abortReasonRef.current = "timeout";
+          controller.abort();
+        }, CLIENT_IDLE_TIMEOUT_MS);
+      };
+
+      totalTimer = window.setTimeout(() => {
+        if (!isCurrentRequest()) return;
+        abortReasonRef.current = "timeout";
+        controller.abort();
+      }, CLIENT_TOTAL_TIMEOUT_MS);
+      resetIdleTimer();
+
       let finalText = "";
       let receivedDone = false;
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -1145,6 +1189,7 @@ export default function BuzaidAiAssistant() {
             break;
           }
           buffer += decoder.decode(value, { stream: true });
+          resetIdleTimer();
           const parsed = parseSseBuffer(buffer);
           buffer = parsed.remaining;
           processSseEvents(parsed.events);
@@ -1236,6 +1281,31 @@ export default function BuzaidAiAssistant() {
           return;
         }
 
+        if (reason === "timeout") {
+          const partialText = finalText.trim();
+          const timeoutMsg = partialText
+            ? "The AI response timed out before finishing. Tap Retry to get the full answer."
+            : "BuzAid AI took too long to respond. Please check your connection and tap Retry.";
+          setMessages((current) => [
+            ...current,
+            {
+              id: createId(),
+              role: "assistant",
+              content: partialText
+                ? `${partialText}\n\n*(${timeoutMsg})*`
+                : timeoutMsg,
+              createdAt: new Date().toISOString(),
+              toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+              pendingActions:
+                collectedActions.length > 0 ? collectedActions : undefined,
+              error: true,
+              errorKind: "timeout",
+              retryPrompt: prompt,
+            },
+          ]);
+          return;
+        }
+
         const errorKind: "error" | "timeout" | "interrupted" | "limit" =
           error instanceof ChatStreamError ? error.errorKind : "error";
         const limitMeta =
@@ -1299,6 +1369,7 @@ export default function BuzaidAiAssistant() {
           ]);
         }
       } finally {
+        clearWatchdogs();
         if (reader) {
           void reader.cancel().catch(() => {});
         }
