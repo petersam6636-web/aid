@@ -25,8 +25,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  AI_SEARCH_PREF_EVENT,
   formatDistanceLabel,
   parseSearchIntent,
+  readStoredAiSearchPreference,
+  writeStoredAiSearchPreference,
   type Coordinates,
   type SearchApiResponse,
   type SearchIntent,
@@ -40,12 +43,12 @@ const RECENT_SEARCHES_KEY = "buzaid-recent-searches";
 const MAX_RECENT_SEARCHES = 8;
 
 const SUGGESTED_QUERIES = [
-  "Salon closer to me",
-  "Clinic near me",
-  "Fix my phone screen",
-  "Good restaurant nearby",
-  "Car wash & detailing",
-  "Quick haircut no wait",
+  "My phone battery is damaged",
+  "Where can I get my hair braided?",
+  "Fix my leaking pipe",
+  "Print some documents",
+  "I need a barber near me",
+  "Laptop repair nearby",
 ];
 
 function readRecentSearches(): string[] {
@@ -89,7 +92,7 @@ function clearRecentSearchesStorage() {
 
 function SearchResultSkeleton() {
   return (
-    <div className="flex animate-pulse gap-3.5 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-[#253247] dark:bg-[#111C2E]">
+    <div className="flex animate-pulse gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#253247] dark:bg-[#111C2E]">
       <div className="h-20 w-20 shrink-0 rounded-xl bg-slate-200 dark:bg-slate-800 sm:h-24 sm:w-24" />
       <div className="min-w-0 flex-1 space-y-2.5 py-0.5">
         <div className="h-4 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
@@ -124,7 +127,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
           );
         }
       }}
-      className="group flex gap-3.5 rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-blue-300 hover:bg-[#EFF6FF]/40 dark:border-[#253247] dark:bg-[#111C2E] dark:hover:border-blue-500/50 dark:hover:bg-[#172A46]/60"
+      className="group flex gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white p-3.5 transition hover:border-blue-300 hover:bg-[#EFF6FF]/40 dark:border-[#253247] dark:bg-[#111C2E] dark:hover:border-blue-500/50 dark:hover:bg-[#172A46]/60"
     >
       <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-blue-50 dark:border-[#253247] dark:bg-slate-800 sm:h-24 sm:w-24">
         {project.businessLogo ? (
@@ -137,7 +140,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
             className="object-cover transition duration-300 group-hover:scale-105"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center text-blue-600 dark:text-blue-400">
+          <div className="flex h-full w-full items-center justify-center text-[#2563EB] dark:text-blue-400">
             <Store size={28} aria-hidden="true" />
           </div>
         )}
@@ -154,7 +157,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
             </p>
           </div>
           {project.distanceMeters !== null && (
-            <span className="shrink-0 rounded-lg bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
+            <span className="shrink-0 rounded-lg bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
               {formatDistanceLabel(project.distanceMeters)}
             </span>
           )}
@@ -162,7 +165,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
 
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B] dark:text-[#94A3B8]">
           <span className="inline-flex min-w-0 items-center gap-1">
-            <MapPin size={12} className="shrink-0 text-blue-600 dark:text-blue-400" />
+            <MapPin size={12} className="shrink-0 text-[#2563EB] dark:text-blue-400" />
             <span className="truncate">{project.location}</span>
           </span>
           <span className="inline-flex items-center gap-1">
@@ -215,11 +218,12 @@ export default function SmartSearchClient() {
 
   const initialQuery = searchParams.get("q") ?? "";
   const initialCategory = searchParams.get("category") ?? "All categories";
-  const initialAi = searchParams.get("ai") === "1";
+  const urlAiParam = searchParams.get("ai");
 
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(initialCategory || "All categories");
-  const [aiEnabled, setAiEnabled] = useState(initialAi);
+  const [aiEnabled, setAiEnabled] = useState<boolean>(urlAiParam !== "0");
+  const [prefHydrated, setPrefHydrated] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
@@ -228,39 +232,66 @@ export default function SmartSearchClient() {
 
   const [results, setResults] = useState<SearchProjectResult[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [emptySuggestions, setEmptySuggestions] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
   const [activeIntent, setActiveIntent] = useState<SearchIntent | null>(null);
   const [aiUsed, setAiUsed] = useState(false);
+  const [aiFallback, setAiFallback] = useState(false);
+  const [aiSkippedReason, setAiSkippedReason] =
+    useState<SearchApiResponse["aiSkippedReason"]>(undefined);
   const [aiError, setAiError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingStage, setLoadingStage] = useState<
+    "understanding" | "finding"
+  >("finding");
 
   const [, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const stageTimerRef = useRef<number | null>(null);
   const requestIdRef = useRef(0);
+  const skipNextAutoFetchRef = useRef<string | null>(null);
 
-  // Use React's useDeferredValue for smooth, jank-free typing on affordable Android devices
   const deferredQuery = useDeferredValue(query);
   const isDeferring = deferredQuery !== query;
 
-  // Instant client-side intent preview before the server response returns
   const liveIntent = useMemo(
     () => parseSearchIntent(deferredQuery),
     [deferredQuery],
   );
 
-  // Auto-focus search input and hydrate recent searches cleanly after mount
+  // Focus search input and hydrate stored preferences cleanly after mount
   useEffect(() => {
     inputRef.current?.focus();
     queueMicrotask(() => {
       setRecentSearches(readRecentSearches());
+      if (urlAiParam === "1") {
+        setAiEnabled(true);
+      } else if (urlAiParam === "0") {
+        setAiEnabled(false);
+      } else {
+        setAiEnabled(readStoredAiSearchPreference(true));
+      }
+      setPrefHydrated(true);
     });
-  }, []);
+
+    const onPrefChange = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") {
+        setAiEnabled(detail);
+      }
+    };
+    window.addEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
+    return () => {
+      window.removeEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
+    };
+  }, [urlAiParam]);
 
   const requestLocation = useCallback((savePref = false) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -292,9 +323,13 @@ export default function SmartSearchClient() {
     );
   }, []);
 
-  // Silently reuse location if the user already granted it on /home
+  // Silently reuse location if already granted on /home
   useEffect(() => {
-    if (typeof window === "undefined" || typeof navigator === "undefined" || !navigator.geolocation) {
+    if (
+      typeof window === "undefined" ||
+      typeof navigator === "undefined" ||
+      !navigator.geolocation
+    ) {
       return;
     }
     try {
@@ -324,16 +359,23 @@ export default function SmartSearchClient() {
     };
   }, []);
 
-  // Keep URL parameters shallowly synced for refresh/back navigation
+  // Keep URL synced for refresh / back navigation
   useEffect(() => {
+    if (!prefHydrated) return;
     const params = new URLSearchParams();
     const trimmed = deferredQuery.trim();
     if (trimmed) params.set("q", trimmed);
     if (category && category !== "All categories") params.set("category", category);
-    if (aiEnabled) params.set("ai", "1");
-    const nextUrl = params.toString() ? `/search?${params.toString()}` : "/search";
-    window.history.replaceState(null, "", nextUrl);
-  }, [deferredQuery, category, aiEnabled]);
+    params.set("ai", aiEnabled ? "1" : "0");
+    window.history.replaceState(null, "", `/search?${params.toString()}`);
+  }, [deferredQuery, category, aiEnabled, prefHydrated]);
+
+  const clearStageTimer = () => {
+    if (stageTimerRef.current !== null) {
+      window.clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
+    }
+  };
 
   const fetchChunk = useCallback(
     async ({
@@ -341,12 +383,15 @@ export default function SmartSearchClient() {
       offset,
       append,
       skipAi = false,
+      aiOverride,
     }: {
       searchText: string;
       offset: number;
       append: boolean;
       skipAi?: boolean;
+      aiOverride?: boolean;
     }) => {
+      const effectiveAi = aiOverride ?? aiEnabled;
       if (!append) {
         abortRef.current?.abort();
       }
@@ -361,6 +406,17 @@ export default function SmartSearchClient() {
       } else {
         setLoading(true);
         setLoadError(null);
+        clearStageTimer();
+        if (searchText && effectiveAi && !skipAi) {
+          setLoadingStage("understanding");
+          stageTimerRef.current = window.setTimeout(() => {
+            if (currentRequestId === requestIdRef.current) {
+              setLoadingStage("finding");
+            }
+          }, 700);
+        } else {
+          setLoadingStage("finding");
+        }
       }
 
       try {
@@ -370,7 +426,7 @@ export default function SmartSearchClient() {
           signal: controller.signal,
           body: JSON.stringify({
             query: searchText,
-            aiEnabled,
+            aiEnabled: effectiveAi,
             category,
             latitude: coordinates?.latitude ?? null,
             longitude: coordinates?.longitude ?? null,
@@ -380,24 +436,29 @@ export default function SmartSearchClient() {
           }),
         });
 
-        const payload = (await res.json()) as SearchApiResponse & { error?: string };
+        const payload = (await res.json().catch(() => null)) as
+          | (SearchApiResponse & { error?: string })
+          | null;
 
         if (currentRequestId !== requestIdRef.current && !append) {
           return;
         }
 
-        if (!res.ok) {
-          setLoadError(payload.error || "Could not search right now.");
+        if (!res.ok || !payload) {
+          setLoadError(payload?.error || "Could not search right now. Please try again.");
           return;
         }
 
         startTransition(() => {
           setCategories(payload.categories ?? []);
+          setEmptySuggestions(payload.suggestions ?? []);
           setTotal(payload.total ?? 0);
           setHasMore(Boolean(payload.hasMore));
           setNextOffset(payload.nextOffset ?? offset + (payload.items?.length ?? 0));
           setActiveIntent(payload.intent ?? null);
           setAiUsed(Boolean(payload.aiUsed));
+          setAiFallback(Boolean(payload.aiFallback));
+          setAiSkippedReason(payload.aiSkippedReason);
           setAiError(payload.aiError ?? null);
           setResults((prev) => {
             if (!append) return payload.items ?? [];
@@ -416,11 +477,14 @@ export default function SmartSearchClient() {
         if ((error as { name?: string })?.name === "AbortError") {
           return;
         }
-        setLoadError("Network error while searching. Please try again.");
+        setLoadError(
+          "Connection error while searching. Your search text is saved — please try again.",
+        );
       } finally {
         if (append) {
           setLoadingMore(false);
         } else if (currentRequestId === requestIdRef.current) {
+          clearStageTimer();
           setLoading(false);
         }
       }
@@ -428,22 +492,39 @@ export default function SmartSearchClient() {
     [aiEnabled, category, coordinates],
   );
 
-  // Trigger debounced chunked search whenever deferred query, AI toggle, category, or location updates
+  // Trigger debounced chunked search cleanly (skips duplicate auto-call after explicit submit)
   useEffect(() => {
+    if (!prefHydrated) return;
     const trimmed = deferredQuery.trim();
-    const delay = trimmed ? (aiEnabled ? 300 : 180) : 0;
-    const timer = window.setTimeout(() => {
+    const key = `${trimmed}::${aiEnabled ? 1 : 0}::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
+    if (skipNextAutoFetchRef.current === key) {
+      skipNextAutoFetchRef.current = null;
+      return;
+    }
+
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    const delay = trimmed ? (aiEnabled ? 360 : 180) : 0;
+    debounceTimerRef.current = window.setTimeout(() => {
       void fetchChunk({ searchText: trimmed, offset: 0, append: false });
     }, delay);
 
     return () => {
-      window.clearTimeout(timer);
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
     };
-  }, [deferredQuery, aiEnabled, category, coordinates, fetchChunk]);
+  }, [deferredQuery, aiEnabled, category, coordinates, prefHydrated, fetchChunk]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      clearStageTimer();
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
     };
   }, []);
 
@@ -473,25 +554,51 @@ export default function SmartSearchClient() {
     return () => observer.disconnect();
   }, [hasMore, loading, loadingMore, loadMore]);
 
+  const toggleAiSearch = (next?: boolean) => {
+    const resolved = typeof next === "boolean" ? next : !aiEnabled;
+    setAiEnabled(resolved);
+    writeStoredAiSearchPreference(resolved);
+    setAiError(null);
+    setAiFallback(false);
+    inputRef.current?.focus();
+  };
+
+  const cancelOngoingSearch = () => {
+    abortRef.current?.abort();
+    clearStageTimer();
+    setLoading(false);
+  };
+
+  const submitSearchNow = (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const key = `${trimmed}::${aiEnabled ? 1 : 0}::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
+    skipNextAutoFetchRef.current = key;
+    if (trimmed) {
+      setRecentSearches(saveRecentSearch(trimmed));
+    }
+    void fetchChunk({ searchText: trimmed, offset: 0, append: false });
+  };
+
   const applyQuickQuery = (value: string) => {
     setQuery(value);
-    setRecentSearches(saveRecentSearch(value));
+    submitSearchNow(value);
     inputRef.current?.focus();
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    const trimmed = query.trim();
-    if (trimmed) {
-      setRecentSearches(saveRecentSearch(trimmed));
-    }
-    void fetchChunk({ searchText: trimmed, offset: 0, append: false });
+    submitSearchNow(query);
     inputRef.current?.blur();
   };
 
   const handleClear = () => {
     setQuery("");
     setAiError(null);
+    setAiFallback(false);
     inputRef.current?.focus();
   };
 
@@ -507,11 +614,21 @@ export default function SmartSearchClient() {
     [categories],
   );
 
+  const statusBadgeLabel = aiUsed
+    ? "AI Search"
+    : !aiEnabled
+      ? "Regular Search"
+      : aiFallback
+        ? "Regular Search"
+        : aiSkippedReason === "direct_match"
+          ? "Instant Match"
+          : "Smart Search";
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 text-[#0F172A] dark:bg-[#0B1220] dark:text-[#F8FAFC]">
-      {/* Sticky AliExpress/Temu-style full-screen search header */}
+      {/* Sticky full-screen search header */}
       <header className="sticky top-0 z-40 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md dark:border-[#253247] dark:bg-[#080F1C]/95">
-        <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-2.5 sm:gap-2.5 sm:px-4">
           <button
             type="button"
             onClick={() => {
@@ -522,26 +639,27 @@ export default function SmartSearchClient() {
               }
             }}
             aria-label="Back to home"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#0F172A] transition hover:bg-[#EFF6FF] hover:text-[#2563EB] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
+            className="flex h-11 w-10 shrink-0 items-center justify-center rounded-xl text-[#0F172A] transition hover:bg-[#EFF6FF] hover:text-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
           >
             <ArrowLeft size={20} />
           </button>
 
           <form
+            role="search"
             onSubmit={handleSubmit}
-            className="flex min-w-0 flex-1 items-center gap-1.5"
+            className="flex min-w-0 flex-1 items-center gap-2"
           >
             <div
-              className={`relative flex min-w-0 flex-1 items-center rounded-2xl border bg-[#F8FAFC] transition focus-within:bg-white dark:bg-[#111C2E] dark:focus-within:bg-[#111C2E] ${
+              className={`flex h-11 min-w-0 flex-1 items-center rounded-2xl border bg-[#F8FAFC] pl-3 pr-1.5 transition focus-within:bg-white sm:h-12 dark:bg-[#111C2E] dark:focus-within:bg-[#111C2E] ${
                 aiEnabled
-                  ? "border-[#2563EB] ring-2 ring-[#2563EB]/20"
-                  : "border-[#E2E8F0] focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/15 dark:border-[#253247]"
+                  ? "border-[#2563EB]/60 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12"
+                  : "border-[#E2E8F0] focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12 dark:border-[#253247]"
               }`}
             >
               <Search
                 size={17}
                 aria-hidden="true"
-                className={`ml-3 shrink-0 ${
+                className={`shrink-0 ${
                   aiEnabled
                     ? "text-[#2563EB] dark:text-blue-400"
                     : "text-[#64748B] dark:text-[#94A3B8]"
@@ -550,47 +668,56 @@ export default function SmartSearchClient() {
               <input
                 ref={inputRef}
                 type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={
                   aiEnabled
-                    ? "Ask e.g. 'salon closer to me'"
-                    : "Search businesses or services..."
+                    ? "Describe what you need..."
+                    : "Search business, service, category..."
                 }
-                aria-label="Search businesses, services, or ask with AI"
-                className="h-11 min-w-0 flex-1 bg-transparent px-2.5 text-sm text-[#0F172A] outline-none placeholder:text-[#64748B] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
+                aria-label="Search businesses, services, or describe what you need"
+                className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-sm text-[#0F172A] outline-none placeholder:text-[#64748B] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <button
                   type="button"
                   onClick={handleClear}
                   aria-label="Clear search"
-                  className="mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#64748B] transition hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-slate-700 dark:hover:text-white"
+                  className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#64748B] transition hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-slate-700 dark:hover:text-white"
                 >
                   <X size={15} />
                 </button>
               )}
 
-              {/* Right-side AI Search toggle button inside the search bar */}
               <button
                 type="button"
                 aria-pressed={aiEnabled}
-                onClick={() => {
-                  setAiEnabled((prev) => !prev);
-                  setAiError(null);
-                  inputRef.current?.focus();
-                }}
-                title={aiEnabled ? "AI Search is ON" : "Turn on AI Search"}
-                className={`mr-1.5 inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition ${
+                onClick={() => toggleAiSearch()}
+                title={
+                  aiEnabled
+                    ? "AI Search is ON — tap to use regular search"
+                    : "AI Search is OFF — tap to enable AI Search"
+                }
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   aiEnabled
                     ? "bg-[#2563EB] text-white shadow-sm hover:bg-blue-700"
-                    : "border border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#2563EB]/50 hover:text-[#2563EB] dark:border-[#253247] dark:bg-[#0B1220] dark:text-[#F8FAFC] dark:hover:border-blue-500/60"
+                    : "border border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#2563EB]/50 hover:text-[#2563EB] dark:border-[#253247] dark:bg-[#0B1220] dark:text-[#94A3B8] dark:hover:text-white"
                 }`}
               >
-                <Sparkles size={13} aria-hidden="true" />
+                <Sparkles size={12} aria-hidden="true" />
                 <span>AI</span>
               </button>
             </div>
+
+            <button
+              type="submit"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-2xl bg-[#2563EB] px-3.5 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] sm:h-12 sm:px-4 sm:text-sm"
+            >
+              Search
+            </button>
           </form>
         </div>
 
@@ -618,8 +745,8 @@ export default function SmartSearchClient() {
         )}
       </header>
 
-      <main className="mx-auto max-w-3xl space-y-5 px-3 pt-4 sm:px-4">
-        {/* Empty query discovery sections (AliExpress / Temu style) */}
+      <main className="mx-auto max-w-3xl space-y-4 px-3 pt-4 sm:px-4">
+        {/* Empty query discovery sections */}
         {!hasQuery && (
           <>
             {recentSearches.length > 0 && (
@@ -656,18 +783,20 @@ export default function SmartSearchClient() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-blue-400">
                   <Sparkles size={13} aria-hidden="true" />
-                  Try smart search
+                  {aiEnabled ? "AI Search is ON" : "Regular Search is ON"}
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setAiEnabled((prev) => !prev)}
+                  onClick={() => toggleAiSearch()}
                   className="text-xs font-semibold text-[#2563EB] transition hover:underline dark:text-blue-400"
                 >
-                  {aiEnabled ? "AI mode ON" : "Enable AI mode"}
+                  {aiEnabled ? "Switch to regular" : "Enable AI Search"}
                 </button>
               </div>
               <p className="mt-1 text-xs text-[#64748B] dark:text-[#94A3B8]">
-                Describe what you need naturally — Buzaid understands your request even without turning AI mode on.
+                {aiEnabled
+                  ? "Describe your problem in plain English — like a broken screen, leaking pipe, or braiding hair."
+                  : "Search directly by business name, service name, category, or keywords."}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {SUGGESTED_QUERIES.map((suggestion) => (
@@ -685,27 +814,40 @@ export default function SmartSearchClient() {
           </>
         )}
 
-        {/* Smart / AI understanding status bar */}
+        {/* Active search mode & progress bar */}
         {hasQuery && displayIntent && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs dark:border-[#253247] dark:bg-[#111C2E]">
             <div className="flex min-w-0 items-center gap-2">
               <span
                 className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 font-semibold ${
-                  aiUsed || aiEnabled
+                  aiUsed
                     ? "bg-[#2563EB] text-white"
-                    : "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300"
+                    : aiEnabled && !aiFallback
+                      ? "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300"
+                      : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 }`}
               >
                 <Sparkles size={11} aria-hidden="true" />
-                {aiUsed ? "AI Search" : "Smart Search"}
+                {statusBadgeLabel}
               </span>
               <span className="truncate text-[#64748B] dark:text-[#94A3B8]">
                 {loading || isDeferring
-                  ? "Finding best matches..."
+                  ? loadingStage === "understanding"
+                    ? "Understanding what you need..."
+                    : "Finding relevant services..."
                   : displayIntent.summary}
               </span>
             </div>
-            {!loading && (
+
+            {loading ? (
+              <button
+                type="button"
+                onClick={cancelOngoingSearch}
+                className="shrink-0 font-semibold text-[#64748B] transition hover:text-[#DC2626] dark:text-[#94A3B8]"
+              >
+                Cancel
+              </button>
+            ) : (
               <span className="shrink-0 font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
                 {total} {total === 1 ? "result" : "results"}
               </span>
@@ -738,8 +880,8 @@ export default function SmartSearchClient() {
           </p>
         )}
 
-        {/* Honest notice when AI toggle is on but Gemini is unavailable or errored */}
-        {aiError && (
+        {/* Calm notice when AI fell back automatically to regular search */}
+        {aiFallback && aiError && (
           <div
             role="status"
             className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
@@ -750,13 +892,10 @@ export default function SmartSearchClient() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                setAiEnabled(false);
-                setAiError(null);
-              }}
+              onClick={() => toggleAiSearch(false)}
               className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#111C2E] dark:text-amber-100"
             >
-              Use fast search
+              Keep regular search
             </button>
           </div>
         )}
@@ -769,13 +908,7 @@ export default function SmartSearchClient() {
             <p>{loadError}</p>
             <button
               type="button"
-              onClick={() =>
-                void fetchChunk({
-                  searchText: deferredQuery.trim(),
-                  offset: 0,
-                  append: false,
-                })
-              }
+              onClick={() => submitSearchNow(query)}
               className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
             >
               Try again
@@ -783,7 +916,7 @@ export default function SmartSearchClient() {
           </div>
         )}
 
-        {/* Results header */}
+        {/* Results */}
         <section className="space-y-3">
           {!hasQuery && (
             <div className="flex items-center justify-between">
@@ -809,7 +942,7 @@ export default function SmartSearchClient() {
               ))}
             </div>
           ) : (
-            <div className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-12 text-center dark:border-[#253247] dark:bg-[#111C2E]">
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-10 text-center dark:border-[#253247] dark:bg-[#111C2E]">
               <Store
                 size={36}
                 aria-hidden="true"
@@ -819,17 +952,35 @@ export default function SmartSearchClient() {
                 No matching businesses found
               </h3>
               <p className="mx-auto mt-1.5 max-w-sm text-xs leading-5 text-[#64748B] dark:text-[#94A3B8]">
-                Try a broader keyword, switch to another category, or turn on AI Search to understand what you need.
+                {aiEnabled
+                  ? "Try a broader phrase, check another category, or pick one of the suggestions below."
+                  : "Try a broader keyword, switch category, or enable AI Search to understand natural language."}
               </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
+
+              {emptySuggestions.length > 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {emptySuggestions.map((phrase) => (
+                    <button
+                      key={phrase}
+                      type="button"
+                      onClick={() => applyQuickQuery(phrase)}
+                      className="rounded-xl bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#EFF6FF] hover:text-[#2563EB] dark:bg-[#0B1220] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
+                    >
+                      {phrase}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
                 {!aiEnabled && hasQuery && (
                   <button
                     type="button"
-                    onClick={() => setAiEnabled(true)}
+                    onClick={() => toggleAiSearch(true)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
                   >
                     <Sparkles size={13} aria-hidden="true" />
-                    Try AI Search
+                    Enable AI Search
                   </button>
                 )}
                 <button
@@ -837,6 +988,7 @@ export default function SmartSearchClient() {
                   onClick={() => {
                     setQuery("");
                     setCategory("All categories");
+                    inputRef.current?.focus();
                   }}
                   className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#EFF6FF] dark:border-[#253247] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
                 >

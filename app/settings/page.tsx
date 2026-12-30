@@ -5,6 +5,7 @@ import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
+import AiSearchToggleRow from "@/components/search/AiSearchToggleRow";
 import { AboutDeveloperCard } from "@/components/shared/AboutDeveloperModal";
 
 // Cuts two half circles out of the card so it looks like a queue ticket.
@@ -86,6 +87,7 @@ export default function CustomerSettingsPage() {
             </p>
             <EnableNotifications />
           </div>
+          <AiSearchToggleRow />
           <div className="mt-3">
             <PWAInstallCard />
           </div>

@@ -367,6 +367,21 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const searchNavigatingRef = useRef(false);
+  const openSmartSearch = (typedQuery = "") => {
+    if (searchNavigatingRef.current) return;
+    searchNavigatingRef.current = true;
+    const params = new URLSearchParams();
+    const cleaned = typedQuery.trim();
+    if (cleaned) params.set("q", cleaned);
+    if (category && category !== "All categories") {
+      params.set("category", category);
+    }
+    router.push(params.toString() ? `/search?${params.toString()}` : "/search");
+    window.setTimeout(() => {
+      searchNavigatingRef.current = false;
+    }, 600);
+  };
   const {
     projects: nearbyProjectData,
     loading,
@@ -481,60 +496,69 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   return (
     <section
       id="nearby-projects"
-      className="mx-auto w-full max-w-6xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8"
+      className="mx-auto w-full max-w-6xl px-4 pb-32 pt-3 sm:px-6 sm:pt-4 lg:px-8"
     >
- 
-      <div className="mt-6">
-        <div className="mx-auto flex max-w-xl flex-col gap-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={() => {
-              const params = new URLSearchParams();
-              if (category && category !== "All categories") {
-                params.set("category", category);
-              }
-              const target = params.toString()
-                ? `/search?${params.toString()}`
-                : "/search";
-              router.push(target);
+      <div className="mx-auto max-w-2xl">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+          <form
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const inputEl = event.currentTarget.elements.namedItem(
+                "home-search",
+              ) as HTMLInputElement | null;
+              openSmartSearch(inputEl?.value ?? "");
             }}
-            aria-label="Open smart AI search"
-            className="group relative flex h-12 min-w-0 flex-1 items-center rounded-xl border border-slate-200 bg-white pl-11 pr-3 text-left text-sm text-slate-400 transition hover:border-blue-400 focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/60"
+            className="group flex h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-white pl-4 pr-1.5 shadow-sm transition hover:border-blue-300 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-none dark:hover:border-blue-500/50 dark:focus-within:border-[#2563EB]"
           >
             <Search
               size={18}
               aria-hidden="true"
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 transition group-hover:text-blue-600 dark:group-hover:text-blue-400"
+              className="shrink-0 text-[#64748B] transition group-focus-within:text-[#2563EB] dark:text-[#94A3B8] dark:group-focus-within:text-blue-400"
             />
-            <span className="min-w-0 flex-1 truncate">
-              Search businesses, services or ask AI...
-            </span>
-            <span className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
-              <Sparkles size={12} aria-hidden="true" />
-              AI
-            </span>
-          </button>
-        {categories.length > 1 && (
-          <label className="relative block w-full sm:w-44 sm:shrink-0">
-            <span className="sr-only">Filter by business category</span>
-            <select
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+            <input
+              name="home-search"
+              type="search"
+              inputMode="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              onClick={(event) => openSmartSearch(event.currentTarget.value)}
+              onChange={(event) => openSmartSearch(event.target.value)}
+              placeholder="Search businesses or describe what you need..."
+              aria-label="Search businesses, services, or describe what you need"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] outline-none placeholder:text-[#64748B] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
+            />
+            <button
+              type="submit"
+              aria-label="Open smart AI search"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
-              {categories.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={17}
-              aria-hidden="true"
-              className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-          </label>
-        )}
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI</span>
+            </button>
+          </form>
+
+          {categories.length > 1 && (
+            <label className="relative block w-full sm:w-44 sm:shrink-0">
+              <span className="sr-only">Filter by business category</span>
+              <select
+                value={category}
+                onChange={(event) => setCategory(event.target.value)}
+                className="h-[52px] w-full appearance-none rounded-2xl border border-[#E2E8F0] bg-white px-4 pr-10 text-sm font-medium text-[#0F172A] shadow-sm outline-none transition hover:border-blue-300 focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:text-[#F8FAFC] dark:shadow-none dark:hover:border-blue-500/50"
+              >
+                {categories.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={17}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#64748B] dark:text-[#94A3B8]"
+              />
+            </label>
+          )}
         </div>
       </div>
 
