@@ -8,7 +8,6 @@ import {
   Cpu,
   History,
   Loader2,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -307,31 +306,6 @@ export default function AiSettingsSection({
             </button>
           </div>
         </div>
-      </section>
-
-      {/* Group 4: Server Configuration Notice (no API key input UI) */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]">
-        <div className="flex items-center gap-2 border-b border-slate-200/70 px-4 py-2.5 dark:border-[#253247]">
-          <ShieldCheck size={14} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-            Security &amp; server setup
-          </h3>
-        </div>
-        <p className="px-4 py-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-          For security, BuzAid ai reads{" "}
-          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            GERMINI_API_KEY
-          </code>{" "}
-          and{" "}
-          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            GERMINI_API_KEY2
-          </code>{" "}
-          strictly from your server environment variables for the chat assistant, while AI Search uses{" "}
-          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            GERMINI_API_KEY3
-          </code>
-          . Secret keys are never stored in browser storage or regular database tables.
-        </p>
       </section>
     </div>
   );
