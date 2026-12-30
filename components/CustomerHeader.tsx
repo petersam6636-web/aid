@@ -17,7 +17,11 @@ const customerRouteRoots = [
 export default function CustomerHeader() {
   const pathname = usePathname();
 
-  if (pathname === "/indox" || pathname === "/inbox") {
+  if (
+    pathname === "/indox" ||
+    pathname === "/inbox" ||
+    pathname.startsWith("/search")
+  ) {
     return null;
   }
 

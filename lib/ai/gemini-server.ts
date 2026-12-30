@@ -208,3 +208,58 @@ export function formatBusinessContext(
     .filter(Boolean)
     .join("\n");
 }
+
+export function isGeminiConfigured(): boolean {
+  return hasGeminiConfig();
+}
+
+export function getDefaultGeminiModel(): string {
+  return getGeminiModelName();
+}
+
+export function getFriendlyGeminiError(error: unknown): {
+  status: number;
+  message: string;
+} {
+  return mapGeminiError(error);
+}
+
+export function buildSystemInstruction(params: {
+  project: Pick<
+    ProjectRow,
+    "id" | "business_name" | "category" | "description" | "working_hours"
+  >;
+  userName: string;
+  responseStyle: string;
+  conversationContext?: unknown;
+}): string {
+  const styleNote =
+    params.responseStyle === "concise"
+      ? "Keep answers short, direct, and easy to scan."
+      : params.responseStyle === "detailed"
+        ? "Provide thorough, well-structured explanations with clear takeaways."
+        : "Keep answers clear, balanced, and practical.";
+
+  const workingHours =
+    params.project.working_hours && typeof params.project.working_hours === "object"
+      ? JSON.stringify(params.project.working_hours)
+      : "Not specified";
+
+  const contextNote =
+    params.conversationContext && typeof params.conversationContext === "string"
+      ? `Recent conversation focus: ${params.conversationContext}`
+      : "";
+
+  return [
+    `You are BuzAid AI, the business management assistant for ${params.project.business_name} (${params.project.category}).`,
+    `You are assisting ${params.userName}.`,
+    params.project.description ? `Business description: ${params.project.description}` : "",
+    `Working hours: ${workingHours}`,
+    contextNote,
+    styleNote,
+    "Use available tools to look up real business records before answering numeric or status questions. Never invent financial figures, customer counts, or inventory values. Always ask for confirmation before performing destructive or modifying actions.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+

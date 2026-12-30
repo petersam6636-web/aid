@@ -12,6 +12,7 @@ import {
   LocateFixed,
   MapPin,
   Search,
+  Sparkles,
   Store,
   Users,
   X,
@@ -358,9 +359,9 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
+  const router = useRouter();
   const { userId } = useApp();
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
-  const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
   const [showLocationDialog, setShowLocationDialog] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -438,8 +439,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   };
 
   const filteredProjects = useMemo(
-    () => projects.filter((project) => matchesFilters(project, search, category)),
-    [projects, search, category],
+    () => projects.filter((project) => matchesFilters(project, "", category)),
+    [projects, category],
   );
   const categories = useMemo(
     () => [
@@ -485,21 +486,34 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
  
       <div className="mt-6">
         <div className="mx-auto flex max-w-xl flex-col gap-3 sm:flex-row">
-          <label className="relative block min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              const params = new URLSearchParams();
+              if (category && category !== "All categories") {
+                params.set("category", category);
+              }
+              const target = params.toString()
+                ? `/search?${params.toString()}`
+                : "/search";
+              router.push(target);
+            }}
+            aria-label="Open smart AI search"
+            className="group relative flex h-12 min-w-0 flex-1 items-center rounded-xl border border-slate-200 bg-white pl-11 pr-3 text-left text-sm text-slate-400 transition hover:border-blue-400 focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:hover:border-blue-500/60"
+          >
             <Search
               size={18}
               aria-hidden="true"
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 transition group-hover:text-blue-600 dark:group-hover:text-blue-400"
             />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search businesses, services or locations"
-              aria-label="Search businesses, services or locations"
-              className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
-            />
-          </label>
+            <span className="min-w-0 flex-1 truncate">
+              Search businesses, services or ask AI...
+            </span>
+            <span className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
+              <Sparkles size={12} aria-hidden="true" />
+              AI
+            </span>
+          </button>
         {categories.length > 1 && (
           <label className="relative block w-full sm:w-44 sm:shrink-0">
             <span className="sr-only">Filter by business category</span>
@@ -580,7 +594,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               : "Check back soon or try a different search."}
           </p>
         </div>
-      ) : search || category !== "All categories" ? (
+      ) : category !== "All categories" ? (
         <ProjectCarousel
           title="Search results"
           description={`${filteredProjects.length} loaded businesses match your filters`}
@@ -610,7 +624,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </>
       )}
 
-      {(search || category !== "All categories") &&
+      {category !== "All categories" &&
         filteredProjects.length === 0 &&
         !loading &&
         !loadError && (
