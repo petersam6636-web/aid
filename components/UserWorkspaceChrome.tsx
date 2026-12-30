@@ -140,7 +140,7 @@ export default function UserWorkspaceChrome({
         prefetch
         aria-label="Open BuzAid ai"
         title="BuzAid ai"
-        className={`fixed bottom-[calc(102px+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border-2 border-blue-400/50 bg-[#0B1220] shadow-[0_10px_28px_rgba(37,99,235,0.45)] transition-[opacity,transform,box-shadow] duration-200 hover:scale-105 hover:opacity-100 hover:shadow-[0_12px_32px_rgba(37,99,235,0.6)] active:scale-95 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:border-blue-300/35 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] lg:bottom-6 lg:right-6 ${
+        className={`fixed bottom-[calc(102px+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border-2 border-white/35 bg-[#2563EB] shadow-[0_10px_28px_rgba(37,99,235,0.45)] transition-[opacity,transform,box-shadow] duration-200 hover:scale-105 hover:opacity-100 hover:shadow-[0_12px_32px_rgba(37,99,235,0.6)] active:scale-95 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:border-white/25 dark:shadow-[0_10px_28px_rgba(37,99,235,0.35)] lg:bottom-6 lg:right-6 ${
           isScrolling ? "opacity-30" : "opacity-100"
         }`}
       >

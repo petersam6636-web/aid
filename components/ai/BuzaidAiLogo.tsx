@@ -3,7 +3,7 @@
 import Image from "next/image";
 
 /**
- * Custom blue-scheme BuzAid AI brand emblem (Deep Navy + Electric Blue + Cyan).
+ * Custom Electric Blue BuzAid AI brand emblem matching BuzAid's blue identity.
  */
 export default function BuzaidAiLogo({
   size = 32,
@@ -18,7 +18,7 @@ export default function BuzaidAiLogo({
 }) {
   return (
     <Image
-      src="/buzaid-ai-logo.jpg"
+      src="/buzaid-ai-logo.jpg?v=2"
       alt={alt}
       width={size}
       height={size}
