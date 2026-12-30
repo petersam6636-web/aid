@@ -3,7 +3,8 @@ import "server-only";
 import { GoogleGenAI } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ProjectRow } from "@/types";
-import type { MessagePriority } from "./types";
+
+export type MessagePriority = "high" | "normal" | "low";
 
 const AI_MODEL = "gemini-helium";
 

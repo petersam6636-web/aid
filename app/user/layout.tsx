@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { UserWorkspaceProvider } from "@/components/UserWorkspaceProvider";
 import UserWorkspaceChrome from "@/components/UserWorkspaceChrome";
-import BuzaidAIMonitor from "@/components/ai/BuzaidAIMonitor";
 import { createClient } from "@/lib/supabase/server";
 
 function getMetadataText(
@@ -118,7 +117,6 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
       >
         {children}
       </UserWorkspaceChrome>
-      <BuzaidAIMonitor userId={user.id} />
     </UserWorkspaceProvider>
   );
 }

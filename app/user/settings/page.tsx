@@ -17,7 +17,6 @@ import {
   Share2,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Store,
   Unlock,
   UserRound,
@@ -29,7 +28,6 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import ChatPreferencesSettings from "@/components/chat/ChatPreferencesSettings";
-import AIMonitoringSettingsCard from "@/components/ai/AIMonitoringSettingsCard";
 import EnableNotifications from "@/components/EnableNotifications";
 import PWAInstallCard from "@/components/pwa/PWAInstallCard";
 import ProfileSettingsCard from "@/components/profile/ProfileSettingsCard";
@@ -50,7 +48,6 @@ const navSections = [
   { id: "business", label: "Business", icon: Store },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "messaging", label: "Messaging", icon: MessageSquare },
-  { id: "ai-monitoring", label: "AI Assistant", icon: Sparkles },
   { id: "notifications", label: "Notifications", icon: BellRing },
   { id: "app", label: "Install app", icon: Smartphone },
   { id: "about", label: "About", icon: Info },
@@ -546,17 +543,6 @@ export default function UserSettingsPage() {
               description="Manage your online visibility and message sound alerts."
             >
               <ChatPreferencesSettings embedded />
-            </SettingsCard>
-
-            {/* BuzAid AI Monitoring */}
-            <SettingsCard
-              id="ai-monitoring"
-              headingId="ai-monitoring-heading"
-              icon={Sparkles}
-              title="BuzAid AI"
-              description="Monitor customer messages, prioritize important alerts, and prepare suggested replies."
-            >
-              <AIMonitoringSettingsCard />
             </SettingsCard>
 
             {/* Push Notifications */}
