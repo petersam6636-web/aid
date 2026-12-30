@@ -1,7 +1,9 @@
 import { resolveDateRange, type AiDatePeriod, type DateRange } from "./analytics";
+import { isCreatorIdentityQuestion } from "./creator-profile";
 
 export type ManagerIntentKind =
   | "greeting_or_general"
+  | "creator_identity"
   | "sales_summary"
   | "sales_comparison"
   | "queue_activity"
@@ -226,6 +228,24 @@ export function planBusinessQuery(
       plannedTools: [],
       answerDirective:
         "Answer briefly and warmly without querying business records.",
+    };
+  }
+
+  if (isCreatorIdentityQuestion(message)) {
+    return {
+      intent: "creator_identity",
+      metric: "creator_profile",
+      period: null,
+      comparisonPeriod: null,
+      dateRange: null,
+      requiresDatabase: false,
+      responseFormat: "sentence",
+      singlePassPrefetch: false,
+      thinkingLevel: "minimal",
+      statusLabel: "Responding…",
+      plannedTools: [],
+      answerDirective:
+        "Answer naturally and concisely using ONLY the confirmed creator profile facts for what was specifically asked. Do not repeat the full biography unnecessarily, do not mention any technology stack, frameworks, databases, hosting, APIs, or internal tools, and do not invent unconfirmed personal details.",
     };
   }
 

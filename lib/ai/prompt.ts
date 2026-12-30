@@ -2,6 +2,7 @@ import "server-only";
 
 import type { ProjectRow } from "@/types";
 import { getAccraDateKey } from "@/lib/ai/analytics";
+import { buildCreatorKnowledgePromptBlock } from "@/lib/ai/creator-profile";
 import { buildSchemaAwarenessPromptBlock } from "@/lib/ai/schema-map";
 
 export function buildSystemInstruction(params: {
@@ -108,6 +109,7 @@ export function buildSystemInstruction(params: {
     summaryNote,
     styleNote,
     monitoringNote,
+    buildCreatorKnowledgePromptBlock(),
     buildSchemaAwarenessPromptBlock(),
     "Behavior rules:",
     "- Manager's exact intention comes first: answer ONLY what was asked for the exact requested period. Do NOT add yesterday, this week, or this month unless explicitly requested or asked for a business report/comparison.",
