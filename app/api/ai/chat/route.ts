@@ -13,6 +13,7 @@ import {
   buildSystemInstruction,
   getDefaultGeminiModel,
   getFriendlyGeminiError,
+  getSafeGerminiErrorDetails,
   hasGeminiConfig,
   recordGerminiStreamTelemetry,
   runWithGerminiFailover,
@@ -144,22 +145,36 @@ function finalizeStreamedSteps(
     });
 }
 
-function toUpstreamError(rawError: unknown): Error & { status?: number } {
+function toUpstreamError(
+  rawError: unknown,
+): Error & { status?: number; code?: string | number; providerStatus?: string } {
   const record =
     rawError && typeof rawError === "object"
       ? (rawError as Record<string, unknown>)
       : {};
   const msg =
-    typeof record.message === "string"
-      ? record.message
-      : typeof rawError === "string"
-        ? rawError
-        : "GERMINI upstream stream error";
-  const err = new Error(msg) as Error & { status?: number };
+    typeof record.message === "string" && record.message.trim()
+      ? record.message.trim()
+      : typeof rawError === "string" && rawError.trim()
+        ? rawError.trim()
+        : typeof record.code === "string" && record.code.trim()
+          ? `GERMINI upstream error (${record.code.trim()})`
+          : "GERMINI upstream stream error";
+  const err = new Error(msg) as Error & {
+    status?: number;
+    code?: string | number;
+    providerStatus?: string;
+  };
   if (typeof record.status === "number") {
     err.status = record.status;
   } else if (typeof record.code === "number") {
     err.status = record.code;
+  }
+  if (typeof record.code === "string" && record.code.trim()) {
+    err.code = record.code.trim();
+  }
+  if (typeof record.status === "string" && record.status.trim()) {
+    err.providerStatus = record.status.trim();
   }
   return err;
 }
@@ -368,16 +383,28 @@ export async function POST(request: Request) {
               }
               const logPayload = {
                 requestId,
+                model,
                 round: round + 1,
                 keyId: evt.keyId,
                 attempt: evt.attempt,
                 outcome: evt.outcome,
                 category: evt.category,
+                httpStatus: evt.httpStatus ?? null,
+                errorName: evt.errorName,
+                errorCode: evt.errorCode ?? null,
+                diagnosticMessage: evt.diagnosticMessage,
                 latencyMs: evt.latencyMs,
                 cooldownMs: evt.cooldownMs,
               };
               if (evt.outcome === "success") {
-                console.info("[BuzaidAI] provider_attempt_ok", logPayload);
+                console.info("[BuzaidAI] provider_attempt_ok", {
+                  requestId,
+                  model,
+                  round: round + 1,
+                  keyId: evt.keyId,
+                  attempt: evt.attempt,
+                  latencyMs: evt.latencyMs,
+                });
               } else {
                 console.warn("[BuzaidAI] provider_attempt_end", logPayload);
               }
@@ -385,21 +412,27 @@ export async function POST(request: Request) {
             operation: async (client, { signal: attemptSignal }) => {
               const stepMap = new Map<number, StreamedStepEntry>();
               let completedSteps: Array<Record<string, unknown>> | null = null;
+              let completedOutputText = "";
               let textThisAttempt = "";
               let localEmitted = false;
+              let receivedAnyEvent = false;
+              let receivedCompletedEvent = false;
 
-              const eventStream = await client.interactions.create({
-                model,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                input: conversationSteps as any,
-                system_instruction: systemInstruction,
-                tools: activeTools,
-                generation_config: {
-                  thinking_level: thinkingLevel,
+              const eventStream = await client.interactions.create(
+                {
+                  model,
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                  input: conversationSteps as any,
+                  system_instruction: systemInstruction,
+                  tools: activeTools,
+                  generation_config: {
+                    thinking_level: thinkingLevel,
+                  },
+                  stream: true,
+                  store: false,
                 },
-                stream: true,
-                store: false,
-              });
+                { signal: attemptSignal },
+              );
 
               const iterator = (
                 eventStream as unknown as AsyncIterable<unknown>
@@ -420,6 +453,9 @@ export async function POST(request: Request) {
                     break;
                   }
 
+                  if (!rawEvent || typeof rawEvent !== "object") continue;
+                  receivedAnyEvent = true;
+
                   const event = rawEvent as unknown as Record<string, unknown>;
                   const eventType = event.event_type;
 
@@ -438,6 +474,13 @@ export async function POST(request: Request) {
                       event.step && typeof event.step === "object"
                         ? { ...(event.step as Record<string, unknown>) }
                         : {};
+                    if (stepObj.error && typeof stepObj.error === "object") {
+                      const err = toUpstreamError(stepObj.error);
+                      if (localEmitted) {
+                        throw Object.assign(err, { __afterFirstToken: true });
+                      }
+                      throw err;
+                    }
                     stepMap.set(idx, {
                       index: idx,
                       step: stepObj,
@@ -515,14 +558,43 @@ export async function POST(request: Request) {
                   }
 
                   if (eventType === "interaction.completed") {
+                    receivedCompletedEvent = true;
                     const interaction =
                       event.interaction && typeof event.interaction === "object"
                         ? (event.interaction as Record<string, unknown>)
                         : null;
-                    if (interaction && Array.isArray(interaction.steps)) {
-                      completedSteps = interaction.steps as Array<
-                        Record<string, unknown>
-                      >;
+                    if (interaction) {
+                      const statusStr =
+                        typeof interaction.status === "string"
+                          ? interaction.status
+                          : "";
+                      if (
+                        statusStr === "failed" ||
+                        statusStr === "cancelled" ||
+                        statusStr === "budget_exceeded"
+                      ) {
+                        const err = toUpstreamError(
+                          interaction.error ?? {
+                            code: statusStr,
+                            message: `Interaction ended with status: ${statusStr}`,
+                          },
+                        );
+                        if (localEmitted) {
+                          throw Object.assign(err, { __afterFirstToken: true });
+                        }
+                        throw err;
+                      }
+                      if (Array.isArray(interaction.steps)) {
+                        completedSteps = interaction.steps as Array<
+                          Record<string, unknown>
+                        >;
+                      }
+                      if (
+                        typeof interaction.output_text === "string" &&
+                        interaction.output_text.trim()
+                      ) {
+                        completedOutputText = interaction.output_text.trim();
+                      }
                     }
                   }
                 }
@@ -534,8 +606,35 @@ export async function POST(request: Request) {
                 }
               }
 
+              const finalized = finalizeStreamedSteps(stepMap, completedSteps);
+              const hasFunctionCall = finalized.some(
+                (s) => s.type === "function_call",
+              );
+
+              if (
+                !attemptSignal.aborted &&
+                !clientDisconnected &&
+                !streamClosed &&
+                !localEmitted &&
+                !hasFunctionCall &&
+                !completedOutputText &&
+                (!receivedAnyEvent || !receivedCompletedEvent)
+              ) {
+                const streamErr = new Error(
+                  !receivedAnyEvent
+                    ? "Stream ended with no events received"
+                    : "Incomplete stream: ended before interaction.completed",
+                );
+                streamErr.name = "GerminiStreamError";
+                throw streamErr;
+              }
+
+              if (!localEmitted && !hasFunctionCall && completedOutputText) {
+                textThisAttempt = completedOutputText;
+              }
+
               return {
-                steps: finalizeStreamedSteps(stepMap, completedSteps),
+                steps: finalized,
                 text: textThisAttempt,
                 emittedText: localEmitted,
               };
@@ -725,13 +824,37 @@ export async function POST(request: Request) {
           return;
         }
 
+        const safeDetails = getSafeGerminiErrorDetails(error);
         const mapped = getFriendlyGeminiError(error);
-        finalStatus = mapped.category === "timeout" ? "timeout" : `error:${mapped.category}`;
+        finalStatus =
+          mapped.category === "timeout" ? "timeout" : `error:${mapped.category}`;
+
+        console.error("[BuzaidAI] chat_error", {
+          requestId,
+          model,
+          category: mapped.category,
+          httpStatus: safeDetails.httpStatus ?? mapped.status,
+          errorName: safeDetails.errorName,
+          errorCode: safeDetails.errorCode,
+          causeName: safeDetails.causeName,
+          causeCode: safeDetails.causeCode,
+          diagnosticMessage: safeDetails.redactedMessage,
+          keyId: lastKeyId,
+          switched: anySwitched,
+          streamed: streamedAnyText,
+        });
+
         safeEnqueue(
           sseEvent("error", {
             message: mapped.message,
             status: mapped.status,
-            errorKind: mapped.category === "timeout" ? "timeout" : "error",
+            category: mapped.category,
+            errorKind:
+              mapped.category === "timeout"
+                ? "timeout"
+                : mapped.category === "stream_error" || streamedAnyText
+                  ? "interrupted"
+                  : "error",
             retryable: mapped.retryable,
             partial: streamedAnyText,
             requestId,

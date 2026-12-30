@@ -109,7 +109,12 @@ function extractRawError(error: unknown): {
 }
 
 function stripGenericErrorPrefix(message: string): string {
-  return message.replace(/^(Error|AuthApiError|PostgrestError):\s*/i, "").trim();
+  return message
+    .replace(
+      /^(Error|AuthApiError|PostgrestError|ChatStreamError|GerminiPoolError|StreamError):\s*/i,
+      "",
+    )
+    .trim();
 }
 
 function isTechnicalMessage(message: string): boolean {

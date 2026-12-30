@@ -99,16 +99,23 @@ function parseSseBuffer(
 class ChatStreamError extends Error {
   errorKind: "error" | "timeout" | "interrupted";
   retryable: boolean;
+  category?: string;
+  status?: number;
+  requestId?: string;
 
   constructor(
     message: string,
     errorKind: "error" | "timeout" | "interrupted" = "error",
     retryable = true,
+    meta?: { category?: string; status?: number; requestId?: string },
   ) {
     super(message);
     this.name = "ChatStreamError";
     this.errorKind = errorKind;
     this.retryable = retryable;
+    this.category = meta?.category;
+    this.status = meta?.status;
+    this.requestId = meta?.requestId;
   }
 }
 
@@ -817,15 +824,23 @@ export default function BuzaidAiAssistant() {
             const kind =
               data.errorKind === "timeout"
                 ? "timeout"
-                : data.partial
+                : data.errorKind === "interrupted" || data.partial
                   ? "interrupted"
                   : "error";
             throw new ChatStreamError(
-              typeof data.message === "string"
-                ? data.message
+              typeof data.message === "string" && data.message.trim()
+                ? data.message.trim()
                 : "BuzAid AI couldn't complete that request right now.",
               kind,
               data.retryable !== false,
+              {
+                category:
+                  typeof data.category === "string" ? data.category : undefined,
+                status:
+                  typeof data.status === "number" ? data.status : undefined,
+                requestId:
+                  typeof data.requestId === "string" ? data.requestId : undefined,
+              },
             );
           } else if (evt.event === "done") {
             receivedDone = true;
@@ -859,16 +874,26 @@ export default function BuzaidAiAssistant() {
             error?: string;
             errorKind?: string;
             retryable?: boolean;
+            category?: string;
+            requestId?: string;
           } | null;
           const kind =
             response.status === 504 || payload?.errorKind === "timeout"
               ? "timeout"
               : "error";
           throw new ChatStreamError(
-            payload?.error ??
+            payload?.error?.trim() ||
               "BuzAid AI couldn't answer right now. Please try again in a moment.",
             kind,
             payload?.retryable !== false,
+            {
+              category: payload?.category,
+              status: response.status,
+              requestId:
+                payload?.requestId ??
+                response.headers.get("x-request-id") ??
+                undefined,
+            },
           );
         }
 
@@ -973,11 +998,24 @@ export default function BuzaidAiAssistant() {
         const errorKind: "error" | "timeout" | "interrupted" =
           error instanceof ChatStreamError ? error.errorKind : "error";
 
-        const friendly = getFriendlyErrorMessage(
-          error,
-          "BuzAid AI couldn't complete that request right now. Please try again.",
-          "BuzaidAiChat",
-        );
+        let friendly: string;
+        if (error instanceof ChatStreamError) {
+          console.warn("[BuzaidAiChat] stream_error", {
+            category: error.category ?? error.errorKind,
+            status: error.status ?? null,
+            requestId: error.requestId ?? null,
+            message: error.message,
+          });
+          friendly =
+            error.message.trim() ||
+            "BuzAid AI couldn't complete that request right now. Please try again.";
+        } else {
+          friendly = getFriendlyErrorMessage(
+            error,
+            "BuzAid AI couldn't complete that request right now. Please try again.",
+            "BuzaidAiChat",
+          );
+        }
 
         const partialText = finalText.trim();
         if (partialText) {

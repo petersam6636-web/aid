@@ -39,9 +39,12 @@ export type GerminiErrorCategory =
   | "quota"
   | "auth_key"
   | "provider_transient"
+  | "network"
   | "timeout"
+  | "stream_error"
   | "invalid_request"
   | "not_configured"
+  | "app_error"
   | "unknown";
 
 export type GerminiKeyStatus = "healthy" | "cooldown" | "recovering" | "missing";
@@ -74,6 +77,20 @@ export type GerminiAttemptEvent = {
   category?: GerminiErrorCategory;
   latencyMs?: number;
   cooldownMs?: number;
+  httpStatus?: number | null;
+  errorName?: string;
+  errorCode?: string | null;
+  diagnosticMessage?: string;
+};
+
+export type SafeProviderErrorDetails = {
+  errorName: string;
+  httpStatus: number | null;
+  errorCode: string | null;
+  causeName: string | null;
+  causeCode: string | null;
+  redactedMessage: string;
+  combinedUpper: string;
 };
 
 export type GerminiKeyHealthSnapshot = {
@@ -246,19 +263,176 @@ function parseRetryAfterMs(error: unknown, nowMs: number): number | null {
   return null;
 }
 
-function readErrorStatusCode(error: unknown): number | null {
-  if (typeof error !== "object" || error === null) return null;
-  const record = error as Record<string, unknown>;
-  const status =
-    record.status ??
-    record.statusCode ??
-    (record.response as Record<string, unknown> | undefined)?.status;
-  return typeof status === "number" && Number.isFinite(status) ? status : null;
+function redactSensitiveText(
+  raw: string,
+  extraSecrets: readonly string[] = [],
+): string {
+  let out = raw;
+  for (const secret of extraSecrets) {
+    if (secret && secret.length >= 6) {
+      out = out.split(secret).join("[REDACTED_KEY]");
+    }
+  }
+  out = out
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, "[REDACTED_KEY]")
+    .replace(/Bearer\s+[A-Za-z0-9._\-~+/=]+/gi, "Bearer [REDACTED]")
+    .replace(/x-goog-api-key["']?\s*[:=]\s*["']?[^\s"',}]+/gi, "x-goog-api-key=[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return out.length > 260 ? `${out.slice(0, 257)}...` : out;
+}
+
+function tryParseErrorBodyJson(body: unknown): {
+  status: number | null;
+  code: string | null;
+  message: string | null;
+} {
+  if (typeof body !== "string" || !body.trim().startsWith("{")) {
+    return { status: null, code: null, message: null };
+  }
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const inner =
+      parsed.error && typeof parsed.error === "object"
+        ? (parsed.error as Record<string, unknown>)
+        : parsed;
+    const numStatus =
+      typeof inner.code === "number" && Number.isFinite(inner.code)
+        ? inner.code
+        : typeof inner.status === "number" && Number.isFinite(inner.status)
+          ? inner.status
+          : null;
+    const strCode =
+      typeof inner.status === "string" && inner.status.trim()
+        ? inner.status.trim()
+        : typeof inner.code === "string" && inner.code.trim()
+          ? inner.code.trim()
+          : null;
+    const strMessage =
+      typeof inner.message === "string" && inner.message.trim()
+        ? inner.message.trim()
+        : null;
+    return { status: numStatus, code: strCode, message: strMessage };
+  } catch {
+    return { status: null, code: null, message: null };
+  }
+}
+
+export function extractSafeProviderErrorDetails(
+  error: unknown,
+  extraSecrets: readonly string[] = [],
+): SafeProviderErrorDetails {
+  const names: string[] = [];
+  const codes: string[] = [];
+  const messages: string[] = [];
+  let httpStatus: number | null = null;
+  let primaryName = "UnknownError";
+  let primaryCode: string | null = null;
+  let causeName: string | null = null;
+  let causeCode: string | null = null;
+
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== null && current !== undefined; depth += 1) {
+    if (typeof current === "string") {
+      if (current.trim()) messages.push(current.trim());
+      break;
+    }
+    if (typeof current !== "object") break;
+
+    const record = current as Record<string, unknown>;
+    const name =
+      typeof record.name === "string" && record.name.trim()
+        ? record.name.trim()
+        : current instanceof Error
+          ? current.constructor?.name || "Error"
+          : "";
+    if (name) {
+      names.push(name);
+      if (depth === 0) primaryName = name;
+      else if (!causeName) causeName = name;
+    }
+
+    const statusCandidate =
+      record.status ??
+      record.statusCode ??
+      (record.response as Record<string, unknown> | undefined)?.status;
+    if (
+      httpStatus === null &&
+      typeof statusCandidate === "number" &&
+      Number.isFinite(statusCandidate) &&
+      statusCandidate >= 100 &&
+      statusCandidate <= 599
+    ) {
+      httpStatus = statusCandidate;
+    }
+
+    if (typeof record.code === "number" && Number.isFinite(record.code)) {
+      if (httpStatus === null && record.code >= 100 && record.code <= 599) {
+        httpStatus = record.code;
+      }
+      const codeStr = String(record.code);
+      codes.push(codeStr);
+      if (depth === 0 && !primaryCode) primaryCode = codeStr;
+      else if (depth > 0 && !causeCode) causeCode = codeStr;
+    } else if (typeof record.code === "string" && record.code.trim()) {
+      const codeStr = record.code.trim();
+      codes.push(codeStr);
+      if (depth === 0 && !primaryCode) primaryCode = codeStr;
+      else if (depth > 0 && !causeCode) causeCode = codeStr;
+    }
+
+    if (typeof record.providerStatus === "string" && record.providerStatus.trim()) {
+      const ps = record.providerStatus.trim();
+      codes.push(ps);
+      if (depth === 0 && !primaryCode) primaryCode = ps;
+    }
+
+    if (typeof record.message === "string" && record.message.trim()) {
+      messages.push(record.message.trim());
+    }
+
+    const bodyInfo = tryParseErrorBodyJson(record.body);
+    if (httpStatus === null && bodyInfo.status !== null) {
+      httpStatus = bodyInfo.status;
+    }
+    if (bodyInfo.code) {
+      codes.push(bodyInfo.code);
+      if (depth === 0 && !primaryCode) primaryCode = bodyInfo.code;
+    }
+    if (bodyInfo.message) {
+      messages.push(bodyInfo.message);
+    }
+
+    current = record.cause;
+  }
+
+  const redactedMessage = redactSensitiveText(
+    messages.find((m) => m.length > 0) ?? "",
+    extraSecrets,
+  );
+  const combinedUpper = [
+    ...names,
+    ...codes,
+    ...messages.map((m) => redactSensitiveText(m, extraSecrets)),
+  ]
+    .join(" ")
+    .toUpperCase();
+
+  return {
+    errorName: primaryName,
+    httpStatus,
+    errorCode: primaryCode,
+    causeName,
+    causeCode,
+    redactedMessage,
+    combinedUpper,
+  };
 }
 
 export function classifyGerminiError(
   error: unknown,
   nowMs = Date.now(),
+  extraSecrets: readonly string[] = [],
 ): ClassifiedGerminiError {
   if (error instanceof GerminiPoolError) {
     return {
@@ -271,38 +445,12 @@ export function classifyGerminiError(
   }
 
   const retryAfterMs = parseRetryAfterMs(error, nowMs);
-  const status = readErrorStatusCode(error);
-  const rawMessage =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
-  const upper = rawMessage.toUpperCase();
+  const details = extractSafeProviderErrorDetails(error, extraSecrets);
+  const status = details.httpStatus;
+  const upper = details.combinedUpper;
+  const errorName = details.errorName;
 
-  // Never rotate keys for client/request/schema/model bugs affecting all keys equally.
-  if (
-    status === 400 ||
-    status === 404 ||
-    upper.includes("INVALID_ARGUMENT") ||
-    upper.includes("MALFORMED_FUNCTION") ||
-    upper.includes("FUNCTION_DECLARATION") ||
-    upper.includes("UNSUPPORTED MODEL") ||
-    upper.includes("MODEL NOT FOUND") ||
-    upper.includes("RESPONSE_SCHEMA") ||
-    upper.includes("INVALID JSON RESPONSE") ||
-    upper.includes("INVALID RESPONSE STRUCTURE")
-  ) {
-    return {
-      category: "invalid_request",
-      shouldRotateKey: false,
-      cooldownMs: 0,
-      httpStatus: 400,
-      userMessage:
-        "BuzAid AI could not process this request format right now. Please try rephrasing.",
-    };
-  }
-
+  // Missing server env configuration -> never rotate
   if (
     upper.includes("NOT CONFIGURED") ||
     upper.includes("NO GERMINI") ||
@@ -331,15 +479,18 @@ export function classifyGerminiError(
       cooldownMs: retryAfterMs ?? 5 * 60_000,
       httpStatus: 429,
       userMessage:
-        "BuzAid AI reached its usage limit right now. Please try again in a moment.",
+        "BuzAid AI reached its API quota limit right now. Please try again in a moment.",
     };
   }
 
   // Rate limiting -> rotate immediately and respect Retry-After
   if (
     status === 429 ||
+    errorName === "RateLimitError" ||
     upper.includes("RESOURCE_EXHAUSTED") ||
+    upper.includes("RATE_LIMIT") ||
     upper.includes("RATE LIMIT") ||
+    upper.includes("TOO_MANY_REQUESTS") ||
     upper.includes("TOO MANY REQUESTS")
   ) {
     return {
@@ -348,17 +499,25 @@ export function classifyGerminiError(
       cooldownMs: retryAfterMs ?? 60_000,
       httpStatus: 429,
       userMessage:
-        "BuzAid AI reached its usage limit right now. Please try again in a moment.",
+        "BuzAid AI hit its rate limit right now. Please wait a moment and try again.",
     };
   }
 
-  // Key-specific authentication failure -> rotate in case backup key is valid
+  // Key-specific authentication / permission failure -> rotate in case backup key is valid
   if (
     status === 401 ||
     status === 403 ||
+    errorName === "AuthenticationError" ||
+    errorName === "PermissionDeniedError" ||
+    upper.includes("UNAUTHENTICATED") ||
     upper.includes("API_KEY_INVALID") ||
     upper.includes("API KEY NOT VALID") ||
-    upper.includes("PERMISSION_DENIED")
+    upper.includes("API KEY EXPIRED") ||
+    upper.includes("API_KEY_EXPIRED") ||
+    upper.includes("INVALID AUTHENTICATION") ||
+    upper.includes("PERMISSION_DENIED") ||
+    upper.includes("PERMISSION DENIED") ||
+    upper.includes("ACCESS_DENIED")
   ) {
     return {
       category: "auth_key",
@@ -366,16 +525,61 @@ export function classifyGerminiError(
       cooldownMs: 10 * 60_000,
       httpStatus: 503,
       userMessage:
-        "BuzAid AI could not authenticate with the server keys. Check your GERMINI_API_KEY settings.",
+        "BuzAid AI could not authenticate with the server API keys. Check your GERMINI_API_KEY configuration.",
+    };
+  }
+
+  // Never rotate keys for client/request/schema/model bugs affecting all keys equally.
+  if (
+    status === 400 ||
+    status === 404 ||
+    status === 422 ||
+    errorName === "BadRequestError" ||
+    errorName === "NotFoundError" ||
+    errorName === "UnprocessableEntityError" ||
+    errorName === "InvalidRequestError" ||
+    upper.includes("INVALID_ARGUMENT") ||
+    upper.includes("INVALID ARGUMENT") ||
+    upper.includes("INVALID_REQUEST") ||
+    upper.includes("BAD_REQUEST") ||
+    upper.includes("FAILED_PRECONDITION") ||
+    upper.includes("MALFORMED_FUNCTION") ||
+    upper.includes("FUNCTION_DECLARATION") ||
+    upper.includes("UNSUPPORTED MODEL") ||
+    upper.includes("MODEL NOT FOUND") ||
+    upper.includes("NOT_FOUND") ||
+    upper.includes("RESPONSE_SCHEMA") ||
+    upper.includes("INVALID JSON RESPONSE") ||
+    upper.includes("INVALID RESPONSE STRUCTURE")
+  ) {
+    const isModelError =
+      status === 404 ||
+      errorName === "NotFoundError" ||
+      upper.includes("MODEL NOT FOUND") ||
+      upper.includes("UNSUPPORTED MODEL");
+    return {
+      category: "invalid_request",
+      shouldRotateKey: false,
+      cooldownMs: 0,
+      httpStatus: status === 404 ? 404 : 400,
+      userMessage: isModelError
+        ? "The selected AI model is currently unavailable or not supported by the provider. Try switching models in AI Settings."
+        : "BuzAid AI rejected this request format. Please try again or switch models in AI Settings.",
     };
   }
 
   // Request timeout -> short cooldown, try backup key immediately
   if (
+    status === 408 ||
+    status === 504 ||
+    errorName === "APIConnectionTimeoutError" ||
+    errorName === "ContinuationTimeoutError" ||
+    errorName === "RequestTimeoutError" ||
     upper.includes("TIMEOUT") ||
     upper.includes("TIMED OUT") ||
     upper.includes("ABORT") ||
-    upper.includes("ETIMEDOUT")
+    upper.includes("ETIMEDOUT") ||
+    upper.includes("DEADLINE_EXCEEDED")
   ) {
     return {
       category: "timeout",
@@ -387,17 +591,59 @@ export function classifyGerminiError(
     };
   }
 
+  // Stream interruption / incomplete / continuation error
+  if (
+    errorName === "ContinuationInterruptedError" ||
+    errorName === "GerminiStreamError" ||
+    upper.includes("CONTINUATION_INTERRUPTED") ||
+    upper.includes("STREAM ENDED") ||
+    upper.includes("STREAM_ERROR") ||
+    upper.includes("INCOMPLETE STREAM")
+  ) {
+    return {
+      category: "stream_error",
+      shouldRotateKey: true,
+      cooldownMs: 10_000,
+      httpStatus: 502,
+      userMessage:
+        "The AI response stream was interrupted before finishing. Please tap Retry to try again.",
+    };
+  }
+
+  // Network / transport errors (including @google/genai APIConnectionError wrapping fetch failed)
+  if (
+    errorName === "APIConnectionError" ||
+    errorName === "ConnectionError" ||
+    upper.includes("ECONNRESET") ||
+    upper.includes("ECONNREFUSED") ||
+    upper.includes("ENOTFOUND") ||
+    upper.includes("EAI_AGAIN") ||
+    upper.includes("UND_ERR_") ||
+    upper.includes("FETCH FAILED") ||
+    upper.includes("UNABLE TO MAKE REQUEST") ||
+    upper.includes("SOCKET HANG UP") ||
+    upper.includes("NETWORK ERROR") ||
+    upper.includes("TERMINATED")
+  ) {
+    return {
+      category: "network",
+      shouldRotateKey: true,
+      cooldownMs: 15_000,
+      httpStatus: 503,
+      userMessage:
+        "Could not reach the AI provider due to a network interruption. Please tap Retry in a moment.",
+    };
+  }
+
   // Temporary provider / server errors -> short cooldown and bounded failover
   if (
     status === 500 ||
     status === 502 ||
     status === 503 ||
-    status === 504 ||
+    errorName === "InternalServerError" ||
     upper.includes("UNAVAILABLE") ||
     upper.includes("OVERLOADED") ||
-    upper.includes("INTERNAL") ||
-    upper.includes("ECONNRESET") ||
-    upper.includes("FETCH FAILED")
+    upper.includes("INTERNAL")
   ) {
     return {
       category: "provider_transient",
@@ -405,7 +651,25 @@ export function classifyGerminiError(
       cooldownMs: retryAfterMs ?? 20_000,
       httpStatus: 503,
       userMessage:
-        "BuzAid AI is temporarily busy right now. Please try again shortly.",
+        "BuzAid AI's provider is temporarily busy right now. Please try again shortly.",
+    };
+  }
+
+  // Local JS / application bugs — do NOT waste backup keys rotating
+  if (
+    errorName === "TypeError" ||
+    errorName === "ReferenceError" ||
+    errorName === "SyntaxError" ||
+    errorName === "RangeError" ||
+    errorName === "URIError"
+  ) {
+    return {
+      category: "app_error",
+      shouldRotateKey: false,
+      cooldownMs: 0,
+      httpStatus: 500,
+      userMessage:
+        "An unexpected server error occurred while handling your AI request. Please try again.",
     };
   }
 
@@ -1391,7 +1655,11 @@ export class GerminiKeyManager {
           );
         }
 
-        const classified = classifyGerminiError(error, nowMs);
+        const slotSecrets = this.slots
+          .map((s) => s.apiKey)
+          .filter((k): k is string => Boolean(k));
+        const errorDetails = extractSafeProviderErrorDetails(error, slotSecrets);
+        const classified = classifyGerminiError(error, nowMs, slotSecrets);
         lastClassified = classified;
 
         slot.lastFailureAt = nowMs;
@@ -1422,6 +1690,13 @@ export class GerminiKeyManager {
           this.scheduleSharedPersist(true);
         }
 
+        const diagnosticEventFields = {
+          httpStatus: errorDetails.httpStatus,
+          errorName: errorDetails.errorName,
+          errorCode: errorDetails.errorCode,
+          diagnosticMessage: errorDetails.redactedMessage,
+        };
+
         if (
           allowFailover &&
           hasBudgetLeft &&
@@ -1437,6 +1712,7 @@ export class GerminiKeyManager {
             category: classified.category,
             latencyMs,
             cooldownMs: classified.cooldownMs,
+            ...diagnosticEventFields,
           });
           continue;
         }
@@ -1447,6 +1723,7 @@ export class GerminiKeyManager {
           outcome: classified.category === "timeout" ? "timeout" : "failure",
           category: classified.category,
           latencyMs,
+          ...diagnosticEventFields,
         });
 
         // Non-rotatable error, exhausted budget, or streaming already emitted tokens to the client

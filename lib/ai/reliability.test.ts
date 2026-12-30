@@ -6,6 +6,7 @@ import {
   GerminiKeyManager,
   GerminiPoolError,
   classifyGerminiError,
+  extractSafeProviderErrorDetails,
 } from "./germini-manager";
 
 function makeManager(
@@ -480,4 +481,165 @@ test("Hot-path calls do not rescan environment variables on every request", asyn
   assert.equal(envReads, readsAfterBoot); // ZERO env rescans on hot path!
   manager.dispose();
 });
+
+test("extractSafeProviderErrorDetails unwraps cause, parses JSON body, preserves string code, and redacts secrets", () => {
+  const secretSlot = "super-secret-slot-value-123";
+  const fakeGoogleKey = "AIzaSyFakeKeyForTesting1234567890";
+  const cause = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), {
+    name: "Error",
+    code: "ECONNREFUSED",
+  });
+  const err = Object.assign(
+    new Error(`Request failed with ${secretSlot} and ${fakeGoogleKey} Bearer abc.def.ghi`),
+    {
+      name: "BadRequestError",
+      code: "unauthenticated",
+      body: JSON.stringify({
+        error: {
+          code: 401,
+          status: "UNAUTHENTICATED",
+          message: `API key ${fakeGoogleKey} rejected with x-goog-api-key: ${secretSlot}`,
+        },
+      }),
+      cause,
+    },
+  );
+
+  const details = extractSafeProviderErrorDetails(err, [secretSlot]);
+  assert.equal(details.errorName, "BadRequestError");
+  assert.equal(details.httpStatus, 401);
+  assert.equal(details.errorCode, "unauthenticated");
+  assert.equal(details.causeName, "Error");
+  assert.equal(details.causeCode, "ECONNREFUSED");
+  assert.equal(details.redactedMessage.includes(secretSlot), false);
+  assert.equal(details.redactedMessage.includes(fakeGoogleKey), false);
+  assert.equal(details.redactedMessage.includes("abc.def.ghi"), false);
+  assert.equal(details.combinedUpper.includes(secretSlot.toUpperCase()), false);
+  assert.equal(details.combinedUpper.includes(fakeGoogleKey.toUpperCase()), false);
+  assert.ok(details.redactedMessage.includes("[REDACTED_KEY]"));
+  assert.ok(details.redactedMessage.includes("Bearer [REDACTED]"));
+});
+
+test("classifyGerminiError distinguishes quota, rate_limit, auth_key, invalid_request, network, timeout, stream_error, and app_error", () => {
+  // quota
+  const quotaErr = Object.assign(new Error("Quota exceeded for metric"), { status: 429 });
+  assert.equal(classifyGerminiError(quotaErr).category, "quota");
+
+  // rate_limit
+  const rateErr = Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
+  assert.equal(classifyGerminiError(rateErr).category, "rate_limit");
+
+  // auth_key (string code UNAUTHENTICATED + API key expired)
+  const unauthErr = Object.assign(new Error("Provider rejected request"), {
+    code: "unauthenticated",
+  });
+  assert.equal(classifyGerminiError(unauthErr).category, "auth_key");
+  const expiredErr = new Error("API key expired. Please renew the API key.");
+  assert.equal(classifyGerminiError(expiredErr).category, "auth_key");
+
+  // invalid_request (404 model unavailable, no key rotation)
+  const modelErr = Object.assign(new Error("models/foo is not found"), {
+    name: "NotFoundError",
+    status: 404,
+  });
+  const classifiedModel = classifyGerminiError(modelErr);
+  assert.equal(classifiedModel.category, "invalid_request");
+  assert.equal(classifiedModel.shouldRotateKey, false);
+  assert.equal(classifiedModel.httpStatus, 404);
+  assert.match(classifiedModel.userMessage, /model/i);
+
+  // network (APIConnectionError wrapping ConnectionError / ECONNREFUSED)
+  const netErr = Object.assign(new Error("Unable to make request"), {
+    name: "APIConnectionError",
+    cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+  });
+  assert.equal(classifyGerminiError(netErr).category, "network");
+
+  // timeout (DEADLINE_EXCEEDED)
+  const timeoutErr = Object.assign(new Error("Request deadline"), {
+    code: "DEADLINE_EXCEEDED",
+  });
+  assert.equal(classifyGerminiError(timeoutErr).category, "timeout");
+
+  // stream_error (GerminiStreamError / ContinuationInterruptedError)
+  const streamErr = Object.assign(new Error("Stream ended before completion"), {
+    name: "GerminiStreamError",
+  });
+  assert.equal(classifyGerminiError(streamErr).category, "stream_error");
+  const contErr = Object.assign(new Error("interrupted"), {
+    name: "ContinuationInterruptedError",
+  });
+  assert.equal(classifyGerminiError(contErr).category, "stream_error");
+
+  // app_error (TypeError must NOT rotate keys)
+  const appErr = new TypeError("Cannot read properties of undefined (reading 'text')");
+  const classifiedApp = classifyGerminiError(appErr);
+  assert.equal(classifiedApp.category, "app_error");
+  assert.equal(classifiedApp.shouldRotateKey, false);
+});
+
+test("runWithFailover emits safe diagnostic fields onAttemptEvent and does not rotate on app_error", async () => {
+  const secret1 = "secret-key-alpha-987654";
+  const secret2 = "secret-key-beta-123456";
+  const events: Array<{
+    keyId: string;
+    outcome: string;
+    category?: string;
+    httpStatus?: number | null;
+    errorName?: string;
+    errorCode?: string | null;
+    diagnosticMessage?: string;
+  }> = [];
+
+  const manager = makeManager({
+    GERMINI_API_KEY: secret1,
+    GERMINI_API_KEY2: secret2,
+  });
+
+  // First test: failover emits redacted diagnostic details
+  const { value, meta } = await manager.runWithFailover({
+    feature: "business_chat",
+    onAttemptEvent: (evt) => events.push(evt),
+    operation: async (client) => {
+      if (getMockKey(client) === secret1) {
+        throw Object.assign(new Error(`Rejected token ${secret1}`), {
+          name: "AuthenticationError",
+          status: 401,
+          code: "unauthenticated",
+        });
+      }
+      return "recovered";
+    },
+  });
+
+  assert.equal(value, "recovered");
+  assert.equal(meta.keyId, "KEY 2");
+  const failEvt = events.find((e) => e.keyId === "KEY 1" && e.outcome === "failover");
+  assert.ok(failEvt);
+  assert.equal(failEvt.category, "auth_key");
+  assert.equal(failEvt.httpStatus, 401);
+  assert.equal(failEvt.errorName, "AuthenticationError");
+  assert.equal(failEvt.errorCode, "unauthenticated");
+  assert.equal(failEvt.diagnosticMessage?.includes(secret1), false);
+  assert.ok(failEvt.diagnosticMessage?.includes("[REDACTED_KEY]"));
+
+  // Second test: app_error stops after 1 attempt without rotating keys
+  let appAttempts = 0;
+  await assert.rejects(
+    async () => {
+      await manager.runWithFailover({
+        feature: "business_chat",
+        operation: async () => {
+          appAttempts += 1;
+          throw new TypeError("local bug reading response chunk");
+        },
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError && err.category === "app_error" && err.attempts === 1,
+  );
+  assert.equal(appAttempts, 1);
+  manager.dispose();
+});
+
 

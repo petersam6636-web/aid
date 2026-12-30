@@ -5,12 +5,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ProjectRow } from "@/types";
 import {
   classifyGerminiError,
+  extractSafeProviderErrorDetails,
   getGerminiManager,
   GerminiPoolError,
   type GerminiAttemptEvent,
   type GerminiErrorCategory,
   type GerminiFeature,
   type GerminiFailoverMeta,
+  type SafeProviderErrorDetails,
 } from "@/lib/ai/germini-manager";
 
 export type MessagePriority = "high" | "normal" | "low";
@@ -64,6 +66,10 @@ export function normalizePriority(value: unknown): MessagePriority {
   return "normal";
 }
 
+export function getSafeGerminiErrorDetails(error: unknown): SafeProviderErrorDetails {
+  return extractSafeProviderErrorDetails(error);
+}
+
 export function mapGeminiError(error: unknown): {
   status: number;
   message: string;
@@ -77,7 +83,8 @@ export function mapGeminiError(error: unknown): {
       category: error.category,
       retryable:
         error.category !== "invalid_request" &&
-        error.category !== "not_configured",
+        error.category !== "not_configured" &&
+        error.category !== "app_error",
     };
   }
   const classified = classifyGerminiError(error);
@@ -87,7 +94,8 @@ export function mapGeminiError(error: unknown): {
     category: classified.category,
     retryable:
       classified.category !== "invalid_request" &&
-      classified.category !== "not_configured",
+      classified.category !== "not_configured" &&
+      classified.category !== "app_error",
   };
 }
 
