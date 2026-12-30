@@ -26,7 +26,14 @@ import {
   getBuzaidTools,
 } from "@/lib/ai/tools";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
-import { extractConversationContext } from "@/lib/ai/schema-map";
+import {
+  extractConversationContext,
+  isComplexAnalyticalQuestion,
+} from "@/lib/ai/schema-map";
+import {
+  InteractionsStreamAccumulator,
+  type InteractionStreamEvent,
+} from "@/lib/ai/stream-parser";
 import {
   compactConversationHistory,
   sanitizeUserText,
@@ -42,45 +49,10 @@ import {
 
 const MAX_TOOL_ROUNDS = 6;
 const ROUND_TIMEOUT_MS = 28_000;
+const TOOL_TIMEOUT_MS = 12_000;
 const REQUEST_DEADLINE_MS = 55_000;
 const HEARTBEAT_INTERVAL_MS = 8_000;
 const TEXT_ENCODER = new TextEncoder();
-
-type StreamStepLike = {
-  type?: string;
-  id?: string;
-  name?: string;
-  arguments?: unknown;
-  signature?: string;
-  content?: Array<{ type?: string; text?: string }>;
-  error?: unknown;
-};
-
-type FunctionCallStep = {
-  id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-  signature?: string;
-};
-
-type InteractionStreamEvent = {
-  event_type?: string;
-  delta?: {
-    type?: string;
-    text?: string;
-    id?: string;
-    name?: string;
-    arguments?: unknown;
-  };
-  step?: StreamStepLike;
-  interaction?: {
-    id?: string;
-    status?: string;
-    error?: unknown;
-    steps?: StreamStepLike[];
-  };
-  error?: unknown;
-};
 
 function createRequestId(): string {
   try {
@@ -106,43 +78,23 @@ function isSimpleGreetingOrAck(message: string): boolean {
   );
 }
 
-function isComplexAnalyticalQuestion(message: string): boolean {
-  const lower = message.toLowerCase();
-  return /\b(compar|analy|trend|forecast|profit|margin|why|diagnos|recommend|strateg|summary|summarise|summarize|report|breakdown|last month|this month|quarter|year|debt.*payment|worst|best|top|busiest)\b/.test(
-    lower,
-  );
-}
-
 function resolveThinkingLevel(
   model: AllowedAiModel,
   message: string,
+  round: number,
 ): "minimal" | "low" | "medium" {
   if (model === "gemini-3.5-flash-lite") {
     return "minimal";
   }
+  const complex = isComplexAnalyticalQuestion(message);
   if (model === "gemini-4-hydrogen") {
-    return isComplexAnalyticalQuestion(message) ? "medium" : "low";
+    if (round > 0 && !complex) return "low";
+    return complex ? "medium" : "low";
   }
-  // gemini-helium
+  // gemini-helium: use minimal for greetings, simple direct lookups, and non-complex tool formatting rounds
   if (isSimpleGreetingOrAck(message)) return "minimal";
-  return isComplexAnalyticalQuestion(message) ? "medium" : "low";
-}
-
-function parseArgumentsObject(raw: unknown): Record<string, unknown> {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
-  }
-  if (typeof raw === "string" && raw.trim()) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      return {};
-    }
-  }
-  return {};
+  if (round > 0) return complex ? "low" : "minimal";
+  return complex ? "medium" : "low";
 }
 
 function toUpstreamError(rawError: unknown, fallbackMessage: string): Error {
@@ -217,43 +169,6 @@ function buildInitialInputSteps(
     content: [{ type: "text", text: currentMessage }],
   });
   return steps;
-}
-
-function collectFunctionCallStep(
-  target: Map<string, FunctionCallStep>,
-  step: StreamStepLike,
-): void {
-  if (step.type !== "function_call") return;
-  const name = typeof step.name === "string" ? step.name.trim() : "";
-  if (!name) return;
-  const id =
-    typeof step.id === "string" && step.id.trim()
-      ? step.id.trim()
-      : `call_${target.size + 1}_${name}`;
-  const existing = target.get(id);
-  const parsedArgs = parseArgumentsObject(step.arguments);
-  target.set(id, {
-    id,
-    name,
-    arguments:
-      Object.keys(parsedArgs).length > 0 ? parsedArgs : (existing?.arguments ?? {}),
-    ...(typeof step.signature === "string" && step.signature
-      ? { signature: step.signature }
-      : existing?.signature
-        ? { signature: existing.signature }
-        : {}),
-  });
-}
-
-function extractTextFromModelOutputStep(step: StreamStepLike): string {
-  if (step.type !== "model_output" || !Array.isArray(step.content)) return "";
-  let text = "";
-  for (const part of step.content) {
-    if (part?.type === "text" && typeof part.text === "string") {
-      text += part.text;
-    }
-  }
-  return text;
 }
 
 export async function POST(request: Request) {
@@ -334,7 +249,6 @@ export async function POST(request: Request) {
   const responseStyle: AiResponseStyle = isAiResponseStyle(record.responseStyle)
     ? record.responseStyle
     : "balanced";
-  const thinkingLevel = resolveThinkingLevel(model, message);
 
   const settingsStart = Date.now();
   const serverMonitoring = await getServerCustomerMessageMonitoring(auth.context);
@@ -356,6 +270,7 @@ export async function POST(request: Request) {
     conversationContext,
     earlierSummary,
     customerMessageMonitoring,
+    now: new Date(),
   });
 
   // Stateless multi-turn input steps (compatible with store: false)
@@ -426,6 +341,7 @@ export async function POST(request: Request) {
 
           let emittedTextThisRound = false;
           let streamedRoundText = false;
+          const thinkingLevel = resolveThinkingLevel(model, message, round);
 
           const { value: roundResult, meta } = await runWithChatGerminiFailover({
             feature: "business_chat",
@@ -462,10 +378,7 @@ export async function POST(request: Request) {
               }
             },
             operation: async (client: GoogleGenAI, { signal: attemptSignal }) => {
-              const callMap = new Map<string, FunctionCallStep>();
-              let sawCompletedEvent = false;
-              let roundText = "";
-              let fallbackOutputText = "";
+              const accumulator = new InteractionsStreamAccumulator();
 
               const emitDelta = (deltaText: string) => {
                 if (clientDisconnected || streamClosed || !deltaText) return;
@@ -482,7 +395,6 @@ export async function POST(request: Request) {
                 emittedTextThisRound = true;
                 streamedRoundText = true;
                 streamedAnyText = true;
-                roundText += deltaText;
                 accumulatedText += chunk;
                 safeEnqueue(sseEvent("delta", { text: chunk }));
               };
@@ -505,73 +417,15 @@ export async function POST(request: Request) {
 
                 for await (const rawEvent of interactionStream as AsyncIterable<InteractionStreamEvent>) {
                   if (clientDisconnected || attemptSignal.aborted) break;
-                  if (!rawEvent || typeof rawEvent !== "object") continue;
-
-                  const eventType = rawEvent.event_type;
-
-                  if (eventType === "error" || rawEvent.error) {
-                    throw toUpstreamError(
-                      rawEvent.error,
-                      "Gemini reported an error during the response stream.",
-                    );
-                  }
-
-                  if (eventType === "step.delta") {
-                    const delta = rawEvent.delta;
-                    if (delta?.type === "text" && typeof delta.text === "string") {
-                      emitDelta(delta.text);
-                    }
-                    continue;
-                  }
-
-                  if (eventType === "step.stop" && rawEvent.step) {
-                    if (rawEvent.step.error) {
-                      throw toUpstreamError(
-                        rawEvent.step.error,
-                        "A step in the Gemini response failed.",
-                      );
-                    }
-                    if (rawEvent.step.type === "function_call") {
-                      collectFunctionCallStep(callMap, rawEvent.step);
-                    }
-                    continue;
-                  }
-
-                  if (eventType === "interaction.completed" && rawEvent.interaction) {
-                    sawCompletedEvent = true;
-                    const interaction = rawEvent.interaction;
-                    const status =
-                      typeof interaction.status === "string"
-                        ? interaction.status.toLowerCase()
-                        : "";
-
-                    if (interaction.error) {
-                      throw toUpstreamError(
-                        interaction.error,
-                        "Gemini interaction failed before completing.",
-                      );
-                    }
-                    if (status === "failed" || status === "cancelled" || status === "incomplete") {
-                      throw createStreamError(
+                  const deltaText = accumulator.consume(rawEvent, {
+                    onError: toUpstreamError,
+                    onBadStatus: (status) =>
+                      createStreamError(
                         `Stream ended with interaction status: ${status}`,
-                      );
-                    }
-
-                    if (Array.isArray(interaction.steps)) {
-                      for (const step of interaction.steps) {
-                        if (step.error) {
-                          throw toUpstreamError(
-                            step.error,
-                            "A step in the Gemini interaction failed.",
-                          );
-                        }
-                        if (step.type === "function_call") {
-                          collectFunctionCallStep(callMap, step);
-                        } else if (step.type === "model_output") {
-                          fallbackOutputText += extractTextFromModelOutputStep(step);
-                        }
-                      }
-                    }
+                      ),
+                  });
+                  if (deltaText) {
+                    emitDelta(deltaText);
                   }
                 }
               } catch (err) {
@@ -581,22 +435,34 @@ export async function POST(request: Request) {
                 throw err;
               }
 
+              const finalized = accumulator.finalize();
+
               // Some proxies may deliver complete model_output text only on interaction.completed
-              if (!roundText && fallbackOutputText.trim()) {
-                emitDelta(fallbackOutputText);
+              if (!finalized.roundText && finalized.fallbackOutputText.trim()) {
+                emitDelta(finalized.fallbackOutputText);
               }
 
-              const toolCalls = Array.from(callMap.values());
-              if (!clientDisconnected && !sawCompletedEvent && !roundText && toolCalls.length === 0) {
+              if (finalized.malformedToolArgsCount > 0) {
+                console.warn("[BuzaidAI] malformed_tool_args", {
+                  requestId,
+                  round: round + 1,
+                  count: finalized.malformedToolArgsCount,
+                });
+              }
+
+              if (
+                !clientDisconnected &&
+                !finalized.sawCompletedEvent &&
+                !finalized.roundText &&
+                !finalized.fallbackOutputText.trim() &&
+                finalized.toolCalls.length === 0
+              ) {
                 throw createStreamError(
                   "Incomplete stream: Gemini stream ended before sending output or completion event.",
                 );
               }
 
-              return {
-                roundText,
-                toolCalls,
-              };
+              return finalized;
             },
           });
 
@@ -620,6 +486,11 @@ export async function POST(request: Request) {
             break;
           }
 
+          // Preserve thought steps (with signatures) BEFORE function_call steps, per v3 schema
+          for (const thought of roundResult.thoughtSteps) {
+            inputSteps.push(thought);
+          }
+
           if (roundResult.roundText.trim()) {
             inputSteps.push({
               type: "model_output",
@@ -633,7 +504,6 @@ export async function POST(request: Request) {
               id: call.id,
               name: call.name,
               arguments: call.arguments,
-              ...(call.signature ? { signature: call.signature } : {}),
             });
           }
 
@@ -660,6 +530,7 @@ export async function POST(request: Request) {
                 requestCache,
                 {
                   customerMessageMonitoring,
+                  timeoutMs: TOOL_TIMEOUT_MS,
                   signal: requestController.signal,
                   requestId,
                 },

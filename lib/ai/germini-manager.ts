@@ -665,7 +665,7 @@ export function classifyGerminiError(
     errorName === "RequestTimeoutError" ||
     upper.includes("TIMEOUT") ||
     upper.includes("TIMED OUT") ||
-    upper.includes("ABORT") ||
+    (upper.includes("ABORT") && !upper.includes("ECONNABORTED")) ||
     upper.includes("ETIMEDOUT") ||
     upper.includes("DEADLINE_EXCEEDED")
   ) {
@@ -704,6 +704,11 @@ export function classifyGerminiError(
     errorName === "ConnectionError" ||
     upper.includes("ECONNRESET") ||
     upper.includes("ECONNREFUSED") ||
+    upper.includes("ECONNABORTED") ||
+    upper.includes("EPIPE") ||
+    upper.includes("BROKEN PIPE") ||
+    upper.includes("PREMATURE CLOSE") ||
+    upper.includes("UNEXPECTED END") ||
     upper.includes("ENOTFOUND") ||
     upper.includes("EAI_AGAIN") ||
     upper.includes("UND_ERR_") ||
@@ -1739,6 +1744,7 @@ export class GerminiKeyManager {
     let attemptCount = 0;
     const quotaOrRateLimitKeys = new Set<GerminiKeyId>();
     let sharedQuotaSuspected = false;
+    let transientRetryUsed = false;
     const requestStartedAt = this.nowFn();
 
     while (attemptCount < maxAttempts) {
@@ -1977,6 +1983,52 @@ export class GerminiKeyManager {
             cooldownMs: classified.cooldownMs,
             ...diagnosticEventFields,
           });
+          continue;
+        }
+
+        // Single bounded jittered retry on transient blips for ChatPage when no backup key remains
+        const isTransientRetryable =
+          classified.category === "network" ||
+          classified.category === "provider_transient" ||
+          classified.category === "stream_error";
+        const hasRetryBudget =
+          typeof options.deadlineAtMs !== "number" ||
+          options.deadlineAtMs - nowMs >= 5_000;
+        if (
+          options.feature === "business_chat" &&
+          pinnedSlotIndex === -1 &&
+          !afterFirstToken &&
+          !transientRetryUsed &&
+          allowFailover &&
+          hasRetryBudget &&
+          isTransientRetryable
+        ) {
+          transientRetryUsed = true;
+          const backoffMs = 220 + Math.floor(Math.random() * 200);
+          options.onAttemptEvent?.({
+            keyId: slot.id,
+            attempt: attemptNumber,
+            outcome: "failover",
+            category: classified.category,
+            latencyMs,
+            cooldownMs: backoffMs,
+            ...diagnosticEventFields,
+          });
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, backoffMs);
+            options.signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          // Retry this slot once cleanly
+          triedMask &= ~(1 << slotIndex);
+          slot.cooldownUntil = 0;
+          attemptCount -= 1;
           continue;
         }
 

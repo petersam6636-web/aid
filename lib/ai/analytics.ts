@@ -531,10 +531,20 @@ export function summarizeQueues(
   queues: QueueRowForAi[],
   services: Pick<ServicesRow, "id" | "service_name">[],
   range: DateRange,
-  options?: { includeWaitingList?: boolean; limit?: number },
+  options?: {
+    includeWaitingList?: boolean;
+    limit?: number;
+    customerName?: string | null;
+    phoneNumber?: string | null;
+    serviceName?: string | null;
+  },
 ) {
   const limit = Math.min(Math.max(options?.limit ?? 20, 1), 30);
   const serviceById = new Map(services.map((s) => [s.id, s.service_name]));
+  const nameFilter = options?.customerName?.trim().toLowerCase() ?? "";
+  const phoneFilter = options?.phoneNumber?.replace(/[\s\-()]+/g, "").trim() ?? "";
+  const serviceFilter = options?.serviceName?.trim().toLowerCase() ?? "";
+  const hasCustomerFilter = Boolean(nameFilter || phoneFilter);
 
   const activeQueues = queues
     .filter((q) => !q.served && !q.cancelled)
@@ -543,31 +553,88 @@ export function summarizeQueues(
         new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
 
+  const activePositionById = new Map<string, number>();
+  activeQueues.forEach((q, idx) => {
+    activePositionById.set(q.id, idx + 1);
+  });
+
   const waitingOnly = activeQueues.filter((q) => !q.called_at);
   const calledActive = activeQueues.filter((q) => Boolean(q.called_at));
 
-  const joinedInRange = queues.filter((q) => isTimestampInRange(q.created_at, range));
-  const servedInRange = queues.filter((q) => q.served && isTimestampInRange(q.served_at ?? q.created_at, range));
-  const cancelledInRange = queues.filter((q) => q.cancelled && isTimestampInRange(q.cancelled_at ?? q.created_at, range));
+  const matchesService = (q: QueueRowForAi) => {
+    if (!serviceFilter) return true;
+    const svcName = (serviceById.get(q.service_id) ?? "").toLowerCase();
+    return svcName.includes(serviceFilter);
+  };
 
-  const serviceDemand = new Map<string, { serviceId: string; serviceName: string; count: number }>();
+  const joinedInRange = queues.filter(
+    (q) => isTimestampInRange(q.created_at, range) && matchesService(q),
+  );
+  const servedInRange = queues.filter(
+    (q) =>
+      q.served &&
+      isTimestampInRange(q.served_at ?? q.created_at, range) &&
+      matchesService(q),
+  );
+  const cancelledInRange = queues.filter(
+    (q) =>
+      q.cancelled &&
+      isTimestampInRange(q.cancelled_at ?? q.created_at, range) &&
+      matchesService(q),
+  );
+
+  const serviceDemand = new Map<
+    string,
+    { serviceId: string; serviceName: string; count: number }
+  >();
   for (const queue of joinedInRange) {
-    const serviceName = serviceById.get(queue.service_id) ?? "Unknown service";
+    const svcName = serviceById.get(queue.service_id) ?? "Unknown service";
     const existing = serviceDemand.get(queue.service_id) ?? {
       serviceId: queue.service_id,
-      serviceName,
+      serviceName: svcName,
       count: 0,
     };
     existing.count += 1;
     serviceDemand.set(queue.service_id, existing);
   }
 
+  const filteredActive = serviceFilter
+    ? activeQueues.filter(matchesService)
+    : activeQueues;
+
+  const customerMatches = hasCustomerFilter
+    ? queues
+        .filter((q) => {
+          if (!matchesService(q)) return false;
+          if (nameFilter && !q.name.toLowerCase().includes(nameFilter)) {
+            return false;
+          }
+          if (phoneFilter) {
+            const cleanedPhone = (q.phone_number ?? "").replace(/[\s\-()]+/g, "");
+            if (!cleanedPhone.includes(phoneFilter)) return false;
+          }
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        )
+    : [];
+
   return {
     period: range.label,
+    ...(serviceFilter ? { serviceFilter: options?.serviceName?.trim() } : {}),
     liveQueue: {
-      totalActive: activeQueues.length,
-      waitingCount: waitingOnly.length,
-      calledCount: calledActive.length,
+      totalActive: filteredActive.length,
+      waitingCount: filteredActive.filter((q) => !q.called_at).length,
+      calledCount: filteredActive.filter((q) => Boolean(q.called_at)).length,
+      ...(serviceFilter
+        ? {
+            overallBusinessActive: activeQueues.length,
+            overallBusinessWaiting: waitingOnly.length,
+            overallBusinessCalled: calledActive.length,
+          }
+        : {}),
     },
     periodActivity: {
       joinedCount: joinedInRange.length,
@@ -577,17 +644,42 @@ export function summarizeQueues(
     topServicesInPeriod: [...serviceDemand.values()]
       .sort((a, b) => b.count - a.count)
       .slice(0, 5),
+    ...(hasCustomerFilter
+      ? {
+          customerMatchesCount: customerMatches.length,
+          customerMatches: customerMatches.slice(0, limit).map((q) => ({
+            name: q.name,
+            phoneNumber: q.phone_number,
+            serviceName: serviceById.get(q.service_id) ?? "Service",
+            status: q.served
+              ? "served"
+              : q.cancelled
+                ? "cancelled"
+                : q.called_at
+                  ? "called"
+                  : "waiting",
+            currentPosition: activePositionById.get(q.id) ?? null,
+            mode: q.userMode,
+            joinedAt: q.created_at,
+            calledAt: q.called_at,
+            servedAt: q.served_at,
+            cancelledAt: q.cancelled_at,
+          })),
+          customerMatchesTruncated: customerMatches.length > limit,
+        }
+      : {}),
     ...(options?.includeWaitingList
       ? {
-          activeCustomers: activeQueues.slice(0, limit).map((q, index) => ({
-            position: index + 1,
+          activeCustomers: filteredActive.slice(0, limit).map((q, index) => ({
+            position: activePositionById.get(q.id) ?? index + 1,
             name: q.name,
+            phoneNumber: q.phone_number,
             serviceName: serviceById.get(q.service_id) ?? "Service",
             status: q.called_at ? "called" : "waiting",
             mode: q.userMode,
             joinedAt: q.created_at,
           })),
-          activeCustomersTruncated: activeQueues.length > limit,
+          activeCustomersTruncated: filteredActive.length > limit,
         }
       : {}),
   };

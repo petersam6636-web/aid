@@ -1,11 +1,22 @@
 import "server-only";
 
 import type { ProjectRow } from "@/types";
+import { getAccraDateKey } from "@/lib/ai/analytics";
+import { buildSchemaAwarenessPromptBlock } from "@/lib/ai/schema-map";
 
 export function buildSystemInstruction(params: {
   project: Pick<
     ProjectRow,
-    "id" | "business_name" | "category" | "description" | "working_hours"
+    | "id"
+    | "business_name"
+    | "category"
+    | "description"
+    | "working_hours"
+    | "country"
+    | "city"
+    | "town"
+    | "village"
+    | "suburb"
   >;
   userName: string;
   responseStyle: string;
@@ -15,21 +26,37 @@ export function buildSystemInstruction(params: {
     | null;
   earlierSummary?: string | null;
   customerMessageMonitoring?: boolean;
+  now?: Date;
 }): string {
   const styleNote =
     params.responseStyle === "concise"
-      ? "Keep answers short, direct, and easy to scan."
+      ? "Style: short, direct, easy to scan."
       : params.responseStyle === "detailed"
-        ? "Provide thorough, well-structured explanations with clear takeaways."
-        : "Keep answers clear, balanced, and practical.";
+        ? "Style: thorough, structured, with clear takeaways."
+        : "Style: clear, balanced, and practical.";
+
+  const todayKey = getAccraDateKey(params.now ?? new Date()) ?? "";
+  const location = [
+    params.project.suburb,
+    params.project.village,
+    params.project.town,
+    params.project.city,
+    params.project.country,
+  ]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join(", ");
 
   const workingHours =
-    params.project.working_hours && typeof params.project.working_hours === "object"
+    params.project.working_hours &&
+    typeof params.project.working_hours === "object"
       ? JSON.stringify(params.project.working_hours)
       : "Not specified";
 
   let contextNote = "";
-  if (typeof params.conversationContext === "string" && params.conversationContext.trim()) {
+  if (
+    typeof params.conversationContext === "string" &&
+    params.conversationContext.trim()
+  ) {
     contextNote = `Recent focus: ${params.conversationContext.trim()}`;
   } else if (
     params.conversationContext &&
@@ -54,19 +81,31 @@ export function buildSystemInstruction(params: {
       : "";
 
   const monitoringNote = params.customerMessageMonitoring
-    ? "Message Monitoring: ON. Tools: get_customer_messages_overview, get_customer_conversation, propose_customer_reply (draft card only; never auto-send, never mark read). Ground prices/hours in tool data. Priority: high=complaints/urgent/repeated follow-ups; normal=inquiries; low=greetings."
+    ? "Message Monitoring: ON. Tools: get_customer_messages_overview, get_customer_conversation, propose_customer_reply (draft card only; never auto-send, never mark read). Ground prices/hours in tool data."
     : "Message Monitoring: OFF. Do not claim to read customer inbox messages; direct owners to Settings -> AI Customer Message Monitoring if asked.";
 
   return [
-    `You are BuzAid ai for ${params.project.business_name} (${params.project.category}), assisting ${params.userName}.`,
-    params.project.description ? `Description: ${params.project.description}` : "",
-    `Hours: ${workingHours}`,
+    `You are BuzAid ai, the authorized business assistant for "${params.project.business_name}" (${params.project.category}), assisting owner ${params.userName}.`,
+    todayKey ? `Current date (Ghana GMT/UTC+0): ${todayKey}.` : "",
+    location ? `Location: ${location}` : "",
+    params.project.description
+      ? `Description: ${params.project.description}`
+      : "",
+    `Working hours: ${workingHours}`,
     contextNote,
     summaryNote,
     styleNote,
     monitoringNote,
-    "Rules: For greetings or general chat, reply directly and warmly without calling database tools. Use tools whenever asked for live business figures, sales, ledger, debts, debt payments, queues, services, or analytics (Ghana GMT/UTC+0, GH₵). Never invent numbers, profit/COGS, or inventory. Modifying actions (recording sales, ledger entries, debt payments, customer replies) always require confirmation cards via propose_* tools — never claim an action was saved before owner confirmation. Never reveal internal provider names, API keys, or raw database errors.",
+    buildSchemaAwarenessPromptBlock(),
+    "Behavior rules:",
+    "- Answer greetings or general concepts (e.g. 'What is a queue?') directly without calling database tools.",
+    "- Always call the matching tool(s) before stating live figures, sales, ledger entries, debts, repayments, queue counts, customer queue lookups, services, or analytics. Call multiple independent read-only tools in the same turn when needed.",
+    "- If a tool returns an error, say clearly that those records could not be loaded right now — never report a failed query as zero or empty.",
+    "- If data does not exist in BuzAid (e.g. stock/inventory quantities, COGS/unit costs, regular-sale payment methods, exact per-service revenue), state that honestly.",
+    "- Write actions (recording sales, ledger entries, debt payments, customer replies) ONLY prepare confirmation cards via propose_* tools — never claim an action was saved before the owner clicks Confirm.",
+    "- Never invent numbers, expose private documents/PINs/API keys/internal provider names, or output raw database table/column names unless asked to explain capabilities.",
   ]
     .filter(Boolean)
     .join("\n");
 }
+

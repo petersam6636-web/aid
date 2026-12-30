@@ -12,6 +12,7 @@ import {
   groupDebtsByDimension,
   groupLedgerByDimension,
   groupQueuesByDimension,
+  isTimestampInRange,
   resolveComparisonRange,
   resolveDateRange,
   summarizeBusinessProfile,
@@ -42,7 +43,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_sales_summary",
     description:
-      "Retrieve sales, revenue, income, expenses, and net cash totals from business_ledger for a specific period or date range (Ghana GMT/UTC+0). Always call this tool before answering questions about daily, weekly, monthly, or custom-date sales.",
+      "Get sales, other income, revenue, expenses, and net cash for a period or custom date range (Ghana GMT/UTC+0). Set include_records=true for recent sales.",
     parameters: {
       type: "object",
       properties: {
@@ -59,23 +60,23 @@ export const BUZAID_AI_TOOLS = [
             "last_30_days",
             "all_time",
           ],
-          description: "Preset reporting period in Ghana time (GMT/UTC+0).",
+          description: "Preset period (GMT/UTC+0).",
         },
         start_date: {
           type: "string",
-          description: "Optional custom start date in YYYY-MM-DD format.",
+          description: "Optional start date (YYYY-MM-DD).",
         },
         end_date: {
           type: "string",
-          description: "Optional custom end date in YYYY-MM-DD format.",
+          description: "Optional end date (YYYY-MM-DD).",
         },
         include_records: {
           type: "boolean",
-          description: "Set true to include recent individual sale entries (up to 25).",
+          description: "Include individual recent entries (up to 25).",
         },
         limit: {
           type: "integer",
-          description: "Maximum individual entries to include (1-25).",
+          description: "Max entries (1-25).",
         },
       },
     },
@@ -84,7 +85,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "compare_sales_periods",
     description:
-      "Compare sales, revenue, expenses, and net cash between two time periods (for example this_month vs last_month, or this_week vs last_week).",
+      "Compare sales, revenue, expenses, and net cash between two periods (e.g. this_month vs last_month).",
     parameters: {
       type: "object",
       properties: {
@@ -97,7 +98,7 @@ export const BUZAID_AI_TOOLS = [
             "last_7_days",
             "last_30_days",
           ],
-          description: "The primary/current period.",
+          description: "Primary period.",
         },
         comparison_period: {
           type: "string",
@@ -108,7 +109,7 @@ export const BUZAID_AI_TOOLS = [
             "last_7_days",
             "last_30_days",
           ],
-          description: "The earlier period to compare against.",
+          description: "Earlier period to compare against.",
         },
       },
       required: ["current_period", "comparison_period"],
@@ -118,7 +119,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_ledger_summary",
     description:
-      "Retrieve business_ledger summary and individual records filtered by entry type (sale, income, expense, capital, or debt) and period.",
+      "Get financial ledger summary and individual entries filtered by entry_type (sale, income, expense, capital, debt) and period.",
     parameters: {
       type: "object",
       properties: {
@@ -141,11 +142,11 @@ export const BUZAID_AI_TOOLS = [
         entry_type: {
           type: "string",
           enum: ["sale", "income", "expense", "capital", "debt"],
-          description: "Optional ledger entry type filter.",
+          description: "Optional type filter.",
         },
         limit: {
           type: "integer",
-          description: "Maximum individual entries to include (1-25).",
+          description: "Max entries (1-25).",
         },
       },
     },
@@ -154,22 +155,22 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_outstanding_debts",
     description:
-      "Retrieve debt records and total outstanding balances from business_debts for this business. Never exposes private Ghana Card documents.",
+      "Get customer debts and total remaining balances. Supports status_filter and customer search_name.",
     parameters: {
       type: "object",
       properties: {
         status_filter: {
           type: "string",
           enum: ["outstanding", "all", "pending", "partially_paid", "paid"],
-          description: "Defaults to 'outstanding' (remaining balance > 0).",
+          description: "Defaults to 'outstanding' (balance > 0).",
         },
         search_name: {
           type: "string",
-          description: "Optional customer or lender name filter.",
+          description: "Optional customer name filter.",
         },
         limit: {
           type: "integer",
-          description: "Maximum debt records to return (1-30).",
+          description: "Max debt records (1-30).",
         },
       },
     },
@@ -178,13 +179,13 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_debt_payments_summary",
     description:
-      "Retrieve repayment history from debt_payments linked to this business's debts, optionally filtered by customer name or period.",
+      "Get debt repayment history, optionally filtered by customer_name or period (GMT/UTC+0).",
     parameters: {
       type: "object",
       properties: {
         customer_name: {
           type: "string",
-          description: "Optional customer or lender name filter.",
+          description: "Optional customer name filter.",
         },
         period: {
           type: "string",
@@ -202,7 +203,7 @@ export const BUZAID_AI_TOOLS = [
         },
         limit: {
           type: "integer",
-          description: "Maximum repayment entries to return (1-25).",
+          description: "Max repayments (1-25).",
         },
       },
     },
@@ -211,7 +212,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_queue_activity",
     description:
-      "Retrieve live queue counts (waiting/called customers), queue activity (joined, served, cancelled) for a period, and optionally the current waiting queue list.",
+      "Get live waiting/called counts, queue activity (joined, served, cancelled), active waiting list, or find a specific customer's queue status/position by customer_name, phone_number, or service_name.",
     parameters: {
       type: "object",
       properties: {
@@ -231,11 +232,23 @@ export const BUZAID_AI_TOOLS = [
         },
         include_waiting_list: {
           type: "boolean",
-          description: "Set true to list currently waiting and called customers in order.",
+          description: "List currently waiting/called customers in queue order.",
+        },
+        customer_name: {
+          type: "string",
+          description: "Optional customer name to find across active, served, and cancelled queues.",
+        },
+        phone_number: {
+          type: "string",
+          description: "Optional phone number to match in queue records.",
+        },
+        service_name: {
+          type: "string",
+          description: "Optional service name filter.",
         },
         limit: {
           type: "integer",
-          description: "Maximum active customers to return (1-30).",
+          description: "Max records to return (1-30).",
         },
       },
     },
@@ -244,7 +257,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_services_and_popularity",
     description:
-      "Retrieve all registered services (and sub-service options) for this business alongside queue demand, waiting counts, served counts, and the most popular service.",
+      "Get all business services (and optional sub-service variants/prices) with queue demand, waiting counts, and served counts.",
     parameters: {
       type: "object",
       properties: {
@@ -259,7 +272,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_business_profile",
     description:
-      "Retrieve the authenticated business owner's business profile, category, location, description, and working hours.",
+      "Get business name, category, location, description, and working hours.",
     parameters: {
       type: "object",
       properties: {},
@@ -269,7 +282,7 @@ export const BUZAID_AI_TOOLS = [
     type: "function" as const,
     name: "get_business_overview",
     description:
-      "Compile a comprehensive snapshot combining sales/finance, outstanding debts, live queue activity, most popular service, and business profile for a given period (defaults to this_week).",
+      "Compile a full snapshot of sales/finance, debts, live queues, top service, and business profile for a period (defaults to this_week).",
     parameters: {
       type: "object",
       properties: {
@@ -619,13 +632,24 @@ type ConversationMemberRow = {
   project_id: string;
 };
 
+const IN_QUERY_CHUNK_SIZE = 60;
+
+function chunkArray<T>(items: readonly T[], chunkSize = IN_QUERY_CHUNK_SIZE): T[][] {
+  if (items.length <= chunkSize) return items.length > 0 ? [Array.from(items)] : [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
 export type ToolRequestCache = {
   ledger: Map<string, Promise<LedgerFetchResult>>;
   debts: Promise<DebtRowSummary[]> | null;
-  payments: Promise<DebtPaymentRowSummary[]> | null;
+  payments: Promise<{ rows: DebtPaymentRowSummary[]; unavailable: boolean }> | null;
   queues: Promise<{ rows: QueueRowSummary[]; truncated: boolean }> | null;
   services: Promise<ServiceRowSummary[]> | null;
-  serviceSubs: Promise<ServiceSubRowSummary[]> | null;
+  serviceSubs: Promise<{ rows: ServiceSubRowSummary[]; unavailable: boolean }> | null;
   conversationMembers: Promise<ConversationMemberRow[]> | null;
   roleNames: Map<string, string>;
 };
@@ -754,10 +778,23 @@ async function fetchLedgerRows(
   options?: { startIso?: string | null; endIso?: string | null; entryType?: string | null },
   cache?: ToolRequestCache,
 ): Promise<LedgerFetchResult> {
-  const cacheKey = `${options?.entryType ?? "*"}|${options?.startIso ?? ""}|${options?.endIso ?? ""}`;
+  const startKey = options?.startIso ?? "";
+  const endKey = options?.endIso ?? "";
+  const cacheKey = `${options?.entryType ?? "*"}|${startKey}|${endKey}`;
   if (cache) {
     const existing = cache.ledger.get(cacheKey);
     if (existing) return existing;
+
+    // Reuse an already-fetched unfiltered ledger query for the exact same date range
+    if (options?.entryType) {
+      const unfiltered = cache.ledger.get(`*|${startKey}|${endKey}`);
+      if (unfiltered) {
+        return unfiltered.then((res) => ({
+          rows: res.rows.filter((row) => row.type === options.entryType),
+          truncated: res.truncated,
+        }));
+      }
+    }
   }
 
   const promise = (async () => {
@@ -769,7 +806,10 @@ async function fetchLedgerRows(
       .limit(MAX_LEDGER_ROWS);
 
     if (options?.entryType) {
-      query = query.eq("type", options.entryType as "sale" | "income" | "expense" | "debt" | "capital");
+      query = query.eq(
+        "type",
+        options.entryType as "sale" | "income" | "expense" | "debt" | "capital",
+      );
     }
     if (options?.startIso) {
       query = query.gte("created_at", options.startIso);
@@ -796,7 +836,11 @@ async function fetchDebtsAndPayments(
   ctx: AuthorizedBusinessContext,
   options?: { includePayments?: boolean },
   cache?: ToolRequestCache,
-): Promise<{ debts: DebtRowSummary[]; payments: DebtPaymentRowSummary[] }> {
+): Promise<{
+  debts: DebtRowSummary[];
+  payments: DebtPaymentRowSummary[];
+  paymentsUnavailable?: boolean;
+}> {
   const includePayments = options?.includePayments ?? true;
 
   let debtsPromise = cache?.debts ?? null;
@@ -824,22 +868,47 @@ async function fetchDebtsAndPayments(
 
   let paymentsPromise = cache?.payments ?? null;
   if (!paymentsPromise) {
-    const debtIds = debtRows.map((d) => d.id);
+    const idChunks = chunkArray(debtRows.map((d) => d.id));
     paymentsPromise = (async () => {
-      const { data: payments, error: paymentsError } = await ctx.supabase
-        .from("debt_payments")
-        .select("id, debt_id, amount, payment_method, note, created_at")
-        .in("debt_id", debtIds)
-        .order("created_at", { ascending: false })
-        .limit(MAX_PAYMENT_ROWS);
-
-      if (paymentsError) throw paymentsError;
-      return (payments ?? []) as DebtPaymentRowSummary[];
+      try {
+        const chunkResults = await Promise.all(
+          idChunks.map(async (chunk) => {
+            const { data: payments, error: paymentsError } = await ctx.supabase
+              .from("debt_payments")
+              .select("id, debt_id, amount, payment_method, note, created_at")
+              .in("debt_id", chunk)
+              .order("created_at", { ascending: false })
+              .limit(MAX_PAYMENT_ROWS);
+            if (paymentsError) throw paymentsError;
+            return (payments ?? []) as DebtPaymentRowSummary[];
+          }),
+        );
+        const merged = chunkResults
+          .flat()
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, MAX_PAYMENT_ROWS);
+        return { rows: merged, unavailable: false };
+      } catch (err) {
+        const e = err as { code?: unknown; name?: unknown } | null;
+        console.warn("[BuzaidAI] Secondary debt_payments fetch failed", {
+          errorName: typeof e?.name === "string" ? e.name : "Error",
+          errorCode:
+            typeof e?.code === "string" || typeof e?.code === "number"
+              ? String(e.code)
+              : undefined,
+        });
+        return { rows: [], unavailable: true };
+      }
     })();
     if (cache) cache.payments = paymentsPromise;
   }
 
-  return { debts: debtRows, payments: await paymentsPromise };
+  const paymentResult = await paymentsPromise;
+  return {
+    debts: debtRows,
+    payments: paymentResult.rows,
+    ...(paymentResult.unavailable ? { paymentsUnavailable: true } : {}),
+  };
 }
 
 async function fetchQueuesAndServices(
@@ -851,6 +920,7 @@ async function fetchQueuesAndServices(
   services: ServiceRowSummary[];
   serviceSubs: ServiceSubRowSummary[];
   queuesTruncated: boolean;
+  subServicesUnavailable?: boolean;
 }> {
   const includeSubServices = options?.includeSubServices ?? true;
 
@@ -893,22 +963,42 @@ async function fetchQueuesAndServices(
   ]);
 
   let serviceSubs: ServiceSubRowSummary[] = [];
+  let subServicesUnavailable = false;
   if (includeSubServices && services.length > 0) {
     let subsPromise = cache?.serviceSubs ?? null;
     if (!subsPromise) {
-      const serviceIds = services.map((s) => s.id);
+      const serviceIdChunks = chunkArray(services.map((s) => s.id));
       subsPromise = (async () => {
-        const { data, error } = await ctx.supabase
-          .from("service_sub")
-          .select("id, service_id, name, price")
-          .in("service_id", serviceIds)
-          .limit(300);
-        if (error) throw error;
-        return (data ?? []) as ServiceSubRowSummary[];
+        try {
+          const chunkResults = await Promise.all(
+            serviceIdChunks.map(async (chunk) => {
+              const { data, error } = await ctx.supabase
+                .from("service_sub")
+                .select("id, service_id, name, price")
+                .in("service_id", chunk)
+                .limit(300);
+              if (error) throw error;
+              return (data ?? []) as ServiceSubRowSummary[];
+            }),
+          );
+          return { rows: chunkResults.flat(), unavailable: false };
+        } catch (err) {
+          const e = err as { code?: unknown; name?: unknown } | null;
+          console.warn("[BuzaidAI] Secondary service_sub fetch failed", {
+            errorName: typeof e?.name === "string" ? e.name : "Error",
+            errorCode:
+              typeof e?.code === "string" || typeof e?.code === "number"
+                ? String(e.code)
+                : undefined,
+          });
+          return { rows: [], unavailable: true };
+        }
       })();
       if (cache) cache.serviceSubs = subsPromise;
     }
-    serviceSubs = await subsPromise;
+    const subResult = await subsPromise;
+    serviceSubs = subResult.rows;
+    subServicesUnavailable = subResult.unavailable;
   }
 
   return {
@@ -916,6 +1006,7 @@ async function fetchQueuesAndServices(
     services,
     serviceSubs,
     queuesTruncated: queuesResult.truncated,
+    ...(subServicesUnavailable ? { subServicesUnavailable: true } : {}),
   };
 }
 
@@ -1120,18 +1211,24 @@ async function executeBuzaidToolCore(
           statusRaw === "paid"
             ? statusRaw
             : "outstanding";
-        const { debts, payments } = await fetchDebtsAndPayments(
-          ctx,
-          { includePayments: true },
-          cache,
-        );
+        const { debts, payments, paymentsUnavailable } =
+          await fetchDebtsAndPayments(ctx, { includePayments: true }, cache);
         return {
           status: "ok",
-          output: summarizeDebts(debts, payments, {
-            statusFilter,
-            searchName: asString(args.search_name),
-            limit: asInt(args.limit, 20, 1, 30),
-          }),
+          output: {
+            ...summarizeDebts(debts, payments, {
+              statusFilter,
+              searchName: asString(args.search_name),
+              limit: asInt(args.limit, 20, 1, 30),
+            }),
+            ...(paymentsUnavailable
+              ? {
+                  paymentsUnavailable: true,
+                  warning:
+                    "Debt balances loaded, but repayment history could not be fetched right now.",
+                }
+              : {}),
+          },
         };
       }
 
@@ -1141,11 +1238,18 @@ async function executeBuzaidToolCore(
         });
         const nameFilter = asString(args.customer_name)?.toLowerCase() ?? "";
         const limit = asInt(args.limit, 15, 1, 25);
-        const { debts, payments } = await fetchDebtsAndPayments(
-          ctx,
-          { includePayments: true },
-          cache,
-        );
+        const { debts, payments, paymentsUnavailable } =
+          await fetchDebtsAndPayments(ctx, { includePayments: true }, cache);
+        if (paymentsUnavailable) {
+          return {
+            status: "error",
+            output: {
+              error:
+                "Debt repayment history could not be loaded right now. Please try again.",
+              retryable: true,
+            },
+          };
+        }
         const debtById = new Map(debts.map((d) => [d.id, d]));
 
         const matchingPayments = payments.filter((payment) => {
@@ -1154,10 +1258,8 @@ async function executeBuzaidToolCore(
           if (nameFilter && !debt.full_name.toLowerCase().includes(nameFilter)) {
             return false;
           }
-          if (range.startDateKey || range.endDateKey) {
-            const key = payment.created_at.slice(0, 10);
-            if (range.startDateKey && key < range.startDateKey) return false;
-            if (range.endDateKey && key > range.endDateKey) return false;
+          if (!isTimestampInRange(payment.created_at, range)) {
+            return false;
           }
           return true;
         });
@@ -1188,8 +1290,13 @@ async function executeBuzaidToolCore(
       }
 
       case "get_queue_activity": {
+        const customerName = asString(args.customer_name);
+        const phoneNumber = asString(args.phone_number);
+        const serviceName = asString(args.service_name);
         const range = resolveDateRange({
-          period: asString(args.period) ?? "today",
+          period:
+            asString(args.period) ??
+            (customerName || phoneNumber ? "all_time" : "today"),
         });
         const { queues, services, queuesTruncated } =
           await fetchQueuesAndServices(
@@ -1203,6 +1310,9 @@ async function executeBuzaidToolCore(
             ...summarizeQueues(queues, services, range, {
               includeWaitingList: asBoolean(args.include_waiting_list, true),
               limit: asInt(args.limit, 20, 1, 30),
+              customerName,
+              phoneNumber,
+              serviceName,
             }),
             datasetTruncated: queuesTruncated,
           },
@@ -1210,7 +1320,7 @@ async function executeBuzaidToolCore(
       }
 
       case "get_services_and_popularity": {
-        const { queues, services, serviceSubs } =
+        const { queues, services, serviceSubs, subServicesUnavailable } =
           await fetchQueuesAndServices(
             ctx,
             { includeSubServices: asBoolean(args.include_sub_services, true) },
@@ -1218,12 +1328,21 @@ async function executeBuzaidToolCore(
           );
         return {
           status: "ok",
-          output: summarizeServices(
-            services,
-            serviceSubs,
-            queues,
-            asBoolean(args.include_sub_services, true),
-          ),
+          output: {
+            ...summarizeServices(
+              services,
+              serviceSubs,
+              queues,
+              asBoolean(args.include_sub_services, true),
+            ),
+            ...(subServicesUnavailable
+              ? {
+                  subServicesUnavailable: true,
+                  warning:
+                    "Services loaded, but sub-service option prices could not be fetched right now.",
+                }
+              : {}),
+          },
         };
       }
 
@@ -1735,18 +1854,26 @@ async function executeBuzaidToolCore(
           new Set(Array.from(customerByConversation.values())),
         );
 
-        const [messagesRes, nameByUserId] = await Promise.all([
-          ctx.supabase
-            .from("messages")
-            .select("id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at")
-            .in("conversation_id", conversationIds)
-            .eq("user_deleted", false)
-            .order("created_at", { ascending: false })
-            .limit(400),
+        const convIdChunks = chunkArray(conversationIds);
+        const [messagesChunks, nameByUserId] = await Promise.all([
+          Promise.all(
+            convIdChunks.map(async (chunk) => {
+              const res = await ctx.supabase
+                .from("messages")
+                .select(
+                  "id, conversation_id, sender_id, content, is_read, attachments, user_deleted, created_at",
+                )
+                .in("conversation_id", chunk)
+                .eq("user_deleted", false)
+                .order("created_at", { ascending: false })
+                .limit(200);
+              if (res.error) throw res.error;
+              return res.data ?? [];
+            }),
+          ),
           fetchRoleNamesCached(ctx, customerIds, cache),
         ]);
-
-        if (messagesRes.error) throw messagesRes.error;
+        const messagesRes = { data: messagesChunks.flat() };
 
         const messagesByConv = new Map<
           string,
@@ -2083,8 +2210,12 @@ async function executeBuzaidToolCore(
   } catch (error) {
     const errRecord =
       error && typeof error === "object"
-        ? (error as { code?: unknown; name?: unknown })
+        ? (error as { code?: unknown; name?: unknown; message?: unknown })
         : {};
+    const rawMsg =
+      typeof errRecord.message === "string"
+        ? errRecord.message.replace(/\s+/g, " ").trim().slice(0, 180)
+        : "";
     console.error("[BuzaidAI] Tool execution failed", {
       tool: toolName,
       errorName: typeof errRecord.name === "string" ? errRecord.name : "Error",
@@ -2092,11 +2223,15 @@ async function executeBuzaidToolCore(
         typeof errRecord.code === "string" || typeof errRecord.code === "number"
           ? String(errRecord.code)
           : undefined,
+      diagnosticHint: rawMsg || undefined,
     });
     return {
       status: "error",
       output: {
-        error: "Unable to read the requested business records right now. Please try again.",
+        error:
+          "Unable to read the requested business records right now. Tell the owner this lookup failed (do NOT report zero or empty data) and suggest trying again.",
+        queryFailed: true,
+        retryable: true,
       },
     };
   }

@@ -637,3 +637,64 @@ test("classifyGerminiError computes accurate resetAt and resetSource for Retry-A
   assert.equal(genericRate.resetAt, new Date(fixedNow + 60_000).toISOString());
 });
 
+test("business_chat performs one bounded transient retry on 503/network blip and recovers on same key", async () => {
+  const manager = makeManager({
+    GERMINI_API_KEY: "test-slot-1",
+  });
+  let attempts = 0;
+
+  const { value, meta } = await manager.runWithFailover({
+    feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+    timeoutMs: 8_000,
+    deadlineAtMs: Date.now() + 12_000,
+    operation: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw Object.assign(new Error("ECONNABORTED transient blip"), {
+          code: "ECONNABORTED",
+        });
+      }
+      return "recovered-after-retry";
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(value, "recovered-after-retry");
+  assert.equal(meta.keyId, "KEY 1");
+  manager.dispose();
+});
+
+test("business_chat retries at most once on persistent transient failure with a single key", async () => {
+  const manager = makeManager({
+    GERMINI_API_KEY: "test-slot-1",
+  });
+  let attempts = 0;
+
+  await assert.rejects(
+    async () => {
+      await manager.runWithFailover({
+        feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        timeoutMs: 8_000,
+        deadlineAtMs: Date.now() + 12_000,
+        operation: async () => {
+          attempts += 1;
+          throw Object.assign(new Error("Service unavailable"), { status: 503 });
+        },
+      });
+    },
+    (err: unknown) => err instanceof GerminiPoolError,
+  );
+
+  assert.equal(attempts, 2);
+  manager.dispose();
+});
+
+test("classifyGerminiError classifies ECONNABORTED, EPIPE, and unexpected end as network", () => {
+  for (const msg of ["ECONNABORTED", "write EPIPE", "broken pipe", "premature close", "unexpected end"]) {
+    assert.equal(classifyGerminiError(new Error(msg)).category, "network");
+  }
+});
+
+

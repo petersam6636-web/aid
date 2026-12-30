@@ -377,3 +377,81 @@ test("groupLedgerByDimension, groupQueuesByDimension, and groupDebtsByDimension 
   assert.equal(dByOverdue.groups[0].group, "overdue");
 });
 
+test("summarizeQueues supports customerName, phoneNumber, and serviceName lookup across active, served, and cancelled rows", () => {
+  const services = [
+    { id: "s1", service_name: "Haircut", category: "Hair", description: null, price: 40, created_at: null },
+    { id: "s2", service_name: "Braids", category: "Hair", description: null, price: 180, created_at: null },
+  ];
+  const queues = [
+    {
+      id: "q1",
+      name: "Kojo Mensah",
+      phone_number: "0241111111",
+      service_id: "s1",
+      served: false,
+      served_at: null,
+      created_at: "2026-12-29T08:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: "2026-12-29T08:05:00.000Z",
+      userMode: "phone" as const,
+    },
+    {
+      id: "q2",
+      name: "Ama Osei",
+      phone_number: "0552223333",
+      service_id: "s2",
+      served: false,
+      served_at: null,
+      created_at: "2026-12-29T09:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phone" as const,
+    },
+    {
+      id: "q3",
+      name: "Ama Boateng",
+      phone_number: "0204445555",
+      service_id: "s1",
+      served: true,
+      served_at: "2026-12-20T10:30:00.000Z",
+      created_at: "2026-12-20T10:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phoneless" as const,
+    },
+  ];
+
+  const allTime = resolveDateRange({ period: "all_time", now: FIXED_NOW });
+
+  const byName = summarizeQueues(queues, services, allTime, {
+    customerName: "ama",
+  });
+  assert.equal(byName.customerMatches?.length, 2);
+  const activeAma = byName.customerMatches?.find((m) => m.name === "Ama Osei");
+  const servedAma = byName.customerMatches?.find((m) => m.name === "Ama Boateng");
+  assert.equal(activeAma?.status, "waiting");
+  assert.equal(activeAma?.currentPosition, 2);
+  assert.equal(servedAma?.status, "served");
+  assert.equal(servedAma?.currentPosition, null);
+
+  const byPhone = summarizeQueues(queues, services, allTime, {
+    phoneNumber: "055-222-3333",
+  });
+  assert.equal(byPhone.customerMatches?.length, 1);
+  assert.equal(byPhone.customerMatches?.[0].name, "Ama Osei");
+  assert.equal(byPhone.customerMatches?.[0].currentPosition, 2);
+
+  const byService = summarizeQueues(queues, services, allTime, {
+    serviceName: "braids",
+    includeWaitingList: true,
+  });
+  assert.equal(byService.liveQueue.totalActive, 1);
+  assert.equal(byService.liveQueue.overallBusinessActive, 2);
+  assert.equal(byService.activeCustomers?.[0].name, "Ama Osei");
+  assert.equal(byService.activeCustomers?.[0].position, 2);
+});
+
+
