@@ -1,27 +1,28 @@
 import { NextResponse } from "next/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { getGeminiClient, hasGeminiConfig } from "@/lib/ai/gemini-server";
+import {
+  DEFAULT_SEARCH_LIMIT,
+  MAX_SEARCH_LIMIT,
+  clampSearchInt,
+  isRecord,
+  loadCatalogCached,
+  loadCategoriesCached,
+  readSearchCoordinates,
+  searchProjectsFastDb,
+} from "@/lib/search/db";
 import {
   buildBroaderSuggestions,
   hasStrongDirectMatch,
   parseSearchIntent,
   rankAndFilterProjects,
-  type Coordinates,
   type SearchApiResponse,
   type SearchFallbackReason,
   type SearchIntent,
   type SearchProjectCandidate,
-  type SearchServiceItem,
 } from "@/lib/search/intent";
-import type { Database } from "@/types";
 
-const DEFAULT_LIMIT = 5;
-const MAX_LIMIT = 10;
-const MAX_CANDIDATES = 120;
 const MAX_QUERY_LENGTH = 200;
-
-const CATALOG_CACHE_TTL_MS = 20_000;
 const INTENT_CACHE_TTL_MS = 10 * 60_000;
 const INTENT_CACHE_MAX = 300;
 const AI_TIMEOUT_MS = 4_500;
@@ -29,12 +30,6 @@ const DEFAULT_SEARCH_MODEL = "gemini-3.5-flash-lite";
 
 const FALLBACK_NOTICE =
   "AI search is temporarily unavailable. We've switched to regular search so you can continue finding services.";
-
-type CachedCatalog = {
-  loadedAt: number;
-  candidates: SearchProjectCandidate[];
-  categories: string[];
-};
 
 type CachedAiExtraction = {
   loadedAt: number;
@@ -51,7 +46,6 @@ type CircuitState = {
   reason: SearchFallbackReason | null;
 };
 
-let catalogCache: CachedCatalog | null = null;
 const intentCache = new Map<string, CachedAiExtraction>();
 const circuit: CircuitState = {
   consecutiveFailures: 0,
@@ -62,164 +56,6 @@ const circuit: CircuitState = {
 function getSearchModelName(): string {
   const configured = process.env.AI_SEARCH_MODEL?.trim();
   return configured && configured.length <= 80 ? configured : DEFAULT_SEARCH_MODEL;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readFiniteNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return null;
-}
-
-function clampInt(value: unknown, fallback: number, min: number, max: number): number {
-  const num = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
-  return Math.min(max, Math.max(min, num));
-}
-
-function readCoordinates(latRaw: unknown, lngRaw: unknown): Coordinates | null {
-  const lat = readFiniteNumber(latRaw);
-  const lng = readFiniteNumber(lngRaw);
-  if (lat === null || lng === null) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  return { latitude: lat, longitude: lng };
-}
-
-function resolveLogoUrl(
-  supabase: SupabaseClient<Database>,
-  logoPath: string | null,
-): string | null {
-  if (!logoPath) return null;
-  if (/^(\/|https?:\/\/)/i.test(logoPath)) return logoPath;
-  return supabase.storage.from("attachments").getPublicUrl(logoPath).data.publicUrl;
-}
-
-async function loadSearchCandidates(
-  supabase: SupabaseClient<Database>,
-): Promise<{ candidates: SearchProjectCandidate[]; categories: string[]; cached: boolean }> {
-  if (catalogCache && Date.now() - catalogCache.loadedAt < CATALOG_CACHE_TTL_MS) {
-    return {
-      candidates: catalogCache.candidates,
-      categories: catalogCache.categories,
-      cached: true,
-    };
-  }
-
-  const { data: projects, error: projectError } = await supabase
-    .from("project")
-    .select(
-      "id,business_name,business_logo,category,description,country,city,town,village,suburb,latitude,longitude,created_at",
-    )
-    .order("created_at", { ascending: false })
-    .limit(MAX_CANDIDATES);
-
-  if (projectError) {
-    throw new Error(projectError.message || "Could not load businesses.");
-  }
-
-  const projectRows = projects ?? [];
-  const projectIds = projectRows.map((p) => p.id);
-
-  if (projectIds.length === 0) {
-    catalogCache = { loadedAt: Date.now(), candidates: [], categories: [] };
-    return { candidates: [], categories: [], cached: false };
-  }
-
-  // Only fetch active waiting queue entries instead of the entire historical queue table.
-  const [servicesResult, activeQueuesResult] = await Promise.all([
-    supabase
-      .from("services")
-      .select("id,project_id,service_name,category,price")
-      .in("project_id", projectIds),
-    supabase
-      .from("service_queues")
-      .select("project_id,service_id")
-      .in("project_id", projectIds)
-      .eq("served", false)
-      .eq("cancelled", false),
-  ]);
-
-  const serviceRows = servicesResult.error ? [] : (servicesResult.data ?? []);
-  const serviceIds = serviceRows.map((s) => s.id);
-
-  const subServicesResult =
-    serviceIds.length > 0
-      ? await supabase
-          .from("service_sub")
-          .select("id,service_id,name,price")
-          .in("service_id", serviceIds)
-      : { data: [], error: null };
-
-  const subRows = subServicesResult.error ? [] : (subServicesResult.data ?? []);
-  const queueRows = activeQueuesResult.error ? [] : (activeQueuesResult.data ?? []);
-
-  const subByService = new Map<string, Array<{ id: string; name: string; price: number | null }>>();
-  for (const sub of subRows) {
-    const list = subByService.get(sub.service_id) ?? [];
-    list.push({
-      id: sub.id,
-      name: sub.name,
-      price: typeof sub.price === "number" ? sub.price : null,
-    });
-    subByService.set(sub.service_id, list);
-  }
-
-  const waitingByService = new Map<string, number>();
-  const waitingByProject = new Map<string, number>();
-  for (const q of queueRows) {
-    waitingByService.set(q.service_id, (waitingByService.get(q.service_id) ?? 0) + 1);
-    waitingByProject.set(q.project_id, (waitingByProject.get(q.project_id) ?? 0) + 1);
-  }
-
-  const servicesByProject = new Map<string, SearchServiceItem[]>();
-  for (const svc of serviceRows) {
-    const list = servicesByProject.get(svc.project_id) ?? [];
-    list.push({
-      id: svc.id,
-      name: svc.service_name,
-      category: svc.category,
-      price: typeof svc.price === "number" ? svc.price : null,
-      peopleInQueue: waitingByService.get(svc.id) ?? 0,
-      peopleServed: 0,
-      subServices: subByService.get(svc.id) ?? [],
-    });
-    servicesByProject.set(svc.project_id, list);
-  }
-
-  const categorySet = new Set<string>();
-  const candidates: SearchProjectCandidate[] = projectRows.map((p) => {
-    if (p.category) categorySet.add(p.category);
-    const location =
-      [p.suburb, p.village, p.town, p.city]
-        .find((part) => typeof part === "string" && part.trim().length > 0)
-        ?.trim() || "Location not provided";
-
-    return {
-      id: p.id,
-      businessName: p.business_name,
-      businessLogo: resolveLogoUrl(supabase, p.business_logo),
-      category: p.category,
-      description: p.description,
-      location,
-      country: p.country,
-      city: p.city,
-      town: p.town,
-      village: p.village,
-      suburb: p.suburb,
-      latitude: typeof p.latitude === "number" ? p.latitude : null,
-      longitude: typeof p.longitude === "number" ? p.longitude : null,
-      distanceMeters: null,
-      peopleInQueue: waitingByProject.get(p.id) ?? 0,
-      peopleServed: 0,
-      createdAt: p.created_at,
-      services: servicesByProject.get(p.id) ?? [],
-    };
-  });
-
-  const categories = Array.from(categorySet).sort((a, b) => a.localeCompare(b));
-  catalogCache = { loadedAt: Date.now(), candidates, categories };
-  return { candidates, categories, cached: false };
 }
 
 function sanitizeStringArray(value: unknown, maxItems = 10): string[] {
@@ -251,13 +87,15 @@ function getCachedExtraction(query: string): CachedAiExtraction | null {
     intentCache.delete(key);
     return null;
   }
-  // Refresh LRU position
   intentCache.delete(key);
   intentCache.set(key, entry);
   return entry;
 }
 
-function setCachedExtraction(query: string, value: Omit<CachedAiExtraction, "loadedAt">) {
+function setCachedExtraction(
+  query: string,
+  value: Omit<CachedAiExtraction, "loadedAt">,
+) {
   const key = buildIntentCacheKey(query);
   if (intentCache.size >= INTENT_CACHE_MAX) {
     const oldestKey = intentCache.keys().next().value;
@@ -266,14 +104,21 @@ function setCachedExtraction(query: string, value: Omit<CachedAiExtraction, "loa
   intentCache.set(key, { ...value, loadedAt: Date.now() });
 }
 
-function applyAiExtraction(baseIntent: SearchIntent, aiData: CachedAiExtraction): SearchIntent {
+function applyAiExtraction(
+  baseIntent: SearchIntent,
+  aiData: CachedAiExtraction,
+): SearchIntent {
   return {
     ...baseIntent,
-    keywords: Array.from(new Set([...baseIntent.keywords, ...aiData.keywords.slice(0, 4)])),
+    keywords: Array.from(
+      new Set([...baseIntent.keywords, ...aiData.keywords.slice(0, 4)]),
+    ),
     expandedKeywords: Array.from(
       new Set([...baseIntent.expandedKeywords, ...aiData.keywords]),
     ),
-    categories: Array.from(new Set([...baseIntent.categories, ...aiData.categories])),
+    categories: Array.from(
+      new Set([...baseIntent.categories, ...aiData.categories]),
+    ),
     wantsNearby: aiData.wantsNearby || baseIntent.wantsNearby,
     wantsFastQueue: aiData.wantsFastQueue || baseIntent.wantsFastQueue,
     summary: aiData.summary || baseIntent.summary,
@@ -292,7 +137,10 @@ function parseRetryAfterMs(error: unknown): number | null {
   if (!headers) return null;
 
   let raw: unknown = headers["retry-after"] ?? headers["Retry-After"];
-  if (!raw && typeof (headers as { get?: (k: string) => unknown }).get === "function") {
+  if (
+    !raw &&
+    typeof (headers as { get?: (k: string) => unknown }).get === "function"
+  ) {
     raw = (headers as { get: (k: string) => unknown }).get("retry-after");
   }
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -335,13 +183,8 @@ function classifyGeminiFailure(error: unknown): {
     upper.includes("401") ||
     upper.includes("403")
   ) {
-    return {
-      reason: "config",
-      cooldownMs: 5 * 60_000,
-      message: FALLBACK_NOTICE,
-    };
+    return { reason: "config", cooldownMs: 5 * 60_000, message: FALLBACK_NOTICE };
   }
-
   if (upper.includes("QUOTA") || upper.includes("BILLING") || upper.includes("CREDITS")) {
     return {
       reason: "quota",
@@ -349,44 +192,36 @@ function classifyGeminiFailure(error: unknown): {
       message: FALLBACK_NOTICE,
     };
   }
-
-  if (upper.includes("RESOURCE_EXHAUSTED") || upper.includes("429") || upper.includes("RATE LIMIT")) {
+  if (
+    upper.includes("RESOURCE_EXHAUSTED") ||
+    upper.includes("429") ||
+    upper.includes("RATE LIMIT")
+  ) {
     return {
       reason: "rate_limit",
       cooldownMs: retryAfterMs ?? 60_000,
       message: FALLBACK_NOTICE,
     };
   }
-
   if (upper.includes("TIMEOUT") || upper.includes("ABORT") || upper.includes("TIMED OUT")) {
-    return {
-      reason: "timeout",
-      cooldownMs: 25_000,
-      message: FALLBACK_NOTICE,
-    };
+    return { reason: "timeout", cooldownMs: 25_000, message: FALLBACK_NOTICE };
   }
-
-  if (upper.includes("JSON") || upper.includes("INVALID RESPONSE") || upper.includes("EMPTY RESPONSE")) {
-    return {
-      reason: "invalid_response",
-      cooldownMs: 0,
-      message: FALLBACK_NOTICE,
-    };
+  if (
+    upper.includes("JSON") ||
+    upper.includes("INVALID RESPONSE") ||
+    upper.includes("EMPTY RESPONSE")
+  ) {
+    return { reason: "invalid_response", cooldownMs: 0, message: FALLBACK_NOTICE };
   }
-
-  if (upper.includes("FETCH") || upper.includes("NETWORK") || upper.includes("ENOTFOUND") || upper.includes("ECONN")) {
-    return {
-      reason: "network",
-      cooldownMs: 20_000,
-      message: FALLBACK_NOTICE,
-    };
+  if (
+    upper.includes("FETCH") ||
+    upper.includes("NETWORK") ||
+    upper.includes("ENOTFOUND") ||
+    upper.includes("ECONN")
+  ) {
+    return { reason: "network", cooldownMs: 20_000, message: FALLBACK_NOTICE };
   }
-
-  return {
-    reason: "unavailable",
-    cooldownMs: 30_000,
-    message: FALLBACK_NOTICE,
-  };
+  return { reason: "unavailable", cooldownMs: 30_000, message: FALLBACK_NOTICE };
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -459,22 +294,16 @@ async function extractIntentWithGemini(
     throw new Error("Invalid response structure from AI search.");
   }
 
-  const keywords = sanitizeStringArray(parsed.keywords, 8);
-  const categories = sanitizeStringArray(parsed.categories, 4);
-  const wantsNearby = parsed.wantsNearby === true;
-  const wantsFastQueue = parsed.wantsFastQueue === true;
-  const summary =
-    typeof parsed.summary === "string" && parsed.summary.trim()
-      ? parsed.summary.trim().slice(0, 100)
-      : "";
-
   return {
     loadedAt: Date.now(),
-    keywords,
-    categories,
-    wantsNearby,
-    wantsFastQueue,
-    summary,
+    keywords: sanitizeStringArray(parsed.keywords, 8),
+    categories: sanitizeStringArray(parsed.categories, 4),
+    wantsNearby: parsed.wantsNearby === true,
+    wantsFastQueue: parsed.wantsFastQueue === true,
+    summary:
+      typeof parsed.summary === "string" && parsed.summary.trim()
+        ? parsed.summary.trim().slice(0, 100)
+        : "",
   };
 }
 
@@ -484,6 +313,8 @@ function isSimpleShortQuery(query: string): boolean {
 }
 
 export async function POST(request: Request) {
+  const startedAt = performance.now();
+
   let body: unknown;
   try {
     body = await request.json();
@@ -502,70 +333,244 @@ export async function POST(request: Request) {
   }
 
   const rawQuery =
-    typeof body.query === "string" ? body.query.trim().slice(0, MAX_QUERY_LENGTH) : "";
+    typeof body.query === "string"
+      ? body.query.trim().slice(0, MAX_QUERY_LENGTH)
+      : "";
   const aiEnabled = body.aiEnabled === true;
   const selectedCategory =
     typeof body.category === "string" ? body.category.trim().slice(0, 80) : "";
-  const offset = clampInt(body.offset, 0, 0, 500);
-  const limit = clampInt(body.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const coordinates = readCoordinates(body.latitude, body.longitude);
+  const offset = clampSearchInt(body.offset, 0, 0, 500);
+  const limit = clampSearchInt(
+    body.limit,
+    DEFAULT_SEARCH_LIMIT,
+    1,
+    MAX_SEARCH_LIMIT,
+  );
+  const coordinates = readSearchCoordinates(body.latitude, body.longitude);
   const skipAiExpansion = body.skipAi === true;
 
-  let candidates: SearchProjectCandidate[] = [];
-  let categories: string[] = [];
-  let catalogWasCached = false;
+  const baseIntent = parseSearchIntent(rawQuery);
+  const aiAvailable = hasGeminiConfig();
+  const supabase = await createClient();
 
-  try {
-    const supabase = await createClient();
-    const loaded = await loadSearchCandidates(supabase);
-    candidates = loaded.candidates;
-    categories = loaded.categories;
-    catalogWasCached = loaded.cached;
-  } catch (error) {
-    console.error("Search catalog load failed:", error);
-    return NextResponse.json(
-      { error: "Could not load businesses right now. Please try again." },
-      { status: 500 },
-    );
+  // Fast path if a caller sends aiEnabled:false here — zero Gemini work, direct SQL Fast Search
+  if (!rawQuery || !aiEnabled) {
+    const dbStart = performance.now();
+    try {
+      const loaded = await searchProjectsFastDb(supabase, {
+        query: rawQuery,
+        keywords: baseIntent.keywords,
+        selectedCategory,
+      });
+      const dbMs = performance.now() - dbStart;
+      const rankStart = performance.now();
+      const ranked = rankAndFilterProjects(loaded.candidates, baseIntent, {
+        selectedCategory,
+        coordinates,
+      });
+      const sliced = ranked.slice(offset, offset + limit);
+      const nextOffset = offset + sliced.length;
+      const rankMs = performance.now() - rankStart;
+      const totalMs = performance.now() - startedAt;
+
+      const response: SearchApiResponse = {
+        items: sliced,
+        total: ranked.length,
+        offset,
+        limit,
+        hasMore: nextOffset < ranked.length,
+        nextOffset,
+        categories: loaded.categories,
+        intent: baseIntent,
+        aiUsed: false,
+        aiAvailable,
+        aiFallback: false,
+        aiSkippedReason: rawQuery ? "disabled" : "empty",
+        aiSummary: baseIntent.summary || undefined,
+        suggestions:
+          ranked.length === 0
+            ? buildBroaderSuggestions(loaded.categories, baseIntent)
+            : undefined,
+        cached: loaded.cached,
+      };
+      return NextResponse.json(response, {
+        headers: {
+          "Server-Timing": `db;dur=${dbMs.toFixed(1)}, rank;dur=${rankMs.toFixed(1)}, total;dur=${totalMs.toFixed(1)}`,
+        },
+      });
+    } catch (error) {
+      console.error("Search catalog load failed:", error);
+      return NextResponse.json(
+        { error: "Could not load businesses right now. Please try again." },
+        { status: 500 },
+      );
+    }
   }
 
-  const baseIntent = parseSearchIntent(rawQuery);
-  const localRanked = rankAndFilterProjects(candidates, baseIntent, {
-    selectedCategory,
-    coordinates,
-  });
-
   let activeIntent: SearchIntent = baseIntent;
-  let finalRanked = localRanked;
   let aiUsed = false;
   let aiFallback = false;
   let aiFallbackReason: SearchFallbackReason | undefined;
   let aiSkippedReason: SearchApiResponse["aiSkippedReason"];
   let aiError: string | undefined;
+  let aiMs = 0;
   let intentWasCached = false;
-  const aiAvailable = hasGeminiConfig();
+  let candidates: SearchProjectCandidate[] = [];
+  let categories: string[] = [];
+  let catalogWasCached = false;
 
-  // Strict hybrid decision: never call Gemini when disabled, paginating, blank, or already a strong direct match.
-  if (!rawQuery) {
-    aiSkippedReason = "empty";
-  } else if (!aiEnabled) {
-    aiSkippedReason = "disabled";
-  } else if (skipAiExpansion || offset > 0) {
-    aiSkippedReason = undefined;
-  } else if (hasStrongDirectMatch(candidates, rawQuery)) {
-    aiSkippedReason = "direct_match";
-  } else if (isSimpleShortQuery(rawQuery) && localRanked.length > 0 && !baseIntent.isNaturalLanguage) {
-    aiSkippedReason = "short_query";
-  } else {
-    const cachedExtraction = getCachedExtraction(rawQuery);
-    if (cachedExtraction) {
+  const canTryAi =
+    !skipAiExpansion &&
+    offset === 0 &&
+    !isSimpleShortQuery(rawQuery) &&
+    aiAvailable &&
+    Date.now() >= circuit.cooldownUntil;
+
+  const cachedExtraction =
+    !skipAiExpansion && offset === 0 ? getCachedExtraction(rawQuery) : null;
+
+  const dbStart = performance.now();
+
+  if (cachedExtraction) {
+    // Instant intent hit — only load catalog!
+    try {
+      const loaded = await loadCatalogCached(supabase);
+      candidates = loaded.candidates;
+      categories = loaded.categories;
+      catalogWasCached = loaded.cached;
       activeIntent = applyAiExtraction(baseIntent, cachedExtraction);
       aiUsed = true;
       intentWasCached = true;
-      finalRanked = rankAndFilterProjects(candidates, activeIntent, {
+    } catch (error) {
+      console.error("Search catalog load failed:", error);
+      return NextResponse.json(
+        { error: "Could not load businesses right now. Please try again." },
+        { status: 500 },
+      );
+    }
+  } else if (canTryAi && baseIntent.isNaturalLanguage) {
+    // Run database catalog fetch AND Gemini intent extraction IN PARALLEL
+    // (cuts total AI Search latency by the entire database roundtrip!)
+    const knownCategories = await loadCategoriesCached(supabase).catch(() => []);
+    const aiStart = performance.now();
+    const [catalogResult, aiResult] = await Promise.allSettled([
+      loadCatalogCached(supabase),
+      extractIntentWithGemini(rawQuery, knownCategories),
+    ]);
+    aiMs = performance.now() - aiStart;
+
+    if (catalogResult.status === "rejected") {
+      console.error("Search catalog load failed:", catalogResult.reason);
+      return NextResponse.json(
+        { error: "Could not load businesses right now. Please try again." },
+        { status: 500 },
+      );
+    }
+
+    candidates = catalogResult.value.candidates;
+    categories = catalogResult.value.categories;
+    catalogWasCached = catalogResult.value.cached;
+
+    if (aiResult.status === "fulfilled") {
+      const extracted = aiResult.value;
+      circuit.consecutiveFailures = 0;
+      circuit.cooldownUntil = 0;
+      circuit.reason = null;
+      setCachedExtraction(rawQuery, {
+        keywords: extracted.keywords,
+        categories: extracted.categories,
+        wantsNearby: extracted.wantsNearby,
+        wantsFastQueue: extracted.wantsFastQueue,
+        summary: extracted.summary,
+      });
+      activeIntent = applyAiExtraction(baseIntent, extracted);
+      aiUsed = true;
+    } else {
+      const failure = classifyGeminiFailure(aiResult.reason);
+      circuit.consecutiveFailures += 1;
+      if (
+        failure.reason === "rate_limit" ||
+        failure.reason === "quota" ||
+        failure.reason === "config" ||
+        circuit.consecutiveFailures >= 3
+      ) {
+        circuit.cooldownUntil = Date.now() + Math.max(failure.cooldownMs, 25_000);
+        circuit.reason = failure.reason;
+      }
+      aiFallback = true;
+      aiFallbackReason = failure.reason;
+      aiError = failure.message;
+    }
+  } else {
+    // Load catalog first so direct business/service matches skip Gemini completely
+    try {
+      const loaded = await loadCatalogCached(supabase);
+      candidates = loaded.candidates;
+      categories = loaded.categories;
+      catalogWasCached = loaded.cached;
+    } catch (error) {
+      console.error("Search catalog load failed:", error);
+      return NextResponse.json(
+        { error: "Could not load businesses right now. Please try again." },
+        { status: 500 },
+      );
+    }
+
+    if (skipAiExpansion || offset > 0) {
+      aiSkippedReason = undefined;
+    } else if (hasStrongDirectMatch(candidates, rawQuery)) {
+      aiSkippedReason = "direct_match";
+    } else if (isSimpleShortQuery(rawQuery) && !baseIntent.isNaturalLanguage) {
+      const previewMatches = rankAndFilterProjects(candidates, baseIntent, {
         selectedCategory,
         coordinates,
       });
+      if (previewMatches.length > 0) {
+        aiSkippedReason = "short_query";
+      } else if (!aiAvailable) {
+        aiFallback = true;
+        aiFallbackReason = "config";
+        aiError = FALLBACK_NOTICE;
+      } else if (Date.now() < circuit.cooldownUntil) {
+        aiFallback = true;
+        aiFallbackReason = circuit.reason ?? "rate_limit";
+        aiSkippedReason = "cooldown";
+        aiError = FALLBACK_NOTICE;
+      } else {
+        const aiStart = performance.now();
+        try {
+          const extracted = await extractIntentWithGemini(rawQuery, categories);
+          aiMs = performance.now() - aiStart;
+          circuit.consecutiveFailures = 0;
+          circuit.cooldownUntil = 0;
+          circuit.reason = null;
+          setCachedExtraction(rawQuery, {
+            keywords: extracted.keywords,
+            categories: extracted.categories,
+            wantsNearby: extracted.wantsNearby,
+            wantsFastQueue: extracted.wantsFastQueue,
+            summary: extracted.summary,
+          });
+          activeIntent = applyAiExtraction(baseIntent, extracted);
+          aiUsed = true;
+        } catch (error) {
+          aiMs = performance.now() - aiStart;
+          const failure = classifyGeminiFailure(error);
+          circuit.consecutiveFailures += 1;
+          if (
+            failure.reason === "rate_limit" ||
+            failure.reason === "quota" ||
+            failure.reason === "config" ||
+            circuit.consecutiveFailures >= 3
+          ) {
+            circuit.cooldownUntil = Date.now() + Math.max(failure.cooldownMs, 25_000);
+            circuit.reason = failure.reason;
+          }
+          aiFallback = true;
+          aiFallbackReason = failure.reason;
+          aiError = failure.message;
+        }
+      }
     } else if (!aiAvailable) {
       aiFallback = true;
       aiFallbackReason = "config";
@@ -576,8 +581,10 @@ export async function POST(request: Request) {
       aiSkippedReason = "cooldown";
       aiError = FALLBACK_NOTICE;
     } else {
+      const aiStart = performance.now();
       try {
         const extracted = await extractIntentWithGemini(rawQuery, categories);
+        aiMs = performance.now() - aiStart;
         circuit.consecutiveFailures = 0;
         circuit.cooldownUntil = 0;
         circuit.reason = null;
@@ -590,11 +597,8 @@ export async function POST(request: Request) {
         });
         activeIntent = applyAiExtraction(baseIntent, extracted);
         aiUsed = true;
-        finalRanked = rankAndFilterProjects(candidates, activeIntent, {
-          selectedCategory,
-          coordinates,
-        });
       } catch (error) {
+        aiMs = performance.now() - aiStart;
         const failure = classifyGeminiFailure(error);
         circuit.consecutiveFailures += 1;
         if (
@@ -609,15 +613,27 @@ export async function POST(request: Request) {
         aiFallback = true;
         aiFallbackReason = failure.reason;
         aiError = failure.message;
-        // Keep fast local search results intact so the customer is never blocked.
       }
     }
   }
 
+  const dbMs = Math.max(0, performance.now() - dbStart - aiMs);
+  const rankStart = performance.now();
+
+  const finalRanked = rankAndFilterProjects(candidates, activeIntent, {
+    selectedCategory,
+    coordinates,
+  });
+
   const sliced = finalRanked.slice(offset, offset + limit);
   const nextOffset = offset + sliced.length;
   const suggestions =
-    finalRanked.length === 0 ? buildBroaderSuggestions(categories, activeIntent) : undefined;
+    finalRanked.length === 0
+      ? buildBroaderSuggestions(categories, activeIntent)
+      : undefined;
+
+  const rankMs = performance.now() - rankStart;
+  const totalMs = performance.now() - startedAt;
 
   const response: SearchApiResponse = {
     items: sliced,
@@ -639,5 +655,9 @@ export async function POST(request: Request) {
     cached: catalogWasCached && (intentWasCached || !aiUsed),
   };
 
-  return NextResponse.json(response);
+  return NextResponse.json(response, {
+    headers: {
+      "Server-Timing": `db;dur=${dbMs.toFixed(1)}, ai;dur=${aiMs.toFixed(1)}, rank;dur=${rankMs.toFixed(1)}, total;dur=${totalMs.toFixed(1)}`,
+    },
+  });
 }

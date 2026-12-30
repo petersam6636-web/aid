@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -41,6 +42,8 @@ const PAGE_SIZE = 5;
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
 const RECENT_SEARCHES_KEY = "buzaid-recent-searches";
 const MAX_RECENT_SEARCHES = 8;
+const CLIENT_CACHE_MAX = 40;
+const CLIENT_CACHE_TTL_MS = 60_000;
 
 const SUGGESTED_QUERIES = [
   "My phone battery is damaged",
@@ -50,6 +53,33 @@ const SUGGESTED_QUERIES = [
   "I need a barber near me",
   "Laptop repair nearby",
 ];
+
+type ClientCacheEntry = {
+  savedAt: number;
+  data: SearchApiResponse;
+};
+
+const clientSearchCache = new Map<string, ClientCacheEntry>();
+
+function readClientCache(key: string): SearchApiResponse | null {
+  const entry = clientSearchCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > CLIENT_CACHE_TTL_MS) {
+    clientSearchCache.delete(key);
+    return null;
+  }
+  clientSearchCache.delete(key);
+  clientSearchCache.set(key, entry);
+  return entry.data;
+}
+
+function writeClientCache(key: string, data: SearchApiResponse) {
+  if (clientSearchCache.size >= CLIENT_CACHE_MAX) {
+    const oldest = clientSearchCache.keys().next().value;
+    if (oldest) clientSearchCache.delete(oldest);
+  }
+  clientSearchCache.set(key, { savedAt: Date.now(), data });
+}
 
 function readRecentSearches(): string[] {
   if (typeof window === "undefined") return [];
@@ -107,10 +137,15 @@ function SearchResultSkeleton() {
   );
 }
 
-function SearchResultCard({ project }: { project: SearchProjectResult }) {
-  const router = useRouter();
-  const { userId, authReady } = useApp();
-
+const SearchResultCard = memo(function SearchResultCard({
+  project,
+  eagerImage,
+  onSelectProject,
+}: {
+  project: SearchProjectResult;
+  eagerImage: boolean;
+  onSelectProject: (event: React.MouseEvent<HTMLAnchorElement>, projectId: string) => void;
+}) {
   const displayedServices =
     project.matchedServices.length > 0
       ? project.matchedServices
@@ -119,14 +154,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
   return (
     <Link
       href={`/home/${encodeURIComponent(project.id)}`}
-      onClick={(event) => {
-        if (authReady && !userId) {
-          event.preventDefault();
-          router.push(
-            `/register?next=${encodeURIComponent(`/home/${project.id}`)}`,
-          );
-        }
-      }}
+      onClick={(event) => onSelectProject(event, project.id)}
       className="group flex gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white p-3.5 transition hover:border-blue-300 hover:bg-[#EFF6FF]/40 dark:border-[#253247] dark:bg-[#111C2E] dark:hover:border-blue-500/50 dark:hover:bg-[#172A46]/60"
     >
       <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-blue-50 dark:border-[#253247] dark:bg-slate-800 sm:h-24 sm:w-24">
@@ -136,6 +164,7 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
             alt=""
             fill
             unoptimized
+            loading={eagerImage ? "eager" : "lazy"}
             sizes="96px"
             className="object-cover transition duration-300 group-hover:scale-105"
           />
@@ -210,11 +239,12 @@ function SearchResultCard({ project }: { project: SearchProjectResult }) {
       </div>
     </Link>
   );
-}
+});
 
 export default function SmartSearchClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { userId, authReady } = useApp();
 
   const initialQuery = searchParams.get("q") ?? "";
   const initialCategory = searchParams.get("category") ?? "All categories";
@@ -264,6 +294,18 @@ export default function SmartSearchClient() {
   const liveIntent = useMemo(
     () => parseSearchIntent(deferredQuery),
     [deferredQuery],
+  );
+
+  const handleSelectProject = useCallback(
+    (event: React.MouseEvent<HTMLAnchorElement>, projectId: string) => {
+      if (authReady && !userId) {
+        event.preventDefault();
+        router.push(
+          `/register?next=${encodeURIComponent(`/home/${projectId}`)}`,
+        );
+      }
+    },
+    [authReady, router, userId],
   );
 
   // Focus search input and hydrate stored preferences cleanly after mount
@@ -377,6 +419,36 @@ export default function SmartSearchClient() {
     }
   };
 
+  const applyResponsePayload = useCallback(
+    (payload: SearchApiResponse, offset: number, append: boolean) => {
+      startTransition(() => {
+        setCategories(payload.categories ?? []);
+        setEmptySuggestions(payload.suggestions ?? []);
+        setTotal(payload.total ?? 0);
+        setHasMore(Boolean(payload.hasMore));
+        setNextOffset(payload.nextOffset ?? offset + (payload.items?.length ?? 0));
+        setActiveIntent(payload.intent ?? null);
+        setAiUsed(Boolean(payload.aiUsed));
+        setAiFallback(Boolean(payload.aiFallback));
+        setAiSkippedReason(payload.aiSkippedReason);
+        setAiError(payload.aiError ?? null);
+        setResults((prev) => {
+          if (!append) return payload.items ?? [];
+          const seen = new Set(prev.map((item) => item.id));
+          const merged = [...prev];
+          for (const item of payload.items ?? []) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      });
+    },
+    [],
+  );
+
   const fetchChunk = useCallback(
     async ({
       searchText,
@@ -384,17 +456,40 @@ export default function SmartSearchClient() {
       append,
       skipAi = false,
       aiOverride,
+      bypassCache = false,
     }: {
       searchText: string;
       offset: number;
       append: boolean;
       skipAi?: boolean;
       aiOverride?: boolean;
+      bypassCache?: boolean;
     }) => {
       const effectiveAi = aiOverride ?? aiEnabled;
+      const useAiEndpoint = effectiveAi && Boolean(searchText) && !skipAi;
+      const endpoint = useAiEndpoint ? "/api/ai/search" : "/api/search/fast";
+      const coordKey = coordinates
+        ? `${coordinates.latitude.toFixed(3)},${coordinates.longitude.toFixed(3)}`
+        : "";
+      const cacheKey = `${useAiEndpoint ? "ai" : "fast"}::${searchText.toLocaleLowerCase()}::${category}::${coordKey}::${offset}`;
+
       if (!append) {
         abortRef.current?.abort();
       }
+
+      // Instant 0ms client cache hit for repeated queries, backspacing, and category flips
+      if (!bypassCache && !append) {
+        const cachedPayload = readClientCache(cacheKey);
+        if (cachedPayload) {
+          requestIdRef.current += 1;
+          clearStageTimer();
+          setLoadError(null);
+          setLoading(false);
+          applyResponsePayload(cachedPayload, offset, false);
+          return;
+        }
+      }
+
       const controller = new AbortController();
       if (!append) {
         abortRef.current = controller;
@@ -407,20 +502,20 @@ export default function SmartSearchClient() {
         setLoading(true);
         setLoadError(null);
         clearStageTimer();
-        if (searchText && effectiveAi && !skipAi) {
+        if (useAiEndpoint) {
           setLoadingStage("understanding");
           stageTimerRef.current = window.setTimeout(() => {
             if (currentRequestId === requestIdRef.current) {
               setLoadingStage("finding");
             }
-          }, 700);
+          }, 650);
         } else {
           setLoadingStage("finding");
         }
       }
 
       try {
-        const res = await fetch("/api/ai/search", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
@@ -449,30 +544,10 @@ export default function SmartSearchClient() {
           return;
         }
 
-        startTransition(() => {
-          setCategories(payload.categories ?? []);
-          setEmptySuggestions(payload.suggestions ?? []);
-          setTotal(payload.total ?? 0);
-          setHasMore(Boolean(payload.hasMore));
-          setNextOffset(payload.nextOffset ?? offset + (payload.items?.length ?? 0));
-          setActiveIntent(payload.intent ?? null);
-          setAiUsed(Boolean(payload.aiUsed));
-          setAiFallback(Boolean(payload.aiFallback));
-          setAiSkippedReason(payload.aiSkippedReason);
-          setAiError(payload.aiError ?? null);
-          setResults((prev) => {
-            if (!append) return payload.items ?? [];
-            const seen = new Set(prev.map((item) => item.id));
-            const merged = [...prev];
-            for (const item of payload.items ?? []) {
-              if (!seen.has(item.id)) {
-                seen.add(item.id);
-                merged.push(item);
-              }
-            }
-            return merged;
-          });
-        });
+        if (!append) {
+          writeClientCache(cacheKey, payload);
+        }
+        applyResponsePayload(payload, offset, append);
       } catch (error) {
         if ((error as { name?: string })?.name === "AbortError") {
           return;
@@ -489,10 +564,10 @@ export default function SmartSearchClient() {
         }
       }
     },
-    [aiEnabled, category, coordinates],
+    [aiEnabled, applyResponsePayload, category, coordinates],
   );
 
-  // Trigger debounced chunked search cleanly (skips duplicate auto-call after explicit submit)
+  // Trigger debounced chunked search (Fast Search: 120ms, AI Search: 320ms, Empty: 0ms)
   useEffect(() => {
     if (!prefHydrated) return;
     const trimmed = deferredQuery.trim();
@@ -505,7 +580,7 @@ export default function SmartSearchClient() {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
     }
-    const delay = trimmed ? (aiEnabled ? 360 : 180) : 0;
+    const delay = trimmed ? (aiEnabled ? 320 : 120) : 0;
     debounceTimerRef.current = window.setTimeout(() => {
       void fetchChunk({ searchText: trimmed, offset: 0, append: false });
     }, delay);
@@ -569,7 +644,7 @@ export default function SmartSearchClient() {
     setLoading(false);
   };
 
-  const submitSearchNow = (rawValue: string) => {
+  const submitSearchNow = (rawValue: string, bypassCache = false) => {
     const trimmed = rawValue.trim();
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
@@ -580,7 +655,12 @@ export default function SmartSearchClient() {
     if (trimmed) {
       setRecentSearches(saveRecentSearch(trimmed));
     }
-    void fetchChunk({ searchText: trimmed, offset: 0, append: false });
+    void fetchChunk({
+      searchText: trimmed,
+      offset: 0,
+      append: false,
+      bypassCache,
+    });
   };
 
   const applyQuickQuery = (value: string) => {
@@ -617,12 +697,12 @@ export default function SmartSearchClient() {
   const statusBadgeLabel = aiUsed
     ? "AI Search"
     : !aiEnabled
-      ? "Regular Search"
+      ? "Fast Search"
       : aiFallback
-        ? "Regular Search"
+        ? "Fast Search"
         : aiSkippedReason === "direct_match"
           ? "Instant Match"
-          : "Smart Search";
+          : "Fast Search";
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 text-[#0F172A] dark:bg-[#0B1220] dark:text-[#F8FAFC]">
@@ -698,8 +778,8 @@ export default function SmartSearchClient() {
                 onClick={() => toggleAiSearch()}
                 title={
                   aiEnabled
-                    ? "AI Search is ON — tap to use regular search"
-                    : "AI Search is OFF — tap to enable AI Search"
+                    ? "AI Search is ON — tap to switch to Fast Search"
+                    : "Fast Search is ON — tap to enable AI Search"
                 }
                 className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   aiEnabled
@@ -783,20 +863,20 @@ export default function SmartSearchClient() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-blue-400">
                   <Sparkles size={13} aria-hidden="true" />
-                  {aiEnabled ? "AI Search is ON" : "Regular Search is ON"}
+                  {aiEnabled ? "AI Search is ON" : "Fast Search is ON"}
                 </h2>
                 <button
                   type="button"
                   onClick={() => toggleAiSearch()}
                   className="text-xs font-semibold text-[#2563EB] transition hover:underline dark:text-blue-400"
                 >
-                  {aiEnabled ? "Switch to regular" : "Enable AI Search"}
+                  {aiEnabled ? "Switch to Fast Search" : "Enable AI Search"}
                 </button>
               </div>
               <p className="mt-1 text-xs text-[#64748B] dark:text-[#94A3B8]">
                 {aiEnabled
                   ? "Describe your problem in plain English — like a broken screen, leaking pipe, or braiding hair."
-                  : "Search directly by business name, service name, category, or keywords."}
+                  : "Direct database search without AI — fast lookups by business name, service, category, or keywords."}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {SUGGESTED_QUERIES.map((suggestion) => (
@@ -855,7 +935,7 @@ export default function SmartSearchClient() {
           </div>
         )}
 
-        {/* Prompt for location when the query asks for nearby/closer services */}
+        {/* Prompt for location when query asks for nearby/closer services */}
         {hasQuery && displayIntent?.wantsNearby && !coordinates && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-[#EFF6FF] px-4 py-3 text-xs text-[#0F172A] dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#F8FAFC]">
             <span className="flex items-center gap-2">
@@ -880,7 +960,7 @@ export default function SmartSearchClient() {
           </p>
         )}
 
-        {/* Calm notice when AI fell back automatically to regular search */}
+        {/* Calm notice when AI fell back automatically to Fast Search */}
         {aiFallback && aiError && (
           <div
             role="status"
@@ -895,7 +975,7 @@ export default function SmartSearchClient() {
               onClick={() => toggleAiSearch(false)}
               className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#111C2E] dark:text-amber-100"
             >
-              Keep regular search
+              Keep Fast Search
             </button>
           </div>
         )}
@@ -908,7 +988,7 @@ export default function SmartSearchClient() {
             <p>{loadError}</p>
             <button
               type="button"
-              onClick={() => submitSearchNow(query)}
+              onClick={() => submitSearchNow(query, true)}
               className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
             >
               Try again
@@ -937,8 +1017,13 @@ export default function SmartSearchClient() {
             </div>
           ) : results.length > 0 ? (
             <div className="space-y-3">
-              {results.map((project) => (
-                <SearchResultCard key={project.id} project={project} />
+              {results.map((project, index) => (
+                <SearchResultCard
+                  key={project.id}
+                  project={project}
+                  eagerImage={index < 2}
+                  onSelectProject={handleSelectProject}
+                />
               ))}
             </div>
           ) : (
