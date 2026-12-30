@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
-  hasGeminiConfig,
-  runWithGerminiFailover,
+  hasSearchGeminiConfig,
+  runWithSearchGermini,
 } from "@/lib/ai/gemini-server";
 import {
   GerminiPoolError,
@@ -34,9 +34,6 @@ const INTENT_CACHE_TTL_MS = 10 * 60_000;
 const INTENT_CACHE_MAX = 300;
 const AI_TIMEOUT_MS = 4_500;
 const DEFAULT_SEARCH_MODEL = "gemini-3.5-flash-lite";
-
-const FALLBACK_NOTICE =
-  "AI search is temporarily unavailable. We've switched to regular search so you can continue finding services.";
 
 type CachedAiExtraction = {
   loadedAt: number;
@@ -156,8 +153,7 @@ async function extractIntentWithGerminiPool(
 
   const prompt = `Query: "${query}"\nCatalog categories: ${categoryList}\nExtract up to 8 relevant lowercase service keywords, up to 3 matching categories, proximity intent (wantsNearby), short-queue intent (wantsFastQueue), and a friendly summary under 12 words.`;
 
-  const { value: interaction } = await runWithGerminiFailover({
-    feature: "ai_search",
+  const { value: interaction } = await runWithSearchGermini({
     timeoutMs: AI_TIMEOUT_MS,
     operation: (client) =>
       client.interactions.create({
@@ -256,7 +252,7 @@ export async function POST(request: Request) {
   const skipAiExpansion = body.skipAi === true;
 
   const baseIntent = parseSearchIntent(rawQuery);
-  const aiAvailable = hasGeminiConfig();
+  const aiAvailable = hasSearchGeminiConfig();
   const supabase = await createClient();
 
   // Fast path if aiEnabled is false — zero GERMINI work, direct SQL Fast Search
@@ -348,7 +344,7 @@ export async function POST(request: Request) {
       );
     }
   } else if (canTryAi && baseIntent.isNaturalLanguage) {
-    // Run DB catalog retrieval AND centralized 7-key GERMINI intent extraction IN PARALLEL
+    // Run DB catalog retrieval AND isolated KEY 3 AI Search intent extraction IN PARALLEL
     const knownCategories = await loadCategoriesCached(supabase).catch(() => []);
     const aiStart = performance.now();
     const [catalogResult, aiResult] = await Promise.allSettled([
@@ -383,7 +379,7 @@ export async function POST(request: Request) {
     } else {
       aiFallback = true;
       aiFallbackReason = classifySearchFallback(aiResult.reason);
-      aiError = FALLBACK_NOTICE;
+      aiError = undefined;
     }
   } else {
     try {
@@ -413,7 +409,7 @@ export async function POST(request: Request) {
       } else if (!aiAvailable) {
         aiFallback = true;
         aiFallbackReason = "config";
-        aiError = FALLBACK_NOTICE;
+        aiError = undefined;
       } else {
         const aiStart = performance.now();
         try {
@@ -432,13 +428,13 @@ export async function POST(request: Request) {
           aiMs = performance.now() - aiStart;
           aiFallback = true;
           aiFallbackReason = classifySearchFallback(error);
-          aiError = FALLBACK_NOTICE;
+          aiError = undefined;
         }
       }
     } else if (!aiAvailable) {
       aiFallback = true;
       aiFallbackReason = "config";
-      aiError = FALLBACK_NOTICE;
+      aiError = undefined;
     } else {
       const aiStart = performance.now();
       try {
@@ -457,7 +453,7 @@ export async function POST(request: Request) {
         aiMs = performance.now() - aiStart;
         aiFallback = true;
         aiFallbackReason = classifySearchFallback(error);
-        aiError = FALLBACK_NOTICE;
+        aiError = undefined;
       }
     }
   }

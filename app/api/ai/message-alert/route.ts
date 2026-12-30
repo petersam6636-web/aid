@@ -3,12 +3,12 @@ import { requireBusinessOwner } from "@/lib/ai/auth";
 import {
   formatBusinessContext,
   getGeminiModelName,
-  hasGeminiConfig,
+  hasChatGeminiConfig,
   isBlankOrSystemOnlyMessage,
   mapGeminiError,
   normalizePriority,
   previewMessageText,
-  runWithGerminiFailover,
+  runWithChatGerminiFailover,
   type MessagePriority,
 } from "@/lib/ai/gemini-server";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
@@ -187,7 +187,7 @@ export async function POST(request: Request) {
   const customerName = customerRes.data?.user_name?.trim() || "Customer";
   const preview = previewMessageText(targetMessage.content, targetMessage.attachments);
 
-  if (!hasGeminiConfig()) {
+  if (!hasChatGeminiConfig()) {
     return NextResponse.json(
       { error: "BuzAid ai is missing GERMINI_API_KEY on the server." },
       { status: 503 },
@@ -230,7 +230,7 @@ ${transcript}
 Evaluate the latest customer message: "${targetMessage.content?.trim() || "[Attachment]"}"`;
 
   try {
-    const { value: interaction } = await runWithGerminiFailover({
+    const { value: interaction } = await runWithChatGerminiFailover({
       feature: "message_alert",
       timeoutMs: 12_000,
       operation: (client) =>

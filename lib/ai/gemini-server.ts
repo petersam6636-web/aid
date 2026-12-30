@@ -4,6 +4,8 @@ import type { GoogleGenAI } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ProjectRow } from "@/types";
 import {
+  CHAT_GERMINI_KEY_IDS,
+  SEARCH_GERMINI_KEY_IDS,
   classifyGerminiError,
   extractSafeProviderErrorDetails,
   getGerminiManager,
@@ -13,8 +15,11 @@ import {
   type GerminiFeature,
   type GerminiFailoverMeta,
   type GerminiKeyId,
+  type GerminiResetSource,
   type SafeProviderErrorDetails,
 } from "@/lib/ai/germini-manager";
+
+export { CHAT_GERMINI_KEY_IDS, SEARCH_GERMINI_KEY_IDS };
 
 export type MessagePriority = "high" | "normal" | "low";
 
@@ -24,12 +29,24 @@ export function hasGeminiConfig(): boolean {
   return getGerminiManager().hasConfiguredKeys();
 }
 
+export function hasChatGeminiConfig(): boolean {
+  return getGerminiManager().hasConfiguredKeysFor(CHAT_GERMINI_KEY_IDS);
+}
+
+export function hasSearchGeminiConfig(): boolean {
+  return getGerminiManager().hasConfiguredKeysFor(SEARCH_GERMINI_KEY_IDS);
+}
+
 export function getConfiguredGerminiKeyCount(): number {
   return getGerminiManager().getConfiguredKeyCount();
 }
 
+export function getConfiguredChatGerminiKeyCount(): number {
+  return getGerminiManager().getConfiguredKeyCountFor(CHAT_GERMINI_KEY_IDS);
+}
+
 export function getGeminiClient(): GoogleGenAI {
-  const client = getGerminiManager().getPreferredClient();
+  const client = getGerminiManager().getPreferredClientFor(CHAT_GERMINI_KEY_IDS);
   if (!client) {
     throw new Error(
       "BuzAid AI is not configured yet. Add GERMINI_API_KEY on the server to enable AI analysis.",
@@ -43,16 +60,62 @@ export async function runWithGerminiFailover<T>(options: {
   timeoutMs?: number;
   deadlineAtMs?: number;
   maxAttempts?: number;
+  allowedKeyIds?: readonly GerminiKeyId[];
   pinnedKeyId?: GerminiKeyId;
   signal?: AbortSignal;
   canFailover?: () => boolean;
   onAttemptEvent?: (event: GerminiAttemptEvent) => void;
   operation: (
     client: GoogleGenAI,
-    context: { keyId: string; attempt: number; signal: AbortSignal },
+    context: { keyId: GerminiKeyId; attempt: number; signal: AbortSignal },
   ) => Promise<T>;
 }): Promise<{ value: T; meta: GerminiFailoverMeta }> {
   return getGerminiManager().runWithFailover(options);
+}
+
+/**
+ * Strictly executes ChatPage / business assistant requests using ONLY
+ * KEY 1 (GERMINI_API_KEY) and KEY 2 (GERMINI_API_KEY2). Never touches KEY 3.
+ */
+export async function runWithChatGerminiFailover<T>(options: {
+  feature: GerminiFeature;
+  timeoutMs?: number;
+  deadlineAtMs?: number;
+  maxAttempts?: number;
+  signal?: AbortSignal;
+  canFailover?: () => boolean;
+  onAttemptEvent?: (event: GerminiAttemptEvent) => void;
+  operation: (
+    client: GoogleGenAI,
+    context: { keyId: GerminiKeyId; attempt: number; signal: AbortSignal },
+  ) => Promise<T>;
+}): Promise<{ value: T; meta: GerminiFailoverMeta }> {
+  return getGerminiManager().runWithFailover({
+    ...options,
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+  });
+}
+
+/**
+ * Strictly executes Home Page AI Search requests using ONLY
+ * KEY 3 (GERMINI_API_KEY3). Never touches KEY 1 or KEY 2.
+ */
+export async function runWithSearchGermini<T>(options: {
+  timeoutMs?: number;
+  deadlineAtMs?: number;
+  signal?: AbortSignal;
+  onAttemptEvent?: (event: GerminiAttemptEvent) => void;
+  operation: (
+    client: GoogleGenAI,
+    context: { keyId: GerminiKeyId; attempt: number; signal: AbortSignal },
+  ) => Promise<T>;
+}): Promise<{ value: T; meta: GerminiFailoverMeta }> {
+  return getGerminiManager().runWithFailover({
+    ...options,
+    feature: "ai_search",
+    allowedKeyIds: SEARCH_GERMINI_KEY_IDS,
+    maxAttempts: 1,
+  });
 }
 
 export function getGeminiModelName(): string {
@@ -77,6 +140,10 @@ export function mapGeminiError(error: unknown): {
   message: string;
   category: GerminiErrorCategory;
   retryable: boolean;
+  resetAt?: string;
+  resetSource?: GerminiResetSource;
+  retryAfterSeconds?: number;
+  sharedQuotaSuspected?: boolean;
 } {
   if (error instanceof GerminiPoolError) {
     return {
@@ -87,6 +154,12 @@ export function mapGeminiError(error: unknown): {
         error.category !== "invalid_request" &&
         error.category !== "not_configured" &&
         error.category !== "app_error",
+      ...(error.resetAt ? { resetAt: error.resetAt } : {}),
+      ...(error.resetSource ? { resetSource: error.resetSource } : {}),
+      ...(typeof error.retryAfterSeconds === "number"
+        ? { retryAfterSeconds: error.retryAfterSeconds }
+        : {}),
+      ...(error.sharedQuotaSuspected ? { sharedQuotaSuspected: true } : {}),
     };
   }
   const classified = classifyGerminiError(error);
@@ -98,6 +171,11 @@ export function mapGeminiError(error: unknown): {
       classified.category !== "invalid_request" &&
       classified.category !== "not_configured" &&
       classified.category !== "app_error",
+    ...(classified.resetAt ? { resetAt: classified.resetAt } : {}),
+    ...(classified.resetSource ? { resetSource: classified.resetSource } : {}),
+    ...(typeof classified.retryAfterSeconds === "number"
+      ? { retryAfterSeconds: classified.retryAfterSeconds }
+      : {}),
   };
 }
 

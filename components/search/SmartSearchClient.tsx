@@ -14,7 +14,6 @@ import {
   useTransition,
 } from "react";
 import {
-  AlertCircle,
   ArrowLeft,
   Clock,
   LocateFixed,
@@ -271,7 +270,6 @@ export default function SmartSearchClient() {
   const [aiFallback, setAiFallback] = useState(false);
   const [aiSkippedReason, setAiSkippedReason] =
     useState<SearchApiResponse["aiSkippedReason"]>(undefined);
-  const [aiError, setAiError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -420,7 +418,20 @@ export default function SmartSearchClient() {
   };
 
   const applyResponsePayload = useCallback(
-    (payload: SearchApiResponse, offset: number, append: boolean) => {
+    (payload: SearchApiResponse, offset: number, append: boolean, searchText: string) => {
+      const shouldAutoSwitchToFast =
+        Boolean(payload.aiFallback) &&
+        (payload.aiFallbackReason === "quota" ||
+          payload.aiFallbackReason === "rate_limit" ||
+          payload.aiFallbackReason === "config" ||
+          payload.aiFallbackReason === "unavailable" ||
+          payload.aiFallbackReason === "timeout");
+
+      if (shouldAutoSwitchToFast) {
+        // Prevent a duplicate Fast Search fetch right after flipping aiEnabled off for this session.
+        skipNextAutoFetchRef.current = `${searchText.trim()}::0::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
+      }
+
       startTransition(() => {
         setCategories(payload.categories ?? []);
         setEmptySuggestions(payload.suggestions ?? []);
@@ -431,7 +442,9 @@ export default function SmartSearchClient() {
         setAiUsed(Boolean(payload.aiUsed));
         setAiFallback(Boolean(payload.aiFallback));
         setAiSkippedReason(payload.aiSkippedReason);
-        setAiError(payload.aiError ?? null);
+        if (shouldAutoSwitchToFast) {
+          setAiEnabled(false);
+        }
         setResults((prev) => {
           if (!append) return payload.items ?? [];
           const seen = new Set(prev.map((item) => item.id));
@@ -446,7 +459,7 @@ export default function SmartSearchClient() {
         });
       });
     },
-    [],
+    [category, coordinates],
   );
 
   const fetchChunk = useCallback(
@@ -485,7 +498,7 @@ export default function SmartSearchClient() {
           clearStageTimer();
           setLoadError(null);
           setLoading(false);
-          applyResponsePayload(cachedPayload, offset, false);
+          applyResponsePayload(cachedPayload, offset, false, searchText);
           return;
         }
       }
@@ -547,7 +560,7 @@ export default function SmartSearchClient() {
         if (!append) {
           writeClientCache(cacheKey, payload);
         }
-        applyResponsePayload(payload, offset, append);
+        applyResponsePayload(payload, offset, append, searchText);
       } catch (error) {
         if ((error as { name?: string })?.name === "AbortError") {
           return;
@@ -633,7 +646,6 @@ export default function SmartSearchClient() {
     const resolved = typeof next === "boolean" ? next : !aiEnabled;
     setAiEnabled(resolved);
     writeStoredAiSearchPreference(resolved);
-    setAiError(null);
     setAiFallback(false);
     inputRef.current?.focus();
   };
@@ -677,7 +689,6 @@ export default function SmartSearchClient() {
 
   const handleClear = () => {
     setQuery("");
-    setAiError(null);
     setAiFallback(false);
     inputRef.current?.focus();
   };
@@ -958,26 +969,6 @@ export default function SmartSearchClient() {
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
             {locationError}
           </p>
-        )}
-
-        {/* Calm notice when AI fell back automatically to Fast Search */}
-        {aiFallback && aiError && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
-          >
-            <span className="flex items-center gap-2">
-              <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
-              {aiError}
-            </span>
-            <button
-              type="button"
-              onClick={() => toggleAiSearch(false)}
-              className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#111C2E] dark:text-amber-100"
-            >
-              Keep Fast Search
-            </button>
-          </div>
         )}
 
         {loadError && (

@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { hasSupabaseConfig } from "@/lib/supabase/fallback";
 import { requireBusinessOwner } from "@/lib/ai/auth";
 import { ALLOWED_AI_MODELS } from "@/lib/ai/config";
-import { getDefaultGrokModel, hasGrokConfig } from "@/lib/ai/grok-server";
+import {
+  getDefaultGeminiModel,
+  hasChatGeminiConfig,
+} from "@/lib/ai/gemini-server";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
 
 export async function GET() {
@@ -12,8 +15,8 @@ export async function GET() {
   const monitoring = await getServerCustomerMessageMonitoring(auth.context);
 
   return NextResponse.json({
-    configured: hasGrokConfig(),
-    defaultModel: getDefaultGrokModel(),
+    configured: hasChatGeminiConfig(),
+    defaultModel: getDefaultGeminiModel(),
     supportedModels: ALLOWED_AI_MODELS,
     businessName: auth.context.project.business_name,
     hasSupabaseConfig: hasSupabaseConfig(),

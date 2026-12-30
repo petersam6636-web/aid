@@ -4,7 +4,7 @@ import { getGerminiManager } from "@/lib/ai/germini-manager";
 
 /**
  * Strictly admin-only endpoint returning safe GERMINI pool health metrics.
- * Only exposes identifiers ("KEY 1".."KEY 7"), counts, statuses, and latency.
+ * Only exposes identifiers ("KEY 1".."KEY 3"), counts, statuses, and latency.
  * Never returns API key values or key prefixes.
  */
 export async function GET() {

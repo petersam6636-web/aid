@@ -57,7 +57,7 @@ export default function GerminiPoolMonitor() {
             GERMINI API Key Pool
           </h2>
           <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Proactive backup readiness and automatic failover across up to 7 server-side keys. Secret values are never shown.
+            Proactive backup readiness and automatic failover across 3 server-side keys (KEY 1–KEY 2 ChatPage, KEY 3 AI Search). Secret values are never shown.
           </p>
         </div>
         <button
@@ -215,13 +215,17 @@ export default function GerminiPoolMonitor() {
                       </span>
                     </td>
                     <td className="py-2.5 text-[#64748B] dark:text-[#94A3B8]">
-                      {key.preferred
-                        ? "Primary active"
-                        : key.nextBackup
-                          ? "Ready backup"
-                          : key.configured
-                            ? "Standby"
-                            : "Not set"}
+                      {key.id === "KEY 3"
+                        ? key.configured
+                          ? "AI Search only"
+                          : "AI Search (not set)"
+                        : key.preferred
+                          ? "ChatPage primary"
+                          : key.nextBackup
+                            ? "ChatPage backup"
+                            : key.configured
+                              ? "ChatPage standby"
+                              : "Not set"}
                     </td>
                     <td className="py-2.5 text-[#0F172A] dark:text-slate-200">
                       {key.successCount} / {key.failureCount}

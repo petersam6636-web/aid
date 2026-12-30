@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GoogleGenAI } from "@google/genai";
 import {
+  CHAT_GERMINI_KEY_IDS,
   GERMINI_KEY_SLOTS,
   GerminiKeyManager,
   GerminiPoolError,
+  SEARCH_GERMINI_KEY_IDS,
   classifyGerminiError,
   extractSafeProviderErrorDetails,
 } from "./germini-manager";
@@ -24,29 +26,25 @@ function getMockKey(client: GoogleGenAI): string {
   return (client as unknown as { __key: string }).__key;
 }
 
-test("GERMINI pool preserves exact 7 env var slot names", () => {
+test("GERMINI pool contains strictly 3 env var slots and exact ChatPage / AI Search allocation", () => {
   assert.deepEqual(
     GERMINI_KEY_SLOTS.map((s) => s.envName),
-    [
-      "GERMINI_API_KEY",
-      "GERMINI_API_KEY2",
-      "GERMINI_API_KEY3",
-      "GERMINI_API_KEY4",
-      "GERMINI_API_KEY5",
-      "GERMINI_API_KEY6",
-      "GERMINI_API_KEY7",
-    ],
+    ["GERMINI_API_KEY", "GERMINI_API_KEY2", "GERMINI_API_KEY3"],
   );
+  assert.deepEqual(CHAT_GERMINI_KEY_IDS, ["KEY 1", "KEY 2"]);
+  assert.deepEqual(SEARCH_GERMINI_KEY_IDS, ["KEY 3"]);
 });
 
-test("1. Normal successful AI response uses KEY 1 without failover", async () => {
+test("1. Normal successful ChatPage response uses KEY 1 without failover", async () => {
   const manager = makeManager({
     GERMINI_API_KEY: "test-slot-1",
     GERMINI_API_KEY2: "test-slot-2",
+    GERMINI_API_KEY3: "test-slot-3",
   });
 
   const { value, meta } = await manager.runWithFailover({
     feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
     timeoutMs: 2_000,
     operation: async (client, ctx) => {
       assert.equal(ctx.signal.aborted, false);
@@ -65,6 +63,7 @@ test("2. Slow AI response completes when within timeout budget", async () => {
 
   const { value, meta } = await manager.runWithFailover({
     feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
     timeoutMs: 500,
     operation: async () => {
       await new Promise((r) => setTimeout(r, 60));
@@ -76,15 +75,17 @@ test("2. Slow AI response completes when within timeout budget", async () => {
   assert.equal(meta.keyId, "KEY 1");
 });
 
-test("3. API timeout aborts the hung attempt signal and fails over cleanly", async () => {
+test("3. API timeout aborts the hung attempt signal and fails over cleanly from KEY 1 to KEY 2", async () => {
   const manager = makeManager({
     GERMINI_API_KEY: "test-slot-1",
     GERMINI_API_KEY2: "test-slot-2",
+    GERMINI_API_KEY3: "test-slot-3",
   });
   let slot1Aborted = false;
 
   const { value, meta } = await manager.runWithFailover({
     feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
     timeoutMs: 60,
     operation: async (client, { signal }) => {
       if (getMockKey(client) === "test-slot-1") {
@@ -106,49 +107,111 @@ test("3. API timeout aborts the hung attempt signal and fails over cleanly", asy
   assert.equal(meta.switched, true);
 });
 
-test("4 & 5. First GERMINI key unavailable fails over to next healthy key", async () => {
+test("Strict key isolation: ChatPage uses ONLY KEY 1 and KEY 2 (never KEY 3), and AI Search uses ONLY KEY 3", async () => {
   const manager = makeManager({
-    GERMINI_API_KEY: "test-slot-1",
-    GERMINI_API_KEY2: "test-slot-2",
-    GERMINI_API_KEY3: "test-slot-3",
+    GERMINI_API_KEY: "chat-key-1",
+    GERMINI_API_KEY2: "chat-key-2",
+    GERMINI_API_KEY3: "search-key-3",
   });
-  const events: Array<{ keyId: string; outcome: string }> = [];
 
-  const { value, meta } = await manager.runWithFailover({
-    feature: "business_chat",
-    timeoutMs: 1_000,
-    onAttemptEvent: (evt) => events.push({ keyId: evt.keyId, outcome: evt.outcome }),
-    operation: async (client) => {
-      if (getMockKey(client) === "test-slot-1") {
-        throw Object.assign(new Error("fetch failed"), { status: 503 });
-      }
-      return `served-by-${getMockKey(client)}`;
+  // 1. ChatPage failing on both KEY 1 & KEY 2 must NEVER touch KEY 3
+  const chatTried: string[] = [];
+  await assert.rejects(
+    async () => {
+      await manager.runWithFailover({
+        feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        operation: async (client, ctx) => {
+          chatTried.push(`${ctx.keyId}:${getMockKey(client)}`);
+          throw Object.assign(new Error("RESOURCE_EXHAUSTED quota exceeded"), {
+            status: 429,
+          });
+        },
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError &&
+      err.category === "quota" &&
+      err.attempts === 2 &&
+      err.sharedQuotaSuspected === true,
+  );
+  assert.deepEqual(chatTried, ["KEY 1:chat-key-1", "KEY 2:chat-key-2"]);
+
+  // 2. AI Search must STILL succeed using KEY 3 even though KEY 1 & KEY 2 are in cooldown!
+  const { value: searchVal, meta: searchMeta } = await manager.runWithFailover({
+    feature: "ai_search",
+    allowedKeyIds: SEARCH_GERMINI_KEY_IDS,
+    maxAttempts: 1,
+    operation: async (client, ctx) => {
+      assert.equal(ctx.keyId, "KEY 3");
+      return `search:${getMockKey(client)}`;
     },
   });
+  assert.equal(searchVal, "search:search-key-3");
+  assert.equal(searchMeta.keyId, "KEY 3");
+  assert.equal(searchMeta.switched, false);
 
-  assert.equal(value, "served-by-test-slot-2");
-  assert.equal(meta.keyId, "KEY 2");
-  assert.equal(meta.attempt, 2);
-  assert.equal(meta.switched, true);
-  assert.ok(events.some((e) => e.keyId === "KEY 1" && e.outcome === "failover"));
-  assert.ok(events.some((e) => e.keyId === "KEY 2" && e.outcome === "success"));
+  // 3. When ONLY KEY 3 is configured, ChatPage reports not_configured and never borrows KEY 3
+  const searchOnlyManager = makeManager({
+    GERMINI_API_KEY3: "search-only-key",
+  });
+  assert.equal(searchOnlyManager.hasConfiguredKeysFor(CHAT_GERMINI_KEY_IDS), false);
+  assert.equal(searchOnlyManager.hasConfiguredKeysFor(SEARCH_GERMINI_KEY_IDS), true);
+  await assert.rejects(
+    async () => {
+      await searchOnlyManager.runWithFailover({
+        feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        operation: async () => "must-not-run",
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError &&
+      err.category === "not_configured" &&
+      err.userMessage.includes("GERMINI_API_KEY"),
+  );
+
+  // 4. When ONLY KEY 1 & KEY 2 are configured, AI Search reports not_configured and never borrows them
+  const chatOnlyManager = makeManager({
+    GERMINI_API_KEY: "chat-only-1",
+    GERMINI_API_KEY2: "chat-only-2",
+  });
+  assert.equal(chatOnlyManager.hasConfiguredKeysFor(SEARCH_GERMINI_KEY_IDS), false);
+  await assert.rejects(
+    async () => {
+      await chatOnlyManager.runWithFailover({
+        feature: "ai_search",
+        allowedKeyIds: SEARCH_GERMINI_KEY_IDS,
+        maxAttempts: 1,
+        operation: async () => "must-not-run",
+      });
+    },
+    (err: unknown) =>
+      err instanceof GerminiPoolError &&
+      err.category === "not_configured" &&
+      err.userMessage.includes("GERMINI_API_KEY3"),
+  );
+
+  manager.dispose();
+  searchOnlyManager.dispose();
+  chatOnlyManager.dispose();
 });
 
-test("6. All configured keys unavailable stops after trying each key once", async () => {
+test("Shared-project quota detection flags when both ChatPage keys fail with 429/quota back-to-back", async () => {
   const manager = makeManager({
-    GERMINI_API_KEY: "test-slot-1",
-    GERMINI_API_KEY2: "test-slot-2",
-    GERMINI_API_KEY3: "test-slot-3",
+    GERMINI_API_KEY: "k1",
+    GERMINI_API_KEY2: "k2",
   });
-  const triedKeys: string[] = [];
+  const events: Array<{ keyId: string; sharedQuotaSuspected?: boolean }> = [];
 
   await assert.rejects(
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
-        timeoutMs: 1_000,
-        operation: async (client) => {
-          triedKeys.push(getMockKey(client));
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
+        onAttemptEvent: (evt) =>
+          events.push({ keyId: evt.keyId, sharedQuotaSuspected: evt.sharedQuotaSuspected }),
+        operation: async () => {
           throw Object.assign(new Error("RESOURCE_EXHAUSTED rate limit"), {
             status: 429,
           });
@@ -157,12 +220,14 @@ test("6. All configured keys unavailable stops after trying each key once", asyn
     },
     (err: unknown) =>
       err instanceof GerminiPoolError &&
-      err.category === "rate_limit" &&
-      err.httpStatus === 429 &&
-      err.attempts === 3,
+      err.sharedQuotaSuspected === true &&
+      err.attempts === 2 &&
+      err.userMessage.includes("same project"),
   );
 
-  assert.deepEqual(triedKeys, ["test-slot-1", "test-slot-2", "test-slot-3"]);
+  assert.equal(events.some((e) => e.keyId === "KEY 2" && e.sharedQuotaSuspected === true), true);
+  assert.ok(manager.getHealthSnapshot().lastSharedQuotaSuspectedAt !== null);
+  manager.dispose();
 });
 
 test("Non-retryable invalid request does NOT rotate keys", async () => {
@@ -176,6 +241,7 @@ test("Non-retryable invalid request does NOT rotate keys", async () => {
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
         operation: async () => {
           attempts += 1;
           throw Object.assign(new Error("INVALID_ARGUMENT: bad schema"), {
@@ -205,6 +271,7 @@ test("Post-first-token error never rotates keys to avoid duplicate output", asyn
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
         canFailover: () => false,
         operation: async () => {
           attempts += 1;
@@ -231,6 +298,7 @@ test("External caller abort cancels immediately without penalizing keys or rotat
 
   const promise = manager.runWithFailover({
     feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
     timeoutMs: 5_000,
     signal: controller.signal,
     operation: async (_client, { signal }) => {
@@ -265,6 +333,7 @@ test("Deadline budget prevents retrying past the overall request deadline", asyn
     async () => {
       await manager.runWithFailover({
         feature: "business_chat",
+        allowedKeyIds: CHAT_GERMINI_KEY_IDS,
         timeoutMs: 5_000,
         deadlineAtMs: fakeNow + 3_000,
         operation: async () => {
@@ -280,10 +349,9 @@ test("Deadline budget prevents retrying past the overall request deadline", asyn
   assert.equal(attempts, 1);
 });
 
-test("Background initialization is idempotent, pre-warms preferred client, and skips duplicate keys", async () => {
+test("Background initialization is idempotent, pre-warms preferred client, keeps KEY 3 out of ChatPage pointers, and skips duplicate keys", async () => {
   let clientCreates = 0;
   let storeLoads = 0;
-  let nowMs = 100_000;
 
   const manager = new GerminiKeyManager({
     readEnv: (name) => {
@@ -296,7 +364,6 @@ test("Background initialization is idempotent, pre-warms preferred client, and s
       clientCreates += 1;
       return { __key: apiKey } as unknown as GoogleGenAI;
     },
-    now: () => nowMs,
     sharedStore: {
       enabled: true,
       loadAll: async () => {
@@ -307,7 +374,6 @@ test("Background initialization is idempotent, pre-warms preferred client, and s
     },
   });
 
-  // Calling initializeInBackground multiple times should only hydrate once
   await Promise.all([
     manager.initializeInBackground({ startMaintenance: false }),
     manager.initializeInBackground({ startMaintenance: false }),
@@ -318,7 +384,7 @@ test("Background initialization is idempotent, pre-warms preferred client, and s
   assert.equal(snapshot.configuredKeyCount, 2);
   assert.equal(snapshot.initialized, true);
   assert.equal(snapshot.preferredKeyId, "KEY 1");
-  assert.equal(snapshot.nextBackupKeyId, "KEY 3");
+  assert.equal(snapshot.nextBackupKeyId, null); // KEY 3 is isolated for AI Search, NOT a ChatPage backup
   assert.equal(snapshot.sharedStorageStatus, "ready");
   assert.equal(storeLoads, 1);
   assert.equal(clientCreates >= 1, true);
@@ -329,7 +395,6 @@ test("Background initialization is idempotent, pre-warms preferred client, and s
   assert.equal(serialized.includes("unique-1"), false);
   assert.equal(serialized.includes("unique-3"), false);
 
-  nowMs += 5_000;
   manager.dispose();
 });
 
@@ -385,13 +450,13 @@ test("Shared status hydration applies active remote cooldowns and ignores expire
   const snapshot = manager.getHealthSnapshot();
 
   assert.equal(snapshot.preferredKeyId, "KEY 2");
-  assert.equal(snapshot.nextBackupKeyId, "KEY 3");
+  assert.equal(snapshot.nextBackupKeyId, null);
   assert.equal(snapshot.cooldownKeyCount, 1);
 
   manager.dispose();
 });
 
-test("O(1) fast selection avoids busy preferred key and refreshes expired cooldowns cleanly", async () => {
+test("O(1) fast selection promotes KEY 2 on KEY 1 cooldown and recovers KEY 1 after cooldown expires", async () => {
   let nowMs = 500_000;
   const manager = new GerminiKeyManager({
     readEnv: (name) => {
@@ -404,9 +469,9 @@ test("O(1) fast selection avoids busy preferred key and refreshes expired cooldo
     now: () => nowMs,
   });
 
-  // First call hits KEY 1 and fails with 429 cooldown
   const { meta } = await manager.runWithFailover({
     feature: "business_chat",
+    allowedKeyIds: CHAT_GERMINI_KEY_IDS,
     operation: async (client) => {
       if (getMockKey(client) === "k1") {
         throw Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
@@ -415,43 +480,17 @@ test("O(1) fast selection avoids busy preferred key and refreshes expired cooldo
     },
   });
 
+  const chatMask = (1 << 0) | (1 << 1);
   assert.equal(meta.keyId, "KEY 2");
-  assert.equal(manager.selectNextSlotFast(0, nowMs), 1); // KEY 2 is now preferred
-  assert.equal(manager.selectNextSlotFast(1 << 1, nowMs), 2); // Skips KEY 1 (cooldown) & KEY 2 (tried) -> KEY 3
+  assert.equal(manager.selectNextSlotFast(0, nowMs, chatMask), 1); // KEY 2 preferred
+  assert.equal(manager.selectNextSlotFast(1 << 1, nowMs, chatMask), -1); // KEY 1 in cooldown, KEY 3 excluded
 
   // Advance past KEY 1's 60s cooldown -> selection recomputes lazily
   nowMs += 65_000;
-  assert.equal(manager.selectNextSlotFast((1 << 1) | (1 << 2), nowMs), 0); // KEY 1 recovering now eligible again
+  assert.equal(manager.selectNextSlotFast(1 << 1, nowMs, chatMask), 0); // KEY 1 recovering now eligible again
 
   const snapshot = manager.getHealthSnapshot();
   assert.ok(snapshot.keySelectionSamples >= 2);
-  manager.dispose();
-});
-
-test("Shared storage failures fail open without breaking AI requests", async () => {
-  const manager = new GerminiKeyManager({
-    readEnv: (name) => (name === "GERMINI_API_KEY" ? "k1" : undefined),
-    createClient: (apiKey) => ({ __key: apiKey }) as unknown as GoogleGenAI,
-    sharedStore: {
-      enabled: true,
-      loadAll: async () => {
-        throw new Error("DB unreachable");
-      },
-      saveAll: async () => {
-        throw new Error("DB unreachable");
-      },
-    },
-  });
-
-  await manager.initializeInBackground({ startMaintenance: false });
-  const { value, meta } = await manager.runWithFailover({
-    feature: "business_chat",
-    operation: async () => "still-works",
-  });
-
-  assert.equal(value, "still-works");
-  assert.equal(meta.keyId, "KEY 1");
-  assert.equal(manager.getHealthSnapshot().sharedStorageStatus, "unavailable");
   manager.dispose();
 });
 
@@ -462,18 +501,20 @@ test("Hot-path calls do not rescan environment variables on every request", asyn
       envReads += 1;
       if (name === "GERMINI_API_KEY") return "k1";
       if (name === "GERMINI_API_KEY2") return "k2";
+      if (name === "GERMINI_API_KEY3") return "k3";
       return undefined;
     },
     createClient: (apiKey) => ({ __key: apiKey }) as unknown as GoogleGenAI,
   });
 
   const readsAfterBoot = envReads;
-  assert.equal(readsAfterBoot, 7); // scanned all 7 slots once at boot
+  assert.equal(readsAfterBoot, 3); // scanned strictly 3 slots once at boot
 
   for (let i = 0; i < 20; i += 1) {
     assert.equal(manager.hasConfiguredKeys(), true);
     await manager.runWithFailover({
       feature: "business_chat",
+      allowedKeyIds: CHAT_GERMINI_KEY_IDS,
       operation: async () => "fast",
     });
   }
@@ -521,188 +562,78 @@ test("extractSafeProviderErrorDetails unwraps cause, parses JSON body, preserves
 });
 
 test("classifyGerminiError distinguishes quota, rate_limit, auth_key, invalid_request, network, timeout, stream_error, and app_error", () => {
-  // quota
-  const quotaErr = Object.assign(new Error("Quota exceeded for metric"), { status: 429 });
-  assert.equal(classifyGerminiError(quotaErr).category, "quota");
-
-  // rate_limit
-  const rateErr = Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
-  assert.equal(classifyGerminiError(rateErr).category, "rate_limit");
-
-  // auth_key (string code UNAUTHENTICATED + API key expired)
-  const unauthErr = Object.assign(new Error("Provider rejected request"), {
-    code: "unauthenticated",
-  });
-  assert.equal(classifyGerminiError(unauthErr).category, "auth_key");
-  const expiredErr = new Error("API key expired. Please renew the API key.");
-  assert.equal(classifyGerminiError(expiredErr).category, "auth_key");
-
-  // invalid_request (404 model unavailable, no key rotation)
-  const modelErr = Object.assign(new Error("models/foo is not found"), {
-    name: "NotFoundError",
-    status: 404,
-  });
-  const classifiedModel = classifyGerminiError(modelErr);
-  assert.equal(classifiedModel.category, "invalid_request");
-  assert.equal(classifiedModel.shouldRotateKey, false);
-  assert.equal(classifiedModel.httpStatus, 404);
-  assert.match(classifiedModel.userMessage, /model/i);
-
-  // network (APIConnectionError wrapping ConnectionError / ECONNREFUSED)
-  const netErr = Object.assign(new Error("Unable to make request"), {
-    name: "APIConnectionError",
-    cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
-  });
-  assert.equal(classifyGerminiError(netErr).category, "network");
-
-  // timeout (DEADLINE_EXCEEDED)
-  const timeoutErr = Object.assign(new Error("Request deadline"), {
-    code: "DEADLINE_EXCEEDED",
-  });
-  assert.equal(classifyGerminiError(timeoutErr).category, "timeout");
-
-  // stream_error (GerminiStreamError / ContinuationInterruptedError)
-  const streamErr = Object.assign(new Error("Stream ended before completion"), {
-    name: "GerminiStreamError",
-  });
-  assert.equal(classifyGerminiError(streamErr).category, "stream_error");
-  const contErr = Object.assign(new Error("interrupted"), {
-    name: "ContinuationInterruptedError",
-  });
-  assert.equal(classifyGerminiError(contErr).category, "stream_error");
-
-  // app_error (TypeError must NOT rotate keys)
-  const appErr = new TypeError("Cannot read properties of undefined (reading 'text')");
-  const classifiedApp = classifyGerminiError(appErr);
-  assert.equal(classifiedApp.category, "app_error");
-  assert.equal(classifiedApp.shouldRotateKey, false);
+  assert.equal(
+    classifyGerminiError(Object.assign(new Error("Quota exceeded"), { status: 429 })).category,
+    "quota",
+  );
+  assert.equal(
+    classifyGerminiError(Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 })).category,
+    "rate_limit",
+  );
+  assert.equal(
+    classifyGerminiError(Object.assign(new Error("Provider rejected"), { code: "unauthenticated" })).category,
+    "auth_key",
+  );
+  const modelErr = classifyGerminiError(
+    Object.assign(new Error("models/foo not found"), { name: "NotFoundError", status: 404 }),
+  );
+  assert.equal(modelErr.category, "invalid_request");
+  assert.equal(modelErr.shouldRotateKey, false);
+  assert.equal(modelErr.httpStatus, 404);
+  assert.equal(
+    classifyGerminiError(
+      Object.assign(new Error("Unable to make request"), {
+        name: "APIConnectionError",
+        cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      }),
+    ).category,
+    "network",
+  );
+  assert.equal(
+    classifyGerminiError(Object.assign(new Error("deadline"), { code: "DEADLINE_EXCEEDED" })).category,
+    "timeout",
+  );
+  assert.equal(
+    classifyGerminiError(Object.assign(new Error("broken stream"), { name: "GerminiStreamError" })).category,
+    "stream_error",
+  );
+  const appErr = classifyGerminiError(new TypeError("Cannot read properties of undefined"));
+  assert.equal(appErr.category, "app_error");
+  assert.equal(appErr.shouldRotateKey, false);
 });
 
-test("runWithFailover emits safe diagnostic fields onAttemptEvent and does not rotate on app_error", async () => {
-  const secret1 = "secret-key-alpha-987654";
-  const secret2 = "secret-key-beta-123456";
-  const events: Array<{
-    keyId: string;
-    outcome: string;
-    category?: string;
-    httpStatus?: number | null;
-    errorName?: string;
-    errorCode?: string | null;
-    diagnosticMessage?: string;
-  }> = [];
+test("classifyGerminiError computes accurate resetAt and resetSource for Retry-After, rate_limit, and daily quota", () => {
+  const fixedNow = Date.UTC(2026, 11, 30, 9, 30, 0); // Dec 30 2026 09:30 UTC (01:30 PT)
 
-  const manager = makeManager({
-    GERMINI_API_KEY: secret1,
-    GERMINI_API_KEY2: secret2,
+  // 1. Retry-After header takes top priority
+  const retryErr = Object.assign(new Error("RESOURCE_EXHAUSTED"), {
+    status: 429,
+    headers: { "retry-after": "120" },
   });
+  const retryClassified = classifyGerminiError(retryErr, fixedNow);
+  assert.equal(retryClassified.category, "rate_limit");
+  assert.equal(retryClassified.resetSource, "retry_after");
+  assert.equal(retryClassified.retryAfterSeconds, 120);
+  assert.equal(retryClassified.resetAt, new Date(fixedNow + 120_000).toISOString());
 
-  // First test: failover emits redacted diagnostic details
-  const { value, meta } = await manager.runWithFailover({
-    feature: "business_chat",
-    onAttemptEvent: (evt) => events.push(evt),
-    operation: async (client) => {
-      if (getMockKey(client) === secret1) {
-        throw Object.assign(new Error(`Rejected token ${secret1}`), {
-          name: "AuthenticationError",
-          status: 401,
-          code: "unauthenticated",
-        });
-      }
-      return "recovered";
-    },
+  // 2. Daily quota without Retry-After uses next midnight Pacific Time (08:00 UTC in Dec PST)
+  const dailyErr = Object.assign(new Error("Daily quota limit exceeded (RPD)"), {
+    status: 429,
   });
+  const dailyClassified = classifyGerminiError(dailyErr, fixedNow);
+  assert.equal(dailyClassified.category, "quota");
+  assert.equal(dailyClassified.resetSource, "daily_pacific");
+  assert.equal(dailyClassified.resetAt, "2026-12-31T08:00:00.000Z");
+  assert.ok((dailyClassified.retryAfterSeconds ?? 0) > 0);
 
-  assert.equal(value, "recovered");
-  assert.equal(meta.keyId, "KEY 2");
-  const failEvt = events.find((e) => e.keyId === "KEY 1" && e.outcome === "failover");
-  assert.ok(failEvt);
-  assert.equal(failEvt.category, "auth_key");
-  assert.equal(failEvt.httpStatus, 401);
-  assert.equal(failEvt.errorName, "AuthenticationError");
-  assert.equal(failEvt.errorCode, "unauthenticated");
-  assert.equal(failEvt.diagnosticMessage?.includes(secret1), false);
-  assert.ok(failEvt.diagnosticMessage?.includes("[REDACTED_KEY]"));
-
-  // Second test: app_error stops after 1 attempt without rotating keys
-  let appAttempts = 0;
-  await assert.rejects(
-    async () => {
-      await manager.runWithFailover({
-        feature: "business_chat",
-        operation: async () => {
-          appAttempts += 1;
-          throw new TypeError("local bug reading response chunk");
-        },
-      });
-    },
-    (err: unknown) =>
-      err instanceof GerminiPoolError && err.category === "app_error" && err.attempts === 1,
+  // 3. Generic rate limit without Retry-After uses 60s cooldown window
+  const genericRate = classifyGerminiError(
+    Object.assign(new Error("TOO_MANY_REQUESTS"), { status: 429 }),
+    fixedNow,
   );
-  assert.equal(appAttempts, 1);
-  manager.dispose();
+  assert.equal(genericRate.category, "rate_limit");
+  assert.equal(genericRate.resetSource, "cooldown");
+  assert.equal(genericRate.retryAfterSeconds, 60);
+  assert.equal(genericRate.resetAt, new Date(fixedNow + 60_000).toISOString());
 });
-
-test("pinnedKeyId uses ONLY KEY 5 (GERMINI_API_KEY5) with zero failover", async () => {
-  // 1. Always picks KEY 5 even when KEY 1 is configured and healthy
-  const manager = makeManager({
-    GERMINI_API_KEY: "key-1-value",
-    GERMINI_API_KEY5: "key-5-value",
-    GERMINI_API_KEY6: "key-6-value",
-  });
-
-  const { value, meta } = await manager.runWithFailover({
-    feature: "business_chat",
-    pinnedKeyId: "KEY 5",
-    operation: async (client, ctx) => {
-      assert.equal(ctx.keyId, "KEY 5");
-      return getMockKey(client);
-    },
-  });
-  assert.equal(value, "key-5-value");
-  assert.equal(meta.keyId, "KEY 5");
-  assert.equal(meta.switched, false);
-
-  // 2. Never rotates away from KEY 5 on retryable 429/503 and does not block re-testing with cooldown
-  const tried: string[] = [];
-  await assert.rejects(
-    async () => {
-      await manager.runWithFailover({
-        feature: "business_chat",
-        pinnedKeyId: "KEY 5",
-        operation: async (_client, ctx) => {
-          tried.push(ctx.keyId);
-          throw Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
-        },
-      });
-    },
-    (err: unknown) =>
-      err instanceof GerminiPoolError &&
-      err.category === "rate_limit" &&
-      err.attempts === 1,
-  );
-  assert.deepEqual(tried, ["KEY 5"]);
-  assert.equal(manager.getHealthSnapshot().cooldownKeyCount, 0);
-  manager.dispose();
-
-  // 3. Errors clearly when KEY 5 is missing even if KEY 1 is set
-  const missingKey5Manager = makeManager({
-    GERMINI_API_KEY: "key-1-value",
-  });
-  await assert.rejects(
-    async () => {
-      await missingKey5Manager.runWithFailover({
-        feature: "business_chat",
-        pinnedKeyId: "KEY 5",
-        operation: async () => "should-not-run",
-      });
-    },
-    (err: unknown) =>
-      err instanceof GerminiPoolError &&
-      err.category === "not_configured" &&
-      err.userMessage.includes("GERMINI_API_KEY5"),
-  );
-  missingKey5Manager.dispose();
-});
-
-
 

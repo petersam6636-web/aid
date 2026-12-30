@@ -60,10 +60,6 @@ const ALLOWED_KEY_IDS = new Set<string>([
   "KEY 1",
   "KEY 2",
   "KEY 3",
-  "KEY 4",
-  "KEY 5",
-  "KEY 6",
-  "KEY 7",
 ]);
 const ALLOWED_STATUSES = new Set<string>([
   "healthy",
@@ -144,7 +140,7 @@ class SupabaseGerminiStatusStore implements GerminiSharedStatusStore {
         .select(
           "key_id,status,cooldown_until,last_success_at,last_failure_at,last_failure_category,success_count,failure_count,rate_limit_count,quota_count,avg_latency_ms,updated_at",
         )
-        .limit(7);
+        .limit(3);
 
       if (error) {
         this.handleFailure(error.code || "load_error");

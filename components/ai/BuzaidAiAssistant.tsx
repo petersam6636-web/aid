@@ -19,6 +19,7 @@ import {
   BarChart3,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   HandCoins,
   ListChecks,
@@ -48,6 +49,7 @@ import {
   writeStoredAiHistory,
   type AiChatMessage,
   type AiExecutedToolMeta,
+  type AiLimitResetSource,
   type AiPendingAction,
   type AiSettings,
   type AiStatusResponse,
@@ -97,17 +99,27 @@ function parseSseBuffer(
 }
 
 class ChatStreamError extends Error {
-  errorKind: "error" | "timeout" | "interrupted";
+  errorKind: "error" | "timeout" | "interrupted" | "limit";
   retryable: boolean;
   category?: string;
   status?: number;
   requestId?: string;
+  resetAt?: string;
+  resetSource?: AiLimitResetSource;
+  sharedQuotaSuspected?: boolean;
 
   constructor(
     message: string,
-    errorKind: "error" | "timeout" | "interrupted" = "error",
+    errorKind: "error" | "timeout" | "interrupted" | "limit" = "error",
     retryable = true,
-    meta?: { category?: string; status?: number; requestId?: string },
+    meta?: {
+      category?: string;
+      status?: number;
+      requestId?: string;
+      resetAt?: string;
+      resetSource?: AiLimitResetSource;
+      sharedQuotaSuspected?: boolean;
+    },
   ) {
     super(message);
     this.name = "ChatStreamError";
@@ -116,7 +128,156 @@ class ChatStreamError extends Error {
     this.category = meta?.category;
     this.status = meta?.status;
     this.requestId = meta?.requestId;
+    this.resetAt = meta?.resetAt;
+    this.resetSource = meta?.resetSource;
+    this.sharedQuotaSuspected = meta?.sharedQuotaSuspected;
   }
+}
+
+function formatResetCountdown(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  if (totalSeconds === 0) return "Ready now";
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  return seconds > 0 && minutes < 5 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+function formatLocalResetClock(resetAtIso: string): string | null {
+  const target = new Date(resetAtIso);
+  if (Number.isNaN(target.getTime())) return null;
+  const now = new Date();
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  const timeText = target.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  if (sameDay) return `Today at ${timeText}`;
+  const dayText = target.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  return `${dayText} at ${timeText}`;
+}
+
+function UsageLimitCard({
+  msg,
+  onRetry,
+  canRetry,
+}: {
+  msg: AiChatMessage;
+  onRetry?: () => void;
+  canRetry?: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const targetMs = msg.resetAt ? Date.parse(msg.resetAt) : NaN;
+  const hasValidReset = Number.isFinite(targetMs);
+  const remainingMs = hasValidReset ? Math.max(0, targetMs - nowMs) : 0;
+  const isReady = hasValidReset && remainingMs === 0;
+
+  useEffect(() => {
+    if (!hasValidReset || targetMs <= Date.now()) return;
+    const intervalMs = targetMs - Date.now() < 10 * 60_000 ? 1_000 : 30_000;
+    const timer = window.setInterval(() => {
+      const next = Date.now();
+      setNowMs(next);
+      if (next >= targetMs) {
+        window.clearInterval(timer);
+      }
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [hasValidReset, targetMs]);
+
+  const localResetText = msg.resetAt ? formatLocalResetClock(msg.resetAt) : null;
+  const isQuotaLimit =
+    msg.limitCategory === "quota" || msg.resetSource === "daily_pacific";
+  const resetHeading =
+    msg.resetSource === "daily_pacific"
+      ? "Estimated daily reset"
+      : msg.resetSource === "retry_after"
+        ? "Resets at"
+        : "Available again";
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="overflow-hidden rounded-2xl rounded-tl-md border border-amber-200/90 bg-white shadow-sm dark:border-amber-500/25 dark:bg-[#111C2E]"
+    >
+      <div className="flex items-start gap-3 px-4 pt-4 pb-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+          <Clock size={18} aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+            {isQuotaLimit ? "AI usage limit reached" : "AI is taking a short break"}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+            {isQuotaLimit
+              ? "BuzAid ai has reached its current API usage limit. Your question is saved right above — please try again once the limit resets."
+              : "Too many requests came in at once. Your question is saved right above — give it a short moment and try again."}
+          </p>
+        </div>
+      </div>
+
+      <div className="mx-4 mb-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2.5 dark:border-[#253247] dark:bg-[#0B1220]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+              {isReady ? "Status" : resetHeading}
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+              {!hasValidReset
+                ? "Please check back shortly"
+                : isReady
+                  ? "Ready to try again"
+                  : localResetText ?? "Shortly"}
+            </p>
+          </div>
+          {hasValidReset && (
+            <span
+              className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                isReady
+                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                  : "bg-blue-50 text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300"
+              }`}
+            >
+              {isReady ? "Reset complete" : `in ${formatResetCountdown(remainingMs)}`}
+            </span>
+          )}
+        </div>
+        {msg.sharedQuotaSuspected && (
+          <p className="mt-2 border-t border-slate-200/70 pt-2 text-[11px] text-[#64748B] dark:border-[#253247] dark:text-[#94A3B8]">
+            Both configured keys reached the limit together (they may share one project quota).
+          </p>
+        )}
+      </div>
+
+      {canRetry && onRetry && (
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 dark:border-[#253247] dark:bg-[#080F1C]/40">
+          <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+            {isReady ? "Your question is ready to resend." : "You can retry once the timer resets."}
+          </span>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PendingActionCard({
@@ -323,103 +484,109 @@ const ChatMessageRow = memo(function ChatMessageRow({
             <Sparkles size={15} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <div
-              className={`rounded-2xl rounded-tl-md border px-4 py-3 ${
-                msg.error
-                  ? "border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
-                  : "border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]"
-              }`}
-            >
-              {msg.toolsUsed && msg.toolsUsed.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {msg.toolsUsed.map((tool, index) => (
-                    <span
-                      key={`${msg.id}-${tool.name}-${index}`}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
-                    >
-                      <CheckCircle2
-                        size={11}
-                        className={
-                          tool.status === "error"
-                            ? "text-amber-500"
-                            : "text-emerald-600 dark:text-emerald-400"
-                        }
-                        aria-hidden="true"
-                      />
-                      {tool.label}
-                    </span>
+            {msg.error && msg.errorKind === "limit" ? (
+              <UsageLimitCard msg={msg} onRetry={onRetry} canRetry={canRetry} />
+            ) : (
+              <>
+                <div
+                  className={`rounded-2xl rounded-tl-md border px-4 py-3 ${
+                    msg.error
+                      ? "border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+                      : "border-slate-200/80 bg-slate-50/70 dark:border-[#253247] dark:bg-[#0B1220]"
+                  }`}
+                >
+                  {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {msg.toolsUsed.map((tool, index) => (
+                        <span
+                          key={`${msg.id}-${tool.name}-${index}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#253247] dark:bg-[#111C2E] dark:text-slate-300"
+                        >
+                          <CheckCircle2
+                            size={11}
+                            className={
+                              tool.status === "error"
+                                ? "text-amber-500"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }
+                            aria-hidden="true"
+                          />
+                          {tool.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {msg.error ? (
+                    <p className="text-sm leading-relaxed">{msg.content}</p>
+                  ) : (
+                    <SafeMarkdown content={msg.content} />
+                  )}
+
+                  {msg.pendingActions?.map((action) => (
+                    <PendingActionCard
+                      key={action.id}
+                      action={action}
+                      busy={confirmingActionId === action.id}
+                      onConfirm={() => onConfirmAction(msg.id, action)}
+                      onCancel={() => onCancelAction(msg.id, action.id)}
+                      onEditInInbox={
+                        action.payload.actionType === "send_customer_reply"
+                          ? () => {
+                              if (action.payload.actionType !== "send_customer_reply") {
+                                return;
+                              }
+                              onEditReplyInInbox(
+                                action.payload.conversationId,
+                                action.payload.replyText,
+                              );
+                            }
+                          : undefined
+                      }
+                    />
                   ))}
                 </div>
-              )}
 
-              {msg.error ? (
-                <p className="text-sm leading-relaxed">{msg.content}</p>
-              ) : (
-                <SafeMarkdown content={msg.content} />
-              )}
-
-              {msg.pendingActions?.map((action) => (
-                <PendingActionCard
-                  key={action.id}
-                  action={action}
-                  busy={confirmingActionId === action.id}
-                  onConfirm={() => onConfirmAction(msg.id, action)}
-                  onCancel={() => onCancelAction(msg.id, action.id)}
-                  onEditInInbox={
-                    action.payload.actionType === "send_customer_reply"
-                      ? () => {
-                          if (action.payload.actionType !== "send_customer_reply") {
-                            return;
-                          }
-                          onEditReplyInInbox(
-                            action.payload.conversationId,
-                            action.payload.replyText,
-                          );
-                        }
-                      : undefined
-                  }
-                />
-              ))}
-            </div>
-
-            {msg.error ? (
-              canRetry && onRetry ? (
-                <div className="mt-1 flex items-center gap-3 px-1">
-                  <button
-                    type="button"
-                    onClick={onRetry}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 transition hover:text-red-700 dark:text-red-300 dark:hover:text-red-200"
-                  >
-                    <RotateCcw size={12} aria-hidden="true" />
-                    Retry
-                  </button>
-                  {msg.errorKind === "timeout" && (
-                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      Timed out
-                    </span>
-                  )}
-                </div>
-              ) : null
-            ) : (
-              <div className="mt-1 flex items-center gap-3 px-1">
-                <button
-                  type="button"
-                  onClick={() => onCopy(msg.id, msg.content)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
-                >
-                  {copied ? (
-                    <>
-                      <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} />
-                      Copy
-                    </>
-                  )}
-                </button>
-              </div>
+                {msg.error ? (
+                  canRetry && onRetry ? (
+                    <div className="mt-1 flex items-center gap-3 px-1">
+                      <button
+                        type="button"
+                        onClick={onRetry}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 transition hover:text-red-700 dark:text-red-300 dark:hover:text-red-200"
+                      >
+                        <RotateCcw size={12} aria-hidden="true" />
+                        Retry
+                      </button>
+                      {msg.errorKind === "timeout" && (
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          Timed out
+                        </span>
+                      )}
+                    </div>
+                  ) : null
+                ) : (
+                  <div className="mt-1 flex items-center gap-3 px-1">
+                    <button
+                      type="button"
+                      onClick={() => onCopy(msg.id, msg.content)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
+                    >
+                      {copied ? (
+                        <>
+                          <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={12} />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -821,12 +988,24 @@ export default function BuzaidAiAssistant() {
             setStatusLabel("");
             scheduleStreamFlush();
           } else if (evt.event === "error") {
-            const kind =
-              data.errorKind === "timeout"
+            const isLimit =
+              data.errorKind === "limit" ||
+              data.category === "quota" ||
+              data.category === "rate_limit" ||
+              data.status === 429;
+            const kind = isLimit
+              ? "limit"
+              : data.errorKind === "timeout"
                 ? "timeout"
                 : data.errorKind === "interrupted" || data.partial
                   ? "interrupted"
                   : "error";
+            const resetSource =
+              data.resetSource === "retry_after" ||
+              data.resetSource === "cooldown" ||
+              data.resetSource === "daily_pacific"
+                ? data.resetSource
+                : undefined;
             throw new ChatStreamError(
               typeof data.message === "string" && data.message.trim()
                 ? data.message.trim()
@@ -840,6 +1019,10 @@ export default function BuzaidAiAssistant() {
                   typeof data.status === "number" ? data.status : undefined,
                 requestId:
                   typeof data.requestId === "string" ? data.requestId : undefined,
+                resetAt:
+                  typeof data.resetAt === "string" ? data.resetAt : undefined,
+                resetSource,
+                sharedQuotaSuspected: data.sharedQuotaSuspected === true,
               },
             );
           } else if (evt.event === "done") {
@@ -876,11 +1059,26 @@ export default function BuzaidAiAssistant() {
             retryable?: boolean;
             category?: string;
             requestId?: string;
+            resetAt?: string;
+            resetSource?: string;
+            sharedQuotaSuspected?: boolean;
           } | null;
-          const kind =
-            response.status === 504 || payload?.errorKind === "timeout"
+          const isLimit =
+            response.status === 429 ||
+            payload?.errorKind === "limit" ||
+            payload?.category === "quota" ||
+            payload?.category === "rate_limit";
+          const kind = isLimit
+            ? "limit"
+            : response.status === 504 || payload?.errorKind === "timeout"
               ? "timeout"
               : "error";
+          const resetSource =
+            payload?.resetSource === "retry_after" ||
+            payload?.resetSource === "cooldown" ||
+            payload?.resetSource === "daily_pacific"
+              ? payload.resetSource
+              : undefined;
           throw new ChatStreamError(
             payload?.error?.trim() ||
               "BuzAid AI couldn't answer right now. Please try again in a moment.",
@@ -893,6 +1091,9 @@ export default function BuzaidAiAssistant() {
                 payload?.requestId ??
                 response.headers.get("x-request-id") ??
                 undefined,
+              resetAt: payload?.resetAt,
+              resetSource,
+              sharedQuotaSuspected: payload?.sharedQuotaSuspected === true,
             },
           );
         }
@@ -995,8 +1196,20 @@ export default function BuzaidAiAssistant() {
           return;
         }
 
-        const errorKind: "error" | "timeout" | "interrupted" =
+        const errorKind: "error" | "timeout" | "interrupted" | "limit" =
           error instanceof ChatStreamError ? error.errorKind : "error";
+        const limitMeta =
+          error instanceof ChatStreamError && error.errorKind === "limit"
+            ? {
+                resetAt: error.resetAt,
+                resetSource: error.resetSource,
+                limitCategory:
+                  error.category === "quota" || error.category === "rate_limit"
+                    ? (error.category as "quota" | "rate_limit")
+                    : undefined,
+                sharedQuotaSuspected: error.sharedQuotaSuspected,
+              }
+            : undefined;
 
         let friendly: string;
         if (error instanceof ChatStreamError) {
@@ -1018,7 +1231,7 @@ export default function BuzaidAiAssistant() {
         }
 
         const partialText = finalText.trim();
-        if (partialText) {
+        if (partialText && errorKind !== "limit") {
           setMessages((current) => [
             ...current,
             {
@@ -1048,6 +1261,7 @@ export default function BuzaidAiAssistant() {
               error: true,
               errorKind,
               retryPrompt: prompt,
+              ...limitMeta,
             },
           ]);
         }
@@ -1338,7 +1552,7 @@ export default function BuzaidAiAssistant() {
             className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:px-6"
           >
             <span>
-              Server setup needed: set <code className="font-mono font-semibold">XAI_API_KEY</code> in your deployment environment variables to enable live AI responses.
+              Server setup needed: set <code className="font-mono font-semibold">GERMINI_API_KEY</code> in your deployment environment variables to enable live AI responses.
             </span>
             <button
               type="button"

@@ -201,7 +201,7 @@ export default function AiSettingsSection({
               htmlFor="buzaid-ai-model"
               className="block text-sm font-semibold text-slate-900 dark:text-white"
             >
-              Assistant model
+              Gemini model
             </label>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Choose the speed and reasoning balance for your business questions.
@@ -320,15 +320,15 @@ export default function AiSettingsSection({
         <p className="px-4 py-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           For security, BuzAid ai reads{" "}
           <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            XAI_API_KEY
-          </code>{" "}
-          (and optional{" "}
-          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
-            XAI_MODEL
-          </code>
-          ) strictly from your server environment variables for the chat assistant, while AI Search continues to use{" "}
-          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
             GERMINI_API_KEY
+          </code>{" "}
+          and{" "}
+          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
+            GERMINI_API_KEY2
+          </code>{" "}
+          strictly from your server environment variables for the chat assistant, while AI Search uses{" "}
+          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] dark:bg-[#111C2E]">
+            GERMINI_API_KEY3
           </code>
           . Secret keys are never stored in browser storage or regular database tables.
         </p>

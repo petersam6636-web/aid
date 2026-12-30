@@ -1,11 +1,16 @@
 export const ALLOWED_AI_MODELS = [
   {
-    id: "grok-4.3",
+    id: "gemini-helium",
     label: "Fast & Balanced",
     description: "Fast, accurate daily business insights and tool calling (default)",
   },
   {
-    id: "grok-4.7",
+    id: "gemini-3.5-flash-lite",
+    label: "Ultra Fast",
+    description: "Lowest latency and lightest bandwidth for quick questions",
+  },
+  {
+    id: "gemini-4-hydrogen",
     label: "Deep Reasoning",
     description: "Stronger multi-step reasoning for deeper performance reviews",
   },
@@ -23,7 +28,7 @@ export type AiSettings = {
   customerMessageMonitoring: boolean;
 };
 
-export const DEFAULT_AI_MODEL: AllowedAiModel = "grok-4.3";
+export const DEFAULT_AI_MODEL: AllowedAiModel = "gemini-helium";
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
@@ -110,6 +115,8 @@ export type AiPendingAction = {
   resultMessage?: string;
 };
 
+export type AiLimitResetSource = "retry_after" | "cooldown" | "daily_pacific";
+
 export type AiChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -118,7 +125,11 @@ export type AiChatMessage = {
   toolsUsed?: AiExecutedToolMeta[];
   pendingActions?: AiPendingAction[];
   error?: boolean;
-  errorKind?: "error" | "timeout" | "interrupted";
+  errorKind?: "error" | "timeout" | "interrupted" | "limit";
+  resetAt?: string;
+  resetSource?: AiLimitResetSource;
+  limitCategory?: "quota" | "rate_limit";
+  sharedQuotaSuspected?: boolean;
   retryPrompt?: string;
 };
 

@@ -5,7 +5,7 @@
 
 CREATE TABLE IF NOT EXISTS public.ai_key_pool_status (
   key_id text PRIMARY KEY CHECK (
-    key_id IN ('KEY 1', 'KEY 2', 'KEY 3', 'KEY 4', 'KEY 5', 'KEY 6', 'KEY 7')
+    key_id IN ('KEY 1', 'KEY 2', 'KEY 3')
   ),
   status text NOT NULL DEFAULT 'healthy' CHECK (
     status IN ('healthy', 'cooldown', 'recovering', 'missing')

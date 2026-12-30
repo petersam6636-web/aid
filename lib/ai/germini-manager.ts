@@ -7,32 +7,37 @@ import type {
 } from "@/lib/ai/germini-status-store";
 
 /**
- * Centralized 7-key GERMINI API management system for BuzAid.
+ * Centralized 3-key GERMINI API management system for BuzAid.
  *
  * CRITICAL: Environment variable prefix is strictly "GERMINI" (G-E-R-M-I-N-I):
- *   GERMINI_API_KEY, GERMINI_API_KEY2, ..., GERMINI_API_KEY7
+ *   KEY 1 — GERMINI_API_KEY   (ChatPage primary)
+ *   KEY 2 — GERMINI_API_KEY2  (ChatPage fallback)
+ *   KEY 3 — GERMINI_API_KEY3  (Home Page AI Search ONLY)
+ *
+ * Strict allocation guarantee:
+ * - ChatPage requests use ONLY KEY 1 and KEY 2.
+ * - AI Search requests use ONLY KEY 3.
  *
  * Never exposes, returns, or logs actual API key values.
  * Features:
  * - Background server-startup initialization without live test API calls
  * - Pre-warmed preferred + backup clients for instant first-message readiness
- * - O(1) allocation-free hot-path key selection with bitmask failover tracking
+ * - O(1) allocation-free hot-path key selection with bitmask scoping & failover
  * - Optional, non-blocking shared status metadata sync for multi-instance deployments
- * - Intelligent error classification, Retry-After cooldowns, safe concurrency, and metrics
+ * - Shared-project quota detection, Retry-After cooldowns, safe concurrency, and metrics
  */
 
 export const GERMINI_KEY_SLOTS = [
   { id: "KEY 1", envName: "GERMINI_API_KEY" },
   { id: "KEY 2", envName: "GERMINI_API_KEY2" },
   { id: "KEY 3", envName: "GERMINI_API_KEY3" },
-  { id: "KEY 4", envName: "GERMINI_API_KEY4" },
-  { id: "KEY 5", envName: "GERMINI_API_KEY5" },
-  { id: "KEY 6", envName: "GERMINI_API_KEY6" },
-  { id: "KEY 7", envName: "GERMINI_API_KEY7" },
 ] as const;
 
 export type GerminiKeyId = (typeof GERMINI_KEY_SLOTS)[number]["id"];
 export type GerminiKeyEnvName = (typeof GERMINI_KEY_SLOTS)[number]["envName"];
+
+export const CHAT_GERMINI_KEY_IDS: readonly GerminiKeyId[] = ["KEY 1", "KEY 2"];
+export const SEARCH_GERMINI_KEY_IDS: readonly GerminiKeyId[] = ["KEY 3"];
 
 export type GerminiErrorCategory =
   | "rate_limit"
@@ -55,12 +60,17 @@ export type GerminiFeature =
   | "ai_search"
   | "other";
 
+export type GerminiResetSource = "retry_after" | "cooldown" | "daily_pacific";
+
 export type ClassifiedGerminiError = {
   category: GerminiErrorCategory;
   shouldRotateKey: boolean;
   cooldownMs: number;
   httpStatus: number;
   userMessage: string;
+  resetAt?: string;
+  resetSource?: GerminiResetSource;
+  retryAfterSeconds?: number;
 };
 
 export type GerminiFailoverMeta = {
@@ -81,6 +91,7 @@ export type GerminiAttemptEvent = {
   errorName?: string;
   errorCode?: string | null;
   diagnosticMessage?: string;
+  sharedQuotaSuspected?: boolean;
 };
 
 export type SafeProviderErrorDetails = {
@@ -145,6 +156,7 @@ export type GerminiHealthSnapshot = {
   lastBackgroundRefreshAt: string | null;
   lastEnvSyncAt: string | null;
   lastSharedSyncAt: string | null;
+  lastSharedQuotaSuspectedAt: string | null;
   sharedStorageStatus: GerminiSharedStorageStatus;
   keys: GerminiKeyHealthSnapshot[];
 };
@@ -210,15 +222,64 @@ export class GerminiPoolError extends Error {
   httpStatus: number;
   userMessage: string;
   attempts: number;
+  sharedQuotaSuspected: boolean;
+  resetAt?: string;
+  resetSource?: GerminiResetSource;
+  retryAfterSeconds?: number;
 
-  constructor(classified: ClassifiedGerminiError, attempts: number) {
+  constructor(
+    classified: ClassifiedGerminiError,
+    attempts: number,
+    sharedQuotaSuspected = false,
+  ) {
     super(classified.userMessage);
     this.name = "GerminiPoolError";
     this.category = classified.category;
     this.httpStatus = classified.httpStatus;
     this.userMessage = classified.userMessage;
     this.attempts = attempts;
+    this.sharedQuotaSuspected = sharedQuotaSuspected;
+    this.resetAt = classified.resetAt;
+    this.resetSource = classified.resetSource;
+    this.retryAfterSeconds = classified.retryAfterSeconds;
   }
+}
+
+/**
+ * Computes the UTC epoch ms for the next midnight in America/Los_Angeles (handles PST/PDT).
+ * Used only when Gemini indicates a daily quota limit without sending a Retry-After header.
+ */
+function getNextPacificMidnightMs(nowMs: number): number {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = formatter.formatToParts(new Date(nowMs));
+  const getPart = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+
+  const hour = getPart("hour");
+  const minute = getPart("minute");
+  const second = getPart("second");
+  const elapsedTodayMs = ((hour * 60 + minute) * 60 + second) * 1000;
+  // Approximate next midnight PT, then nudge to exact 00:00:00 PT across DST transitions.
+  let candidate = nowMs + (24 * 60 * 60_000 - elapsedTodayMs);
+  for (let i = 0; i < 3; i += 1) {
+    const cParts = formatter.formatToParts(new Date(candidate));
+    const cHour = Number(cParts.find((p) => p.type === "hour")?.value ?? 0);
+    const cMin = Number(cParts.find((p) => p.type === "minute")?.value ?? 0);
+    const cSec = Number(cParts.find((p) => p.type === "second")?.value ?? 0);
+    if (cHour === 0 && cMin === 0 && cSec === 0) break;
+    const deltaSeconds = cHour >= 12 ? (24 - cHour) * 3600 - cMin * 60 - cSec : -(cHour * 3600 + cMin * 60 + cSec);
+    candidate += deltaSeconds * 1000;
+  }
+  return candidate > nowMs ? candidate : nowMs + 60 * 60_000;
 }
 
 function defaultCreateClient(apiKey: string): GoogleGenAI {
@@ -473,13 +534,33 @@ export function classifyGerminiError(
     upper.includes("CREDITS") ||
     upper.includes("DAILY LIMIT")
   ) {
+    const isDailyQuota =
+      upper.includes("DAILY") ||
+      upper.includes("PERDAY") ||
+      upper.includes("PER_DAY") ||
+      upper.includes("PER DAY") ||
+      upper.includes("RPD");
+    const cooldownMs = retryAfterMs ?? 5 * 60_000;
+    const resetSource: GerminiResetSource =
+      retryAfterMs !== null
+        ? "retry_after"
+        : isDailyQuota
+          ? "daily_pacific"
+          : "cooldown";
+    const resetAtMs =
+      resetSource === "daily_pacific"
+        ? getNextPacificMidnightMs(nowMs)
+        : nowMs + cooldownMs;
     return {
       category: "quota",
       shouldRotateKey: true,
-      cooldownMs: retryAfterMs ?? 5 * 60_000,
+      cooldownMs,
       httpStatus: 429,
       userMessage:
-        "BuzAid AI reached its API quota limit right now. Please try again in a moment.",
+        "BuzAid AI reached its API quota limit right now. Please try again after the reset time.",
+      resetAt: new Date(resetAtMs).toISOString(),
+      resetSource,
+      retryAfterSeconds: Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)),
     };
   }
 
@@ -493,13 +574,20 @@ export function classifyGerminiError(
     upper.includes("TOO_MANY_REQUESTS") ||
     upper.includes("TOO MANY REQUESTS")
   ) {
+    const cooldownMs = retryAfterMs ?? 60_000;
+    const resetSource: GerminiResetSource =
+      retryAfterMs !== null ? "retry_after" : "cooldown";
+    const resetAtMs = nowMs + cooldownMs;
     return {
       category: "rate_limit",
       shouldRotateKey: true,
-      cooldownMs: retryAfterMs ?? 60_000,
+      cooldownMs,
       httpStatus: 429,
       userMessage:
         "BuzAid AI hit its rate limit right now. Please wait a moment and try again.",
+      resetAt: new Date(resetAtMs).toISOString(),
+      resetSource,
+      retryAfterSeconds: Math.max(1, Math.ceil(cooldownMs / 1000)),
     };
   }
 
@@ -769,6 +857,7 @@ export class GerminiKeyManager {
   private sharedStorageStatus: GerminiSharedStorageStatus = "disabled";
 
   // Pre-computed O(1) hot-path readiness cache (rebuilt ONLY on state changes / cooldown expiry)
+  private readonly allSlotsMask = (1 << GERMINI_KEY_SLOTS.length) - 1;
   private preferredSlotIndex = -1;
   private nextBackupSlotIndex = -1;
   private readyFallbackOrder: number[] = [];
@@ -791,6 +880,7 @@ export class GerminiKeyManager {
   private sharedPersistInFlight = false;
   private sharedPersistPending = false;
   private lastSharedSyncAt: number | null = null;
+  private lastSharedQuotaSuspectedAt: number | null = null;
   private lastSharedPullAttemptAt = 0;
   private lastSharedHealthyPersistAt = 0;
 
@@ -870,7 +960,7 @@ export class GerminiKeyManager {
 
   /**
    * Idempotent background initialization invoked at server startup (instrumentation.ts).
-   * - Loads the 7 env vars (if not already bootstrapped)
+   * - Loads the 3 env vars (KEY 1–KEY 2 ChatPage, KEY 3 AI Search)
    * - Pre-warms preferred & next-backup SDK client instances in memory (ZERO network calls)
    * - Starts periodic background maintenance to expire cooldowns and refresh status
    * - Hydrates safe shared status metadata asynchronously without blocking callers
@@ -944,6 +1034,23 @@ export class GerminiKeyManager {
           }
         }
       });
+    }
+
+    // Also pre-warm KEY 3 (AI Search) asynchronously with zero network calls
+    if (includeBackup) {
+      const searchSlotIndex = this.slotIndexById.get("KEY 3");
+      if (searchSlotIndex !== undefined) {
+        queueMicrotask(() => {
+          const searchSlot = this.slots[searchSlotIndex];
+          if (searchSlot?.apiKey && !searchSlot.client) {
+            try {
+              searchSlot.client = this.createClientFn(searchSlot.apiKey);
+            } catch {
+              // Defer error handling to actual request execution.
+            }
+          }
+        });
+      }
     }
   }
 
@@ -1181,7 +1288,7 @@ export class GerminiKeyManager {
   }
 
   /**
-   * Synchronizes all 7 GERMINI environment variables without clearing healthy state.
+   * Synchronizes the 3 GERMINI environment variables without clearing healthy state.
    * Skips missing, blank, or duplicate key values cleanly.
    * Returns true if any slot key configuration changed.
    */
@@ -1259,6 +1366,7 @@ export class GerminiKeyManager {
   private recomputeReadinessPointers(nowMs = this.nowFn()): void {
     const healthyIndices: number[] = [];
     const recoveringIndices: number[] = [];
+    const chatMask = this.buildAllowedMask(CHAT_GERMINI_KEY_IDS);
     let earliestCooldownExpiry = 0;
 
     for (let i = 0; i < this.slots.length; i += 1) {
@@ -1270,6 +1378,7 @@ export class GerminiKeyManager {
         }
         continue;
       }
+      if ((chatMask & (1 << i)) === 0) continue;
       if (slot.lastFailureAt !== null && slot.cooldownUntil > 0 && slot.cooldownUntil <= nowMs) {
         recoveringIndices.push(i);
       } else {
@@ -1292,7 +1401,7 @@ export class GerminiKeyManager {
       );
     }
 
-    // Keep current preferred key sticky if it is still healthy (avoids needless churn).
+    // Keep current preferred ChatPage key sticky if it is still healthy.
     if (
       this.preferredSlotIndex >= 0 &&
       healthyIndices.includes(this.preferredSlotIndex)
@@ -1304,7 +1413,7 @@ export class GerminiKeyManager {
       this.preferredSlotIndex = recoveringIndices[0];
     }
 
-    // Build pre-sorted lightweight fallback cache (healthy first, then recovering)
+    // Build pre-sorted lightweight fallback cache for ChatPage (healthy first, then recovering)
     const fallbackOrder: number[] = [];
     for (let i = 0; i < healthyIndices.length; i += 1) {
       const idx = healthyIndices[i];
@@ -1319,6 +1428,20 @@ export class GerminiKeyManager {
     this.nextBackupSlotIndex = fallbackOrder.length > 0 ? fallbackOrder[0] : -1;
   }
 
+  private buildAllowedMask(allowedKeyIds?: readonly GerminiKeyId[]): number {
+    if (!allowedKeyIds || allowedKeyIds.length === 0) {
+      return this.allSlotsMask;
+    }
+    let mask = 0;
+    for (let i = 0; i < allowedKeyIds.length; i += 1) {
+      const idx = this.slotIndexById.get(allowedKeyIds[i]);
+      if (idx !== undefined) {
+        mask |= 1 << idx;
+      }
+    }
+    return mask;
+  }
+
   /**
    * O(1) cached read — never scans env vars or queries databases on normal requests.
    */
@@ -1330,6 +1453,13 @@ export class GerminiKeyManager {
   }
 
   /**
+   * O(1) cached read restricted strictly to the specified key slots.
+   */
+  public hasConfiguredKeysFor(allowedKeyIds: readonly GerminiKeyId[]): boolean {
+    return this.getConfiguredKeyCountFor(allowedKeyIds) > 0;
+  }
+
+  /**
    * O(1) cached read — never scans env vars or queries databases on normal requests.
    */
   public getConfiguredKeyCount(): number {
@@ -1337,6 +1467,23 @@ export class GerminiKeyManager {
       this.syncKeysFromEnv(true);
     }
     return this.configuredKeyCountCached;
+  }
+
+  /**
+   * O(1) cached read counting configured keys strictly within the specified slots.
+   */
+  public getConfiguredKeyCountFor(allowedKeyIds: readonly GerminiKeyId[]): number {
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
+    let count = 0;
+    for (let i = 0; i < allowedKeyIds.length; i += 1) {
+      const idx = this.slotIndexById.get(allowedKeyIds[i]);
+      if (idx !== undefined && this.slots[idx]?.apiKey) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   public recordStreamTelemetry(sample: {
@@ -1377,20 +1524,27 @@ export class GerminiKeyManager {
   }
 
   /**
-   * Allocation-free O(1) key selector using a 7-bit tried mask and pre-computed
-   * preferredSlotIndex + readyFallbackOrder cache.
+   * Allocation-free O(1) key selector using a 3-bit tried mask, an optional
+   * allowed-slot bitmask, and pre-computed preferredSlotIndex + readyFallbackOrder.
    *
-   * - Normal path: 1 bitmask check + 1 cooldown integer compare + 1 inFlight compare.
+   * - Normal path: bitmask check + cooldown integer compare + inFlight compare.
    * - Concurrent burst (>= 2 in-flight on preferred): walks cached readyFallbackOrder.
+   * - Strict isolation: slots outside allowedMask are NEVER returned.
    * - Cooldown expiry: recomputes pointers lazily ONLY when nowMs >= nextCooldownExpiryAt.
    */
-  public selectNextSlotFast(triedMask: number, nowMs: number): number {
+  public selectNextSlotFast(
+    triedMask: number,
+    nowMs: number,
+    allowedMask = this.allSlotsMask,
+  ): number {
     if (this.nextCooldownExpiryAt > 0 && nowMs >= this.nextCooldownExpiryAt) {
       this.recomputeReadinessPointers(nowMs);
     }
 
+    const excludedMask = triedMask | ~allowedMask;
+
     const pref = this.preferredSlotIndex;
-    if (pref >= 0 && (triedMask & (1 << pref)) === 0) {
+    if (pref >= 0 && (excludedMask & (1 << pref)) === 0) {
       const slot = this.slots[pref];
       if (slot.apiKey && slot.cooldownUntil <= nowMs && slot.inFlight < 2) {
         return pref;
@@ -1399,7 +1553,7 @@ export class GerminiKeyManager {
 
     let firstBusyEligible =
       pref >= 0 &&
-      (triedMask & (1 << pref)) === 0 &&
+      (excludedMask & (1 << pref)) === 0 &&
       this.slots[pref].apiKey !== null &&
       this.slots[pref].cooldownUntil <= nowMs
         ? pref
@@ -1408,7 +1562,7 @@ export class GerminiKeyManager {
     const fallbacks = this.readyFallbackOrder;
     for (let i = 0; i < fallbacks.length; i += 1) {
       const idx = fallbacks[i];
-      if ((triedMask & (1 << idx)) !== 0) continue;
+      if ((excludedMask & (1 << idx)) !== 0) continue;
       const slot = this.slots[idx];
       if (!slot.apiKey || slot.cooldownUntil > nowMs) continue;
       if (slot.inFlight < 2) {
@@ -1416,6 +1570,19 @@ export class GerminiKeyManager {
       }
       if (firstBusyEligible === -1) {
         firstBusyEligible = idx;
+      }
+    }
+
+    // Direct lookup for isolated non-ChatPage slots (e.g. KEY 3 for AI Search)
+    if (firstBusyEligible === -1) {
+      for (let i = 0; i < this.slots.length; i += 1) {
+        if ((excludedMask & (1 << i)) !== 0) continue;
+        const slot = this.slots[i];
+        if (!slot.apiKey || slot.cooldownUntil > nowMs) continue;
+        if (slot.inFlight < 2) {
+          return i;
+        }
+        firstBusyEligible = i;
       }
     }
 
@@ -1445,6 +1612,25 @@ export class GerminiKeyManager {
     return firstConfigured ? this.getOrCreateClient(firstConfigured) : null;
   }
 
+  public getPreferredClientFor(
+    allowedKeyIds: readonly GerminiKeyId[],
+  ): GoogleGenAI | null {
+    if (!this.envBootstrapped) {
+      this.syncKeysFromEnv(true);
+    }
+    const allowedMask = this.buildAllowedMask(allowedKeyIds);
+    const slotIndex = this.selectNextSlotFast(0, this.nowFn(), allowedMask);
+    if (slotIndex >= 0) {
+      return this.getOrCreateClient(this.slots[slotIndex]);
+    }
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if ((allowedMask & (1 << i)) !== 0 && this.slots[i].apiKey) {
+        return this.getOrCreateClient(this.slots[i]);
+      }
+    }
+    return null;
+  }
+
   /**
    * Executes a GERMINI operation through the centralized pool with proactive backup
    * readiness and fast automatic failover. Never retries non-rotatable request bugs.
@@ -1454,6 +1640,7 @@ export class GerminiKeyManager {
     timeoutMs?: number;
     deadlineAtMs?: number;
     maxAttempts?: number;
+    allowedKeyIds?: readonly GerminiKeyId[];
     pinnedKeyId?: GerminiKeyId;
     signal?: AbortSignal;
     canFailover?: () => boolean;
@@ -1471,6 +1658,7 @@ export class GerminiKeyManager {
     const featureBucket = this.metrics.features[options.feature];
     featureBucket.requests += 1;
 
+    const allowedMask = this.buildAllowedMask(options.allowedKeyIds);
     const pinnedSlotIndex = options.pinnedKeyId
       ? this.slots.findIndex((s) => s.id === options.pinnedKeyId)
       : -1;
@@ -1488,16 +1676,38 @@ export class GerminiKeyManager {
             shouldRotateKey: false,
             cooldownMs: 0,
             httpStatus: 503,
-            userMessage: `BuzAid AI is currently pinned to ${missingLabel} for testing, but that key is not configured on the server.`,
+            userMessage: `BuzAid AI requires ${missingLabel}, but that key is not configured on the server.`,
           },
           0,
         );
       }
     }
 
-    const configuredCount = this.configuredKeyCountCached;
-    if (configuredCount === 0) {
+    let eligibleConfiguredCount = 0;
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if ((allowedMask & (1 << i)) !== 0 && this.slots[i].apiKey) {
+        eligibleConfiguredCount += 1;
+      }
+    }
+
+    if (eligibleConfiguredCount === 0) {
       this.metrics.failedRequests += 1;
+      if (options.allowedKeyIds && options.allowedKeyIds.length > 0) {
+        const expectedEnvNames = this.slots
+          .filter((_, idx) => (allowedMask & (1 << idx)) !== 0)
+          .map((s) => s.envName)
+          .join(" or ");
+        throw new GerminiPoolError(
+          {
+            category: "not_configured",
+            shouldRotateKey: false,
+            cooldownMs: 0,
+            httpStatus: 503,
+            userMessage: `BuzAid AI is not configured yet. Add ${expectedEnvNames || "GERMINI_API_KEY"} in your server environment variables.`,
+          },
+          0,
+        );
+      }
       throw new GerminiPoolError(
         classifyGerminiError(new Error("GERMINI_API_KEY not configured"), this.nowFn()),
         0,
@@ -1521,12 +1731,14 @@ export class GerminiKeyManager {
     const maxAttempts = options.pinnedKeyId
       ? 1
       : Math.min(
-          configuredCount,
-          Math.max(1, options.maxAttempts ?? configuredCount),
+          eligibleConfiguredCount,
+          Math.max(1, options.maxAttempts ?? eligibleConfiguredCount),
         );
     let triedMask = 0;
     let lastClassified: ClassifiedGerminiError | null = null;
     let attemptCount = 0;
+    const quotaOrRateLimitKeys = new Set<GerminiKeyId>();
+    let sharedQuotaSuspected = false;
     const requestStartedAt = this.nowFn();
 
     while (attemptCount < maxAttempts) {
@@ -1569,7 +1781,7 @@ export class GerminiKeyManager {
       const slotIndex =
         pinnedSlotIndex >= 0
           ? pinnedSlotIndex
-          : this.selectNextSlotFast(triedMask, nowBeforeAttempt);
+          : this.selectNextSlotFast(triedMask, nowBeforeAttempt, allowedMask);
       const selectUs = Math.max(0, (this.highResNowMsFn() - selectStart) * 1000);
       this.metrics.lastKeySelectionUs = selectUs;
       this.metrics.keySelectionTotalUs += selectUs;
@@ -1701,9 +1913,23 @@ export class GerminiKeyManager {
         if (classified.category === "rate_limit") {
           slot.rateLimitCount += 1;
           this.metrics.quotaAndRateLimitFailures += 1;
+          quotaOrRateLimitKeys.add(slot.id);
         } else if (classified.category === "quota") {
           slot.quotaCount += 1;
           this.metrics.quotaAndRateLimitFailures += 1;
+          quotaOrRateLimitKeys.add(slot.id);
+        }
+
+        // Detect likely shared Google Cloud project quota when multiple distinct keys
+        // in the same pool fail with quota/rate-limit back-to-back in one request cycle.
+        if (quotaOrRateLimitKeys.size >= 2) {
+          sharedQuotaSuspected = true;
+          this.lastSharedQuotaSuspectedAt = nowMs;
+          console.warn("[BuzaidAI] shared_quota_suspected", {
+            feature: options.feature,
+            keysAffected: Array.from(quotaOrRateLimitKeys),
+            note: "Multiple keys hit quota/rate-limit together; if they belong to the same Google Cloud project, rotating keys does not add extra quota.",
+          });
         }
 
         const afterFirstToken = Boolean(errObj?.__afterFirstToken);
@@ -1731,6 +1957,7 @@ export class GerminiKeyManager {
           errorName: errorDetails.errorName,
           errorCode: errorDetails.errorCode,
           diagnosticMessage: errorDetails.redactedMessage,
+          ...(sharedQuotaSuspected ? { sharedQuotaSuspected: true } : {}),
         };
 
         if (
@@ -1739,7 +1966,7 @@ export class GerminiKeyManager {
           classified.shouldRotateKey &&
           classified.cooldownMs > 0 &&
           attemptCount < maxAttempts &&
-          this.selectNextSlotFast(triedMask, nowMs) !== -1
+          this.selectNextSlotFast(triedMask, nowMs, allowedMask) !== -1
         ) {
           options.onAttemptEvent?.({
             keyId: slot.id,
@@ -1762,25 +1989,51 @@ export class GerminiKeyManager {
           ...diagnosticEventFields,
         });
 
+        const finalClassified: ClassifiedGerminiError = sharedQuotaSuspected
+          ? {
+              ...classified,
+              userMessage:
+                "BuzAid AI reached its API quota limit across the configured keys. If both keys belong to the same project, switching keys will not add quota—please wait a moment or upgrade quota.",
+            }
+          : classified;
+
         // Non-rotatable error, exhausted budget, or streaming already emitted tokens to the client
         this.metrics.failedRequests += 1;
-        throw new GerminiPoolError(classified, attemptNumber);
+        throw new GerminiPoolError(finalClassified, attemptNumber, sharedQuotaSuspected);
       } finally {
         slot.inFlight = Math.max(0, slot.inFlight - 1);
       }
     }
 
     this.metrics.failedRequests += 1;
+    const nowAtFinish = this.nowFn();
+    let earliestResetMs = 0;
+    let hasDailyCooldown = false;
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if ((allowedMask & (1 << i)) === 0) continue;
+      const s = this.slots[i];
+      if (!s.apiKey || s.cooldownUntil <= nowAtFinish) continue;
+      if (earliestResetMs === 0 || s.cooldownUntil < earliestResetMs) {
+        earliestResetMs = s.cooldownUntil;
+      }
+      if (s.lastFailureCategory === "quota") hasDailyCooldown = true;
+    }
+
+    const fallbackResetMs =
+      earliestResetMs > nowAtFinish ? earliestResetMs : nowAtFinish + 60_000;
     const finalError: ClassifiedGerminiError =
       lastClassified ?? {
-        category: "rate_limit",
+        category: hasDailyCooldown ? "quota" : "rate_limit",
         shouldRotateKey: false,
         cooldownMs: 0,
         httpStatus: 429,
         userMessage:
-          "All configured BuzAid AI keys are temporarily in cooldown. Please try again shortly.",
+          "BuzAid AI reached its usage limit right now. Please try again after the reset time.",
+        resetAt: new Date(fallbackResetMs).toISOString(),
+        resetSource: "cooldown",
+        retryAfterSeconds: Math.max(1, Math.ceil((fallbackResetMs - nowAtFinish) / 1000)),
       };
-    throw new GerminiPoolError(finalError, attemptCount);
+    throw new GerminiPoolError(finalError, attemptCount, sharedQuotaSuspected);
   }
 
   /**
@@ -1912,6 +2165,9 @@ export class GerminiKeyManager {
         : null,
       lastSharedSyncAt: this.lastSharedSyncAt
         ? new Date(this.lastSharedSyncAt).toISOString()
+        : null,
+      lastSharedQuotaSuspectedAt: this.lastSharedQuotaSuspectedAt
+        ? new Date(this.lastSharedQuotaSuspectedAt).toISOString()
         : null,
       sharedStorageStatus: this.sharedStorageStatus,
       keys,
