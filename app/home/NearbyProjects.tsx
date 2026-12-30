@@ -12,7 +12,6 @@ import {
   LocateFixed,
   MapPin,
   Search,
-  Sparkles,
   Store,
   Users,
   X,
@@ -509,7 +508,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               ) as HTMLInputElement | null;
               openSmartSearch(inputEl?.value ?? "");
             }}
-            className="group flex h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-white pl-4 pr-1.5 shadow-sm transition hover:border-blue-300 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-none dark:hover:border-blue-500/50 dark:focus-within:border-[#2563EB]"
+            className="group flex h-[52px] w-full min-w-0 shrink-0 items-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 shadow-sm transition hover:border-blue-300 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-none dark:hover:border-blue-500/50 dark:focus-within:border-[#2563EB] sm:flex-1"
           >
             <Search
               size={18}
@@ -528,18 +527,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               aria-label="Search businesses, services, or describe what you need"
               className="h-full min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] outline-none placeholder:text-[#64748B] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
             />
-            <button
-              type="submit"
-              aria-label="Open smart AI search"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 text-xs font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>AI</span>
-            </button>
           </form>
 
           {categories.length > 1 && (
-            <label className="relative block w-full sm:w-44 sm:shrink-0">
+            <label className="relative block h-[52px] w-full shrink-0 sm:w-44">
               <span className="sr-only">Filter by business category</span>
               <select
                 value={category}

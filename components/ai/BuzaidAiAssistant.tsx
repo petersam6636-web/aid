@@ -1330,9 +1330,6 @@ export default function BuzaidAiAssistant() {
                 </button>
               </div>
             </div>
-            <p className="mt-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
-              Answers use your live BuzAid business records. Changes always require your confirmation before saving.
-            </p>
           </form>
         </footer>
       </div>
