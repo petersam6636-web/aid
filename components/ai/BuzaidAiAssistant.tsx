@@ -1455,20 +1455,20 @@ export default function BuzaidAiAssistant() {
         </div>
 
         {/* Composer */}
-        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5 lg:pb-3">
+        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5 dark:border-[#253247] dark:bg-[#111C2E] sm:px-4 lg:pb-2.5">
           <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
             <div
               className={
                 isSending
                   ? "buzaid-ai-input-glow transition-all duration-300"
-                  : "rounded-[30px] p-[2px] transition-all duration-300"
+                  : "rounded-[28px] transition-all duration-300"
               }
             >
               <div
-                className={`flex items-end gap-2 rounded-[28px] p-2 pl-4 transition sm:gap-3 ${
+                className={`flex items-end gap-2 rounded-[26px] p-1.5 pl-4 transition ${
                   isSending
                     ? "bg-white dark:bg-[#101B2D]"
-                    : "border border-white/80 bg-white/85 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl focus-within:ring-2 focus-within:ring-blue-500/40 dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)]"
+                    : "border border-slate-200 bg-slate-50/70 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-1 focus-within:ring-blue-500/30 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#101B2D]"
                 }`}
               >
                 <textarea
@@ -1487,7 +1487,7 @@ export default function BuzaidAiAssistant() {
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
-                  className="chat-scrollbar max-h-[160px] min-h-[44px] flex-1 resize-none overflow-y-hidden rounded-full bg-transparent py-2.5 pr-1 text-sm leading-5 text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-400"
+                  className="chat-scrollbar max-h-[160px] min-h-[40px] flex-1 resize-none overflow-y-hidden rounded-full bg-transparent py-2 pr-1 text-sm leading-5 text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-400"
                 />
                 <button
                   type="submit"
@@ -1497,16 +1497,16 @@ export default function BuzaidAiAssistant() {
                     aiUnconfigured
                   }
                   aria-label="Send message"
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     isSending && !input.trim()
                       ? "buzaid-ai-send-glow cursor-wait"
-                      : "bg-blue-600 shadow-md shadow-blue-600/20 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      : "bg-blue-600 shadow-sm shadow-blue-600/20 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   }`}
                 >
                   {isSending && !input.trim() ? (
-                    <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+                    <Loader2 size={17} className="animate-spin" aria-hidden="true" />
                   ) : (
-                    <Send size={18} aria-hidden="true" />
+                    <Send size={17} aria-hidden="true" />
                   )}
                 </button>
               </div>
