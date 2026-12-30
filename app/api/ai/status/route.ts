@@ -6,11 +6,15 @@ import {
   getDefaultGeminiModel,
   hasChatGeminiConfig,
 } from "@/lib/ai/gemini-server";
+import { initializeGerminiManagerInBackground } from "@/lib/ai/germini-manager";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
 
 export async function GET() {
   const auth = await requireBusinessOwner();
   if (!auth.ok) return auth.response;
+
+  // Non-blocking background client warm-up (zero Gemini API test calls, never delays login/home)
+  void initializeGerminiManagerInBackground();
 
   const monitoring = await getServerCustomerMessageMonitoring(auth.context);
 

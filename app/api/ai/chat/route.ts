@@ -30,6 +30,7 @@ import {
   extractConversationContext,
   isComplexAnalyticalQuestion,
 } from "@/lib/ai/schema-map";
+import { planBusinessQuery } from "@/lib/ai/intent-planner";
 import {
   InteractionsStreamAccumulator,
   type InteractionStreamEvent,
@@ -108,11 +109,29 @@ function isSimpleGreetingOrAck(message: string): boolean {
   );
 }
 
+function clampThinkingLevelForModel(
+  model: AllowedAiModel,
+  level: "minimal" | "low" | "medium",
+): "minimal" | "low" | "medium" {
+  if (model === "gemini-3.5-flash-lite") {
+    return "minimal";
+  }
+  // gemini-4-hydrogen rejects "minimal" with 400
+  if (model === "gemini-4-hydrogen" && level === "minimal") {
+    return "low";
+  }
+  return level;
+}
+
 function resolveThinkingLevel(
   model: AllowedAiModel,
   message: string,
   round: number,
+  plannedLevel?: "minimal" | "low" | "medium",
 ): "minimal" | "low" | "medium" {
+  if (plannedLevel && round === 0) {
+    return clampThinkingLevelForModel(model, plannedLevel);
+  }
   if (model === "gemini-3.5-flash-lite") {
     return "minimal";
   }
@@ -280,28 +299,18 @@ export async function POST(request: Request) {
     ? record.responseStyle
     : "balanced";
 
-  const settingsStart = Date.now();
-  const serverMonitoring = await getServerCustomerMessageMonitoring(auth.context);
-  const settingsMs = Math.max(0, Date.now() - settingsStart);
-  const customerMessageMonitoring = serverMonitoring.persistedInDatabase
-    ? serverMonitoring.customerMessageMonitoring
-    : record.customerMessageMonitoring === true;
+  const planStart = Date.now();
+  const queryPlan = planBusinessQuery(message, {
+    hasHistory: recentTurns.length > 0,
+    now: new Date(),
+  });
+  const planMs = Math.max(0, Date.now() - planStart);
 
   const userName =
     auth.context.role.user_name?.trim() ||
     auth.context.user.email?.split("@")[0] ||
     "Owner";
   const conversationContext = extractConversationContext(recentTurns);
-  const tools = getBuzaidTools({ customerMessageMonitoring });
-  const systemInstruction = buildSystemInstruction({
-    project: auth.context.project,
-    userName,
-    responseStyle,
-    conversationContext,
-    earlierSummary,
-    customerMessageMonitoring,
-    now: new Date(),
-  });
 
   // Stateless multi-turn input steps (compatible with store: false)
   const inputSteps = buildInitialInputSteps(recentTurns, message);
@@ -309,7 +318,7 @@ export async function POST(request: Request) {
 
   const serverTimingHeader = [
     `auth;dur=${authMs}`,
-    `settings;dur=${settingsMs}`,
+    `plan;dur=${planMs}`,
   ].join(", ");
 
   const requestController = new AbortController();
@@ -326,6 +335,10 @@ export async function POST(request: Request) {
       let clientDisconnected = request.signal.aborted;
       let totalToolMs = 0;
       let totalProviderMs = 0;
+      let settingsMs = 0;
+      let prefetchMs = 0;
+      let roundsExecuted = 0;
+      let usedSinglePass = false;
       let ttftMs: number | null = null;
       let streamedAnyText = false;
       let accumulatedText = "";
@@ -357,21 +370,120 @@ export async function POST(request: Request) {
       }, HEARTBEAT_INTERVAL_MS);
 
       try {
+        // Flush immediate progress status before any DB or Gemini round trip
         safeEnqueue(
           sseEvent("status", {
-            label: "Thinking through your request…",
+            label: queryPlan.statusLabel,
             requestId,
           }),
         );
 
         const requestCache = createToolRequestCache();
 
-        for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        // Run settings lookup in parallel with planned read-only database queries when single-pass eligible
+        const settingsStart = Date.now();
+        const shouldPrefetch =
+          queryPlan.singlePassPrefetch && queryPlan.plannedTools.length > 0;
+        const prefetchStart = shouldPrefetch ? Date.now() : 0;
+
+        const [serverMonitoring, prefetchedResults] = await Promise.all([
+          getServerCustomerMessageMonitoring(auth.context).then((res) => {
+            settingsMs = Math.max(0, Date.now() - settingsStart);
+            return res;
+          }),
+          shouldPrefetch
+            ? Promise.all(
+                queryPlan.plannedTools.map(async (planned) => {
+                  const label = getAiToolLabel(planned.name);
+                  const result = await executeBuzaidTool(
+                    planned.name,
+                    planned.arguments,
+                    auth.context,
+                    requestCache,
+                    {
+                      customerMessageMonitoring: false,
+                      timeoutMs: TOOL_TIMEOUT_MS,
+                      signal: requestController.signal,
+                      requestId,
+                    },
+                  );
+                  return { planned, label, result };
+                }),
+              )
+            : Promise.resolve([]),
+        ]);
+
+        if (shouldPrefetch) {
+          prefetchMs = Math.max(0, Date.now() - prefetchStart);
+          totalToolMs += prefetchMs;
+        }
+
+        if (clientDisconnected) {
+          finalStatus = "client_disconnected";
+          return;
+        }
+
+        const customerMessageMonitoring = serverMonitoring.persistedInDatabase
+          ? serverMonitoring.customerMessageMonitoring
+          : record.customerMessageMonitoring === true;
+
+        let prefetchedContext: string | null = null;
+        if (prefetchedResults.length > 0) {
+          usedSinglePass = true;
+          const contextBlocks: string[] = [];
+          for (const { planned, label, result } of prefetchedResults) {
+            const toolMeta: AiExecutedToolMeta = {
+              name: planned.name,
+              label,
+              status: result.status,
+            };
+            toolsUsed.push(toolMeta);
+            safeEnqueue(sseEvent("tool", toolMeta));
+            contextBlocks.push(
+              `[${planned.name} status=${result.status}]\n${JSON.stringify(result.output)}`,
+            );
+          }
+          prefetchedContext = contextBlocks.join("\n\n");
+          safeEnqueue(
+            sseEvent("status", {
+              label: "Preparing your answer…",
+              requestId,
+            }),
+          );
+        }
+
+        const skipToolsForRound =
+          !queryPlan.requiresDatabase || usedSinglePass;
+        const tools = skipToolsForRound
+          ? undefined
+          : getBuzaidTools({ customerMessageMonitoring });
+
+        const systemInstruction = buildSystemInstruction({
+          project: auth.context.project,
+          userName,
+          responseStyle,
+          conversationContext,
+          earlierSummary,
+          customerMessageMonitoring,
+          prefetchedContext,
+          answerDirective: queryPlan.answerDirective,
+          now: new Date(),
+        });
+
+        const maxRounds = skipToolsForRound ? 1 : MAX_TOOL_ROUNDS;
+
+        for (let round = 0; round < maxRounds; round += 1) {
           if (clientDisconnected) break;
+          roundsExecuted = round + 1;
 
           let emittedTextThisRound = false;
           let streamedRoundText = false;
-          const thinkingLevel = resolveThinkingLevel(model, message, round);
+          const thinkingLevel = resolveThinkingLevel(
+            model,
+            message,
+            round,
+            queryPlan.thinkingLevel,
+          );
 
           const { value: roundResult, meta } = await runWithChatGerminiFailover({
             feature: "business_chat",
@@ -436,7 +548,7 @@ export async function POST(request: Request) {
                     model,
                     input: inputSteps as never,
                     system_instruction: systemInstruction,
-                    tools: tools as never,
+                    ...(tools && tools.length > 0 ? { tools: tools as never } : {}),
                     generation_config: {
                       thinking_level: thinkingLevel,
                     },
@@ -661,11 +773,16 @@ export async function POST(request: Request) {
             requestId,
             metrics: {
               authMs,
+              planMs,
               settingsMs,
+              prefetchMs,
               providerMs: totalProviderMs,
               ttftMs: ttftMs ?? totalMs,
               toolMs: totalToolMs,
               totalMs,
+              rounds: roundsExecuted,
+              intent: queryPlan.intent,
+              singlePass: usedSinglePass,
               streamed: streamedAnyText,
             },
           }),
@@ -750,8 +867,13 @@ export async function POST(request: Request) {
           requestId,
           provider: "gemini",
           status: finalStatus,
+          intent: queryPlan.intent,
+          singlePass: usedSinglePass,
+          rounds: roundsExecuted,
           authMs,
+          planMs,
           settingsMs,
+          prefetchMs,
           providerMs: totalProviderMs,
           toolMs: totalToolMs,
           toolCount: toolsUsed.length,

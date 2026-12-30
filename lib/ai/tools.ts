@@ -80,6 +80,10 @@ export const BUZAID_AI_TOOLS = [
           type: "boolean",
           description: "Include individual recent entries (up to 25).",
         },
+        include_comparison: {
+          type: "boolean",
+          description: "Only set true if the user explicitly asks to also compare against yesterday, this week, or this month.",
+        },
         limit: {
           type: "integer",
           description: "Max entries (1-25).",
@@ -250,9 +254,21 @@ export const BUZAID_AI_TOOLS = [
             "all_time",
           ],
         },
+        start_date: {
+          type: "string",
+          description: "Optional start date (YYYY-MM-DD).",
+        },
+        end_date: {
+          type: "string",
+          description: "Optional end date (YYYY-MM-DD).",
+        },
         include_waiting_list: {
           type: "boolean",
           description: "List currently waiting/called customers in queue order.",
+        },
+        include_comparison: {
+          type: "boolean",
+          description: "Only set true if the user explicitly asks to compare today, yesterday, this week, and this month.",
         },
         customer_name: {
           type: "string",
@@ -1067,6 +1083,103 @@ async function fetchQueuesAndServices(
   };
 }
 
+/**
+ * Executes parallel database-side exact HEAD count queries on service_queues
+ * so simple count questions ("How many customers joined today?") return exact
+ * metrics without downloading hundreds of queue rows over the network.
+ */
+async function fetchQueueCountsForRange(
+  ctx: AuthorizedBusinessContext,
+  range: ReturnType<typeof resolveDateRange>,
+) {
+  const projectId = ctx.project.id;
+
+  const buildJoinedQuery = () => {
+    let q = ctx.supabase
+      .from("service_queues")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId);
+    if (range.startIso) q = q.gte("created_at", range.startIso);
+    if (range.endIso) q = q.lte("created_at", range.endIso);
+    return q;
+  };
+
+  const buildServedQuery = () => {
+    let q = ctx.supabase
+      .from("service_queues")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId)
+      .eq("served", true);
+    if (range.startIso) q = q.gte("served_at", range.startIso);
+    if (range.endIso) q = q.lte("served_at", range.endIso);
+    return q;
+  };
+
+  const buildCancelledQuery = () => {
+    let q = ctx.supabase
+      .from("service_queues")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId)
+      .eq("cancelled", true);
+    if (range.startIso) q = q.gte("cancelled_at", range.startIso);
+    if (range.endIso) q = q.lte("cancelled_at", range.endIso);
+    return q;
+  };
+
+  const buildActiveWaitingQuery = () =>
+    ctx.supabase
+      .from("service_queues")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId)
+      .eq("served", false)
+      .eq("cancelled", false)
+      .is("called_at", null);
+
+  const buildActiveCalledQuery = () =>
+    ctx.supabase
+      .from("service_queues")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId)
+      .eq("served", false)
+      .eq("cancelled", false)
+      .not("called_at", "is", null);
+
+  const [joinedRes, servedRes, cancelledRes, waitingRes, calledRes] =
+    await Promise.all([
+      buildJoinedQuery(),
+      buildServedQuery(),
+      buildCancelledQuery(),
+      buildActiveWaitingQuery(),
+      buildActiveCalledQuery(),
+    ]);
+
+  const firstError =
+    joinedRes.error ||
+    servedRes.error ||
+    cancelledRes.error ||
+    waitingRes.error ||
+    calledRes.error;
+  if (firstError) throw firstError;
+
+  const waitingCount = waitingRes.count ?? 0;
+  const calledCount = calledRes.count ?? 0;
+
+  return {
+    period: range.label,
+    aggregation: "database_exact_count",
+    liveQueue: {
+      totalActive: waitingCount + calledCount,
+      waitingCount,
+      calledCount,
+    },
+    periodActivity: {
+      joinedCount: joinedRes.count ?? 0,
+      servedCount: servedRes.count ?? 0,
+      cancelledCount: cancelledRes.count ?? 0,
+    },
+  };
+}
+
 export async function executeBuzaidTool(
   toolName: string,
   rawArgs: unknown,
@@ -1174,6 +1287,7 @@ async function executeBuzaidToolCore(
           now,
         });
         const includeRecentComparison =
+          asBoolean(args.include_comparison, false) &&
           !startDateArg &&
           !endDateArg &&
           (range.period === "today" ||
@@ -1379,12 +1493,36 @@ async function executeBuzaidToolCore(
         const customerName = asString(args.customer_name);
         const phoneNumber = asString(args.phone_number);
         const serviceName = asString(args.service_name);
+        const includeWaitingList = asBoolean(args.include_waiting_list, true);
+        const includeComparison = asBoolean(args.include_comparison, false);
         const range = resolveDateRange({
           period:
             asString(args.period) ??
             (customerName || phoneNumber ? "all_time" : "today"),
+          startDate: asString(args.start_date),
+          endDate: asString(args.end_date),
           now,
         });
+
+        // Fast path: exact DB-side count queries when no waiting list, filter, or multi-period breakdown is requested
+        if (
+          !includeWaitingList &&
+          !includeComparison &&
+          !customerName &&
+          !phoneNumber &&
+          !serviceName &&
+          !cache?.queues
+        ) {
+          const counts = await fetchQueueCountsForRange(ctx, range);
+          return {
+            status: "ok",
+            output: {
+              ...counts,
+              datasetTruncated: false,
+            },
+          };
+        }
+
         const { queues, services, queuesTruncated } =
           await fetchQueuesAndServices(
             ctx,
@@ -1395,7 +1533,8 @@ async function executeBuzaidToolCore(
           status: "ok",
           output: {
             ...summarizeQueues(queues, services, range, {
-              includeWaitingList: asBoolean(args.include_waiting_list, true),
+              includeWaitingList,
+              includeRecentComparison: includeComparison,
               limit: asInt(args.limit, 20, 1, 30),
               customerName,
               phoneNumber,

@@ -737,8 +737,9 @@ export function summarizeQueues(
     : [];
 
   const nowDate = options?.now ?? new Date();
-  const shouldIncludeComparison =
-    options?.includeRecentComparison ?? !hasCustomerFilter;
+  const shouldIncludeComparison = Boolean(
+    options?.includeRecentComparison && !hasCustomerFilter,
+  );
   const recentComparison = shouldIncludeComparison
     ? {
         today: countForRange(resolveDateRange({ period: "today", now: nowDate })),

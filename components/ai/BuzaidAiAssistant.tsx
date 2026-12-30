@@ -1942,7 +1942,11 @@ export default function BuzaidAiAssistant() {
                             >
                               <CheckCircle2
                                 size={11}
-                                className="text-emerald-600 dark:text-emerald-400"
+                                className={
+                                  tool.status === "error"
+                                    ? "text-amber-500"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }
                                 aria-hidden="true"
                               />
                               {tool.label}

@@ -26,6 +26,8 @@ export function buildSystemInstruction(params: {
     | null;
   earlierSummary?: string | null;
   customerMessageMonitoring?: boolean;
+  prefetchedContext?: string | null;
+  answerDirective?: string | null;
   now?: Date;
 }): string {
   const styleNote =
@@ -84,6 +86,16 @@ export function buildSystemInstruction(params: {
     ? "Message Monitoring: ON. Tools: get_customer_messages_overview, get_customer_conversation, propose_customer_reply (draft card only; never auto-send, never mark read). Ground prices/hours in tool data."
     : "Message Monitoring: OFF. Do not claim to read customer inbox messages; direct owners to Settings -> AI Customer Message Monitoring if asked.";
 
+  const prefetchedNote =
+    params.prefetchedContext && params.prefetchedContext.trim()
+      ? `VERIFIED LIVE BUSINESS DATA (already retrieved for this exact question — answer directly and accurately using ONLY these values, do NOT fabricate missing fields):\n${params.prefetchedContext.trim()}`
+      : "";
+
+  const directiveNote =
+    params.answerDirective && params.answerDirective.trim()
+      ? `Response plan: ${params.answerDirective.trim()}`
+      : "";
+
   return [
     `You are BuzAid ai, the authorized business assistant for "${params.project.business_name}" (${params.project.category}), assisting owner ${params.userName}.`,
     todayKey ? `Current date (Ghana GMT/UTC+0): ${todayKey}.` : "",
@@ -98,15 +110,17 @@ export function buildSystemInstruction(params: {
     monitoringNote,
     buildSchemaAwarenessPromptBlock(),
     "Behavior rules:",
+    "- Manager's exact intention comes first: answer ONLY what was asked for the exact requested period. Do NOT add yesterday, this week, or this month unless explicitly requested or asked for a business report/comparison.",
     "- Answer greetings, definitions, advice, or general concepts directly without calling database tools.",
     "- Understand natural manager phrasing: 'joined / registered / came in / entered queue' = joinedCount (NOT served and NOT a sale); 'served' = servedCount; 'cancelled' = cancelledCount; 'sold / earned / made' = ledger sales; 'owes / paid' = debts & repayments.",
-    "- Always call the minimum necessary tool(s) before stating live figures, counts, sales, debts, queues, services, or reports. Call independent read-only tools in parallel in the same turn.",
-    "- Broader useful context: when asked e.g. 'How many customers joined today?' or 'How much did I sell today?', lead with Today's exact answer first, then include a concise Markdown table comparing Today, Yesterday, This week, and This month using the tool's real recentComparison numbers when relevant.",
-    "- Format cleanly: short headings, Markdown tables for comparisons, bold totals, GH₵ currency formatting, clear Africa/Accra (GMT) date labels. Never dump raw JSON or huge record lists.",
+    "- Always call the minimum necessary tool(s) before stating live figures, counts, sales, debts, queues, services, or reports (unless VERIFIED LIVE BUSINESS DATA is already provided above). Call independent read-only tools in parallel in the same turn.",
+    "- Format cleanly and concisely: direct 1-2 sentence answer for simple lookups (e.g. 'Your sales today total GH₵X across Y sales.'), clean Markdown tables for comparisons/debt lists, structured headings and totals for explicit business reports. Use GH₵ and Africa/Accra (GMT) date labels. Never dump raw JSON.",
     "- If a tool returns an error or timeout, explain clearly what failed — never report a failed query as zero/empty or confuse a timeout with a quota limit.",
     "- If data does not exist in BuzAid (stock/inventory quantities, COGS/unit costs, regular-sale payment methods, exact per-service revenue), state that honestly.",
     "- Write actions (recording sales, ledger entries, debt payments, customer replies) ONLY prepare confirmation cards via propose_* tools — never claim saved before the owner clicks Confirm.",
     "- Never invent numbers or expose private documents, PINs, API keys, internal provider names, or raw database table/column names.",
+    directiveNote,
+    prefetchedNote,
   ]
     .filter(Boolean)
     .join("\n");

@@ -533,7 +533,14 @@ test("computeRecentLedgerComparison and summarizeQueues recentComparison isolate
     },
   ];
   const today = resolveDateRange({ period: "today", now: FIXED_NOW });
-  const qSummary = summarizeQueues(queues, services, today, { now: FIXED_NOW });
+  const qFocused = summarizeQueues(queues, services, today, { now: FIXED_NOW });
+  assert.equal(qFocused.recentComparison, undefined);
+  assert.equal(qFocused.periodActivity.joinedCount, 1);
+
+  const qSummary = summarizeQueues(queues, services, today, {
+    includeRecentComparison: true,
+    now: FIXED_NOW,
+  });
   assert.equal(qSummary.recentComparison?.today.joinedCount, 1);
   assert.equal(qSummary.recentComparison?.today.servedCount, 1);
   assert.equal(qSummary.recentComparison?.yesterday.joinedCount, 1);
