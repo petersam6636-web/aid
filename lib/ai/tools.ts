@@ -592,7 +592,66 @@ export const BUZAID_AI_TOOLS = [
         suburb: { type: "string", description: "Updated suburb (optional)." },
         working_hours: {
           type: "object",
-          description: "Updated structured working hours schedule object (optional).",
+          description:
+            "Updated working hours keyed by lowercase day name (monday through sunday). Each day object has is_open (boolean), open (HH:MM), and close (HH:MM).",
+          properties: {
+            monday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            tuesday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            wednesday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            thursday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            friday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            saturday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+            sunday: {
+              type: "object",
+              properties: {
+                is_open: { type: "boolean" },
+                open: { type: "string" },
+                close: { type: "string" },
+              },
+            },
+          },
         },
       },
     },

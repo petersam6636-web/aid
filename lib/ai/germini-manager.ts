@@ -467,6 +467,33 @@ export function extractSafeProviderErrorDetails(
       messages.push(bodyInfo.message);
     }
 
+    // Some SDK/SSE error payloads wrap `{ error: { code, status, message } }` directly
+    if (record.error && typeof record.error === "object" && !Array.isArray(record.error)) {
+      const nestedErr = record.error as Record<string, unknown>;
+      const nestedStatus =
+        typeof nestedErr.code === "number" && Number.isFinite(nestedErr.code)
+          ? nestedErr.code
+          : typeof nestedErr.status === "number" && Number.isFinite(nestedErr.status)
+            ? nestedErr.status
+            : null;
+      if (httpStatus === null && nestedStatus !== null && nestedStatus >= 100 && nestedStatus <= 599) {
+        httpStatus = nestedStatus;
+      }
+      const nestedCode =
+        typeof nestedErr.status === "string" && nestedErr.status.trim()
+          ? nestedErr.status.trim()
+          : typeof nestedErr.code === "string" && nestedErr.code.trim()
+            ? nestedErr.code.trim()
+            : null;
+      if (nestedCode) {
+        codes.push(nestedCode);
+        if (depth === 0 && !primaryCode) primaryCode = nestedCode;
+      }
+      if (typeof nestedErr.message === "string" && nestedErr.message.trim()) {
+        messages.push(nestedErr.message.trim());
+      }
+    }
+
     current = record.cause;
   }
 
@@ -575,7 +602,8 @@ export function classifyGerminiError(
     upper.includes("RATE_LIMIT") ||
     upper.includes("RATE LIMIT") ||
     upper.includes("TOO_MANY_REQUESTS") ||
-    upper.includes("TOO MANY REQUESTS")
+    upper.includes("TOO MANY REQUESTS") ||
+    (upper.includes("EXCEEDED") && upper.includes("LIMIT"))
   ) {
     const cooldownMs = retryAfterMs ?? 60_000;
     const resetSource: GerminiResetSource =
@@ -736,9 +764,11 @@ export function classifyGerminiError(
     status === 500 ||
     status === 502 ||
     status === 503 ||
+    status === 529 ||
     errorName === "InternalServerError" ||
     upper.includes("UNAVAILABLE") ||
     upper.includes("OVERLOADED") ||
+    upper.includes("CAPACITY") ||
     upper.includes("INTERNAL")
   ) {
     return {

@@ -39,6 +39,7 @@ import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import LoadingState from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import SafeMarkdown from "@/components/ai/SafeMarkdown";
+import BuzaidAiLogo from "@/components/ai/BuzaidAiLogo";
 import {
   ALLOWED_AI_MODELS,
   BUZAID_AI_WELCOME_MESSAGE,
@@ -481,8 +482,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
         </div>
       ) : (
         <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-            <Sparkles size={15} aria-hidden="true" />
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-blue-500/20 dark:ring-blue-400/25">
+            <BuzaidAiLogo size={32} className="h-8 w-8" />
           </span>
           <div className="min-w-0 flex-1">
             {msg.error && msg.errorKind === "limit" ? (
@@ -962,10 +963,23 @@ export default function BuzaidAiAssistant() {
         setInput("");
       }
 
-      const priorHistory = priorMessagesSnapshot
-        .filter((m) => !m.error)
-        .slice(-16)
-        .map((m) => ({ role: m.role, content: m.content }));
+      // Drop error bubbles AND their orphaned preceding user prompt so failed turns
+      // never accumulate consecutive user_input entries that poison later requests.
+      const cleanedTurns: Array<{ role: "user" | "assistant"; content: string }> = [];
+      for (let i = 0; i < priorMessagesSnapshot.length; i += 1) {
+        const msg = priorMessagesSnapshot[i];
+        if (msg.error) {
+          if (
+            cleanedTurns.length > 0 &&
+            cleanedTurns[cleanedTurns.length - 1].role === "user"
+          ) {
+            cleanedTurns.pop();
+          }
+          continue;
+        }
+        cleanedTurns.push({ role: msg.role, content: msg.content });
+      }
+      const priorHistory = cleanedTurns.slice(-16);
 
       setIsSending(true);
       setStatusLabel("Thinking through your request…");
@@ -1593,8 +1607,8 @@ export default function BuzaidAiAssistant() {
             >
               <ArrowLeft size={21} aria-hidden="true" />
             </button>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-600/20">
-              <Sparkles size={19} aria-hidden="true" />
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm shadow-blue-600/25 ring-1 ring-blue-500/25 dark:ring-blue-400/25">
+              <BuzaidAiLogo size={40} priority className="h-10 w-10" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -1693,8 +1707,8 @@ export default function BuzaidAiAssistant() {
         >
           {messages.length === 0 && !isSending ? (
             <div className="mx-auto flex max-w-2xl flex-col items-center py-6 text-center sm:py-10">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-                <Sparkles size={26} aria-hidden="true" />
+              <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl shadow-md shadow-blue-600/20 ring-1 ring-blue-500/25 dark:ring-blue-400/25">
+                <BuzaidAiLogo size={56} priority className="h-14 w-14" />
               </div>
               <h2 className="mt-4 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
                 Meet BuzAid ai
@@ -1751,8 +1765,8 @@ export default function BuzaidAiAssistant() {
               {isSending && (
                 <article className="flex justify-start">
                   <div className="flex min-w-0 max-w-[95%] items-start gap-2.5 sm:max-w-[88%]">
-                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
-                      <Sparkles size={15} aria-hidden="true" />
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ring-1 ring-blue-500/25 dark:ring-blue-400/25">
+                      <BuzaidAiLogo size={32} className="h-8 w-8" />
                     </span>
                     <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-[#253247] dark:bg-[#0B1220]">
                       {streamingTools.length > 0 && (
@@ -1862,10 +1876,10 @@ export default function BuzaidAiAssistant() {
                         aria-label="Select AI mode"
                         className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-200/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] dark:text-[#F8FAFC] dark:hover:bg-[#172A46]"
                       >
-                        <Sparkles
-                          size={13}
-                          className="shrink-0 text-[#2563EB] dark:text-blue-400"
-                          aria-hidden="true"
+                        <BuzaidAiLogo
+                          size={16}
+                          className="h-4 w-4 rounded-md"
+                          alt=""
                         />
                         <span className="max-w-[140px] truncate sm:max-w-none">
                           {activeModelMeta.label}

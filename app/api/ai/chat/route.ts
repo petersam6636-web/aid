@@ -199,26 +199,34 @@ function buildInitialInputSteps(
   recentTurns: Array<{ role: "user" | "assistant"; content: string }>,
   currentMessage: string,
 ): Array<Record<string, unknown>> {
-  const steps: Array<Record<string, unknown>> = [];
+  const combined: Array<{ role: "user" | "assistant"; content: string }> = [];
   for (const turn of recentTurns) {
-    if (!turn.content.trim()) continue;
-    if (turn.role === "user") {
-      steps.push({
-        type: "user_input",
-        content: [{ type: "text", text: turn.content }],
-      });
+    const text = turn.content.trim();
+    if (!text) continue;
+    // Never start conversation history with an orphan model_output turn
+    if (combined.length === 0 && turn.role !== "user") continue;
+    const prev = combined[combined.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.content = `${prev.content}\n\n${text}`;
     } else {
-      steps.push({
-        type: "model_output",
-        content: [{ type: "text", text: turn.content }],
-      });
+      combined.push({ role: turn.role, content: text });
     }
   }
-  steps.push({
-    type: "user_input",
-    content: [{ type: "text", text: currentMessage }],
-  });
-  return steps;
+
+  const trimmedCurrent = currentMessage.trim();
+  if (trimmedCurrent) {
+    const prev = combined[combined.length - 1];
+    if (prev && prev.role === "user") {
+      prev.content = `${prev.content}\n\n${trimmedCurrent}`;
+    } else {
+      combined.push({ role: "user", content: trimmedCurrent });
+    }
+  }
+
+  return combined.map((turn) => ({
+    type: turn.role === "user" ? "user_input" : "model_output",
+    content: [{ type: "text", text: turn.content }],
+  }));
 }
 
 export async function POST(request: Request) {

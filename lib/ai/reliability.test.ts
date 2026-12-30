@@ -738,4 +738,21 @@ test("GerminiPoolError preserves redacted diagnosticDetails without leaking API 
   manager.dispose();
 });
 
+test("extractSafeProviderErrorDetails unwraps nested error objects and classifies 529/capacity/limit errors", () => {
+  const nestedRateErr = {
+    error: {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "You exceeded your current limit, please retry later.",
+    },
+  };
+  const details = extractSafeProviderErrorDetails(nestedRateErr);
+  assert.equal(details.httpStatus, 429);
+  assert.equal(details.errorCode, "RESOURCE_EXHAUSTED");
+  assert.equal(classifyGerminiError(nestedRateErr).category, "rate_limit");
+
+  const capacityErr = { error: { code: 529, message: "Server at capacity" } };
+  assert.equal(classifyGerminiError(capacityErr).category, "provider_transient");
+});
+
 
