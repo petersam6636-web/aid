@@ -33,11 +33,6 @@ import {
 } from "@/lib/ai/validation";
 
 const MAX_TOOL_ROUNDS = 6;
-const AUTH_TIMEOUT_MS = 8_000;
-const SETTINGS_TIMEOUT_MS = 4_000;
-const TOOL_TIMEOUT_MS = 12_000;
-const PER_ATTEMPT_TIMEOUT_MS = 18_000;
-const TOTAL_REQUEST_TIMEOUT_MS = 55_000;
 const HEARTBEAT_INTERVAL_MS = 8_000;
 const TEXT_ENCODER = new TextEncoder();
 
@@ -57,39 +52,12 @@ function sseHeartbeat(): Uint8Array {
   return TEXT_ENCODER.encode(": keepalive\n\n");
 }
 
-function withPromiseTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  label: string,
-): Promise<T> {
-  // Prevent unhandled rejection if timer wins the race
-  promise.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error(`${label} timed out after ${timeoutMs}ms`);
-      err.name = "TimeoutError";
-      reject(err);
-    }, timeoutMs);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
-
 async function nextStreamItemWithAbort<T>(
   iterator: AsyncIterator<T>,
   signal: AbortSignal,
 ): Promise<IteratorResult<T>> {
   if (signal.aborted) {
-    const err = new Error(
-      signal.reason instanceof Error
-        ? signal.reason.message
-        : "GERMINI_REQUEST_ABORTED",
-    );
-    if (signal.reason instanceof Error && signal.reason.message.includes("TIMEOUT")) {
-      throw signal.reason;
-    }
+    const err = new Error("GERMINI_REQUEST_ABORTED");
     err.name = "AbortError";
     throw err;
   }
@@ -199,34 +167,11 @@ function toUpstreamError(rawError: unknown): Error & { status?: number } {
 export async function POST(request: Request) {
   const requestStart = Date.now();
   const requestId = createRequestId();
-  const deadlineAtMs = requestStart + TOTAL_REQUEST_TIMEOUT_MS;
 
   console.info("[BuzaidAI] chat_start", { requestId });
 
   const authStart = Date.now();
-  let auth: Awaited<ReturnType<typeof requireBusinessOwner>>;
-  try {
-    auth = await withPromiseTimeout(
-      requireBusinessOwner(),
-      AUTH_TIMEOUT_MS,
-      "Supabase auth verification",
-    );
-  } catch {
-    console.warn("[BuzaidAI] auth_timeout", {
-      requestId,
-      durationMs: Math.max(0, Date.now() - authStart),
-    });
-    return NextResponse.json(
-      {
-        error:
-          "Verifying your account took too long. Please check your connection and try again.",
-        errorKind: "timeout",
-        retryable: true,
-        requestId,
-      },
-      { status: 504 },
-    );
-  }
+  const auth = await requireBusinessOwner();
   const authMs = Math.max(0, Date.now() - authStart);
   if (!auth.ok) {
     console.info("[BuzaidAI] chat_complete", {
@@ -291,22 +236,7 @@ export async function POST(request: Request) {
     : "balanced";
 
   const settingsStart = Date.now();
-  let serverMonitoring = {
-    customerMessageMonitoring: false,
-    persistedInDatabase: false,
-  };
-  try {
-    serverMonitoring = await withPromiseTimeout(
-      getServerCustomerMessageMonitoring(auth.context),
-      SETTINGS_TIMEOUT_MS,
-      "Supabase ai_settings lookup",
-    );
-  } catch {
-    console.warn("[BuzaidAI] settings_timeout", {
-      requestId,
-      durationMs: Math.max(0, Date.now() - settingsStart),
-    });
-  }
+  const serverMonitoring = await getServerCustomerMessageMonitoring(auth.context);
   const settingsMs = Math.max(0, Date.now() - settingsStart);
   const customerMessageMonitoring = serverMonitoring.persistedInDatabase
     ? serverMonitoring.customerMessageMonitoring
@@ -355,7 +285,6 @@ export async function POST(request: Request) {
 
   const requestController = new AbortController();
   let streamClosed = false;
-  let deadlineTriggered = false;
 
   const stream = new ReadableStream<Uint8Array>({
     cancel() {
@@ -394,18 +323,6 @@ export async function POST(request: Request) {
         }
       };
 
-      const remainingDeadlineMs = Math.max(1_000, deadlineAtMs - Date.now());
-      const deadlineTimer = setTimeout(() => {
-        deadlineTriggered = true;
-        console.warn("[BuzaidAI] request_deadline_reached", {
-          requestId,
-          elapsedMs: Math.max(0, Date.now() - requestStart),
-        });
-        requestController.abort(
-          new Error(`GERMINI_TIMEOUT after ${TOTAL_REQUEST_TIMEOUT_MS}ms`),
-        );
-      }, remainingDeadlineMs);
-
       const heartbeatTimer = setInterval(() => {
         safeEnqueue(sseHeartbeat());
       }, HEARTBEAT_INTERVAL_MS);
@@ -427,7 +344,7 @@ export async function POST(request: Request) {
               : "low";
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-          if (clientDisconnected || deadlineTriggered) break;
+          if (clientDisconnected) break;
 
           let emittedTextThisRound = false;
           let roundText = "";
@@ -437,10 +354,8 @@ export async function POST(request: Request) {
           // Tool/DB side effects ALWAYS execute outside failover so writes never duplicate.
           const { value: roundOutcome, meta } = await runWithGerminiFailover({
             feature: "business_chat",
-            timeoutMs: PER_ATTEMPT_TIMEOUT_MS,
-            deadlineAtMs,
             signal: requestController.signal,
-            canFailover: () => !emittedTextThisRound && !deadlineTriggered,
+            canFailover: () => !emittedTextThisRound,
             onAttemptEvent: (evt) => {
               if (evt.outcome === "start") {
                 console.info("[BuzaidAI] provider_attempt_start", {
@@ -493,11 +408,6 @@ export async function POST(request: Request) {
               try {
                 while (true) {
                   if (attemptSignal.aborted || clientDisconnected || streamClosed) {
-                    if (attemptSignal.aborted && !clientDisconnected) {
-                      const reason = attemptSignal.reason;
-                      if (reason instanceof Error) throw reason;
-                      throw new Error("GERMINI_TIMEOUT stream attempt aborted");
-                    }
                     break;
                   }
 
@@ -617,7 +527,6 @@ export async function POST(request: Request) {
                   }
                 }
               } finally {
-                // Close upstream iterator fire-and-forget so a hung server cannot stall cleanup
                 if (typeof iterator.return === "function") {
                   void Promise.resolve()
                     .then(() => iterator.return?.())
@@ -642,7 +551,7 @@ export async function POST(request: Request) {
             accumulatedText += roundText;
           }
 
-          if (clientDisconnected || deadlineTriggered) break;
+          if (clientDisconnected) break;
 
           const functionCalls = finalizedSteps.filter(
             (step) => step.type === "function_call",
@@ -696,10 +605,6 @@ export async function POST(request: Request) {
           }
 
           const toolStart = Date.now();
-          const remainingToolBudget = Math.max(
-            2_000,
-            Math.min(TOOL_TIMEOUT_MS, deadlineAtMs - Date.now() - 1_500),
-          );
           const executed = await Promise.all(
             functionCalls.map(async (call) => {
               const callId = typeof call.id === "string" ? call.id : "";
@@ -712,7 +617,6 @@ export async function POST(request: Request) {
                 requestCache,
                 {
                   customerMessageMonitoring,
-                  timeoutMs: remainingToolBudget,
                   signal: requestController.signal,
                   requestId,
                 },
@@ -722,7 +626,7 @@ export async function POST(request: Request) {
           );
           totalToolMs += Math.max(0, Date.now() - toolStart);
 
-          if (clientDisconnected || deadlineTriggered) break;
+          if (clientDisconnected) break;
 
           const resultSteps: InteractionInputStep[] = [];
           for (const { callId, callName, label, result } of executed) {
@@ -759,22 +663,6 @@ export async function POST(request: Request) {
 
         if (clientDisconnected) {
           finalStatus = "client_disconnected";
-          return;
-        }
-
-        if (deadlineTriggered) {
-          finalStatus = "timeout";
-          safeEnqueue(
-            sseEvent("error", {
-              message:
-                "BuzAid AI took too long to respond right now. Please try again in a moment.",
-              status: 504,
-              errorKind: "timeout",
-              retryable: true,
-              partial: streamedAnyText,
-              requestId,
-            }),
-          );
           return;
         }
 
@@ -837,22 +725,6 @@ export async function POST(request: Request) {
           return;
         }
 
-        if (deadlineTriggered) {
-          finalStatus = "timeout";
-          safeEnqueue(
-            sseEvent("error", {
-              message:
-                "BuzAid AI took too long to respond right now. Please try again in a moment.",
-              status: 504,
-              errorKind: "timeout",
-              retryable: true,
-              partial: streamedAnyText,
-              requestId,
-            }),
-          );
-          return;
-        }
-
         const mapped = getFriendlyGeminiError(error);
         finalStatus = mapped.category === "timeout" ? "timeout" : `error:${mapped.category}`;
         safeEnqueue(
@@ -866,8 +738,7 @@ export async function POST(request: Request) {
           }),
         );
       } finally {
-        if (heartbeatTimer) clearInterval(heartbeatTimer);
-        if (deadlineTimer) clearTimeout(deadlineTimer);
+        clearInterval(heartbeatTimer);
         request.signal.removeEventListener("abort", onClientAbort);
 
         console.info("[BuzaidAI] chat_complete", {

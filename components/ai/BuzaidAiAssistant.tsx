@@ -56,11 +56,6 @@ import { getFriendlyErrorMessage } from "@/lib/errors";
 
 const SHORTCUT_ICONS = [BarChart3, HandCoins, ListChecks, Sparkles] as const;
 
-const CLIENT_TOTAL_TIMEOUT_MS = 62_000;
-const STREAM_IDLE_TIMEOUT_MS = 25_000;
-const STATUS_REQUEST_TIMEOUT_MS = 10_000;
-const CONFIRM_REQUEST_TIMEOUT_MS = 15_000;
-
 function createId() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -114,35 +109,6 @@ class ChatStreamError extends Error {
     this.name = "ChatStreamError";
     this.errorKind = errorKind;
     this.retryable = retryable;
-  }
-}
-
-async function readChunkWithIdleTimeout<T>(
-  reader: ReadableStreamDefaultReader<T>,
-  idleMs: number,
-  onTimeout: () => void,
-): Promise<ReadableStreamReadResult<T>> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      onTimeout();
-      reject(
-        new ChatStreamError(
-          "The AI response stalled before finishing. Please tap Retry to try again.",
-          "timeout",
-          true,
-        ),
-      );
-    }, idleMs);
-  });
-
-  const readPromise = reader.read();
-  readPromise.catch(() => {});
-
-  try {
-    return await Promise.race([readPromise, timeoutPromise]);
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
@@ -485,9 +451,9 @@ export default function BuzaidAiAssistant() {
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const abortReasonRef = useRef<
-    "new_chat" | "superseded" | "timeout" | "idle_timeout" | "unmount" | null
-  >(null);
+  const abortReasonRef = useRef<"new_chat" | "superseded" | "unmount" | null>(
+    null,
+  );
   const activeRequestIdRef = useRef(0);
   const isMountedRef = useRef(true);
   const confirmInFlightRef = useRef(false);
@@ -563,13 +529,10 @@ export default function BuzaidAiAssistant() {
   const checkAiStatus = useCallback(async () => {
     setStatusLoading(true);
     setStatusError(null);
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), STATUS_REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch("/api/ai/status", {
         method: "GET",
         cache: "no-store",
-        signal: controller.signal,
       });
       const payload = (await response.json()) as AiStatusResponse & {
         error?: string;
@@ -584,18 +547,14 @@ export default function BuzaidAiAssistant() {
       }
     } catch (error) {
       if (!isMountedRef.current) return;
-      const isTimeout = (error as { name?: string })?.name === "AbortError";
       setStatusError(
-        isTimeout
-          ? "Checking BuzAid AI status took too long. Please tap Retry."
-          : getFriendlyErrorMessage(
-              error,
-              "Unable to check BuzAid AI availability right now.",
-              "BuzaidAiStatus",
-            ),
+        getFriendlyErrorMessage(
+          error,
+          "Unable to check BuzAid AI availability right now.",
+          "BuzaidAiStatus",
+        ),
       );
     } finally {
-      window.clearTimeout(timer);
       if (isMountedRef.current) {
         setStatusLoading(false);
       }
@@ -606,7 +565,6 @@ export default function BuzaidAiAssistant() {
     if (project.status !== "ready" || !project.data) return;
     let active = true;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), STATUS_REQUEST_TIMEOUT_MS);
     const loadInitialStatus = async () => {
       try {
         const response = await fetch("/api/ai/status", {
@@ -627,27 +585,22 @@ export default function BuzaidAiAssistant() {
           setStatusError(null);
         }
       } catch (error) {
-        if (active) {
-          const isTimeout = (error as { name?: string })?.name === "AbortError";
+        if (active && (error as { name?: string })?.name !== "AbortError") {
           setStatusError(
-            isTimeout
-              ? "Checking BuzAid AI status took too long. Please tap Retry."
-              : getFriendlyErrorMessage(
-                  error,
-                  "Unable to check BuzAid AI availability right now.",
-                  "BuzaidAiStatus",
-                ),
+            getFriendlyErrorMessage(
+              error,
+              "Unable to check BuzAid AI availability right now.",
+              "BuzaidAiStatus",
+            ),
           );
         }
       } finally {
-        window.clearTimeout(timer);
         if (active) setStatusLoading(false);
       }
     };
     void loadInitialStatus();
     return () => {
       active = false;
-      window.clearTimeout(timer);
       controller.abort();
     };
   }, [project.data, project.status]);
@@ -807,12 +760,6 @@ export default function BuzaidAiAssistant() {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const totalTimeoutTimer = window.setTimeout(() => {
-        if (!isCurrentRequest()) return;
-        abortReasonRef.current = "timeout";
-        controller.abort();
-      }, CLIENT_TOTAL_TIMEOUT_MS);
-
       let finalText = "";
       let receivedDone = false;
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -939,16 +886,7 @@ export default function BuzaidAiAssistant() {
 
         while (true) {
           if (!isCurrentRequest()) break;
-          const { done, value } = await readChunkWithIdleTimeout(
-            reader,
-            STREAM_IDLE_TIMEOUT_MS,
-            () => {
-              if (isCurrentRequest()) {
-                abortReasonRef.current = "idle_timeout";
-                controller.abort();
-              }
-            },
-          );
+          const { done, value } = await reader.read();
           if (!isCurrentRequest()) break;
           if (done) {
             buffer += decoder.decode();
@@ -1032,24 +970,14 @@ export default function BuzaidAiAssistant() {
           return;
         }
 
-        const isTimeoutAbort = reason === "timeout" || reason === "idle_timeout";
-        const errorKind: "error" | "timeout" | "interrupted" = isTimeoutAbort
-          ? "timeout"
-          : error instanceof ChatStreamError
-            ? error.errorKind
-            : (error as { name?: string })?.name === "AbortError"
-              ? "timeout"
-              : "error";
+        const errorKind: "error" | "timeout" | "interrupted" =
+          error instanceof ChatStreamError ? error.errorKind : "error";
 
-        const friendly = isTimeoutAbort
-          ? reason === "idle_timeout"
-            ? "The AI response paused for too long before finishing. Please tap Retry to try again."
-            : "BuzAid AI took too long to respond right now. Please tap Retry to try again."
-          : getFriendlyErrorMessage(
-              error,
-              "BuzAid AI couldn't complete that request right now. Please try again.",
-              "BuzaidAiChat",
-            );
+        const friendly = getFriendlyErrorMessage(
+          error,
+          "BuzAid AI couldn't complete that request right now. Please try again.",
+          "BuzaidAiChat",
+        );
 
         const partialText = finalText.trim();
         if (partialText) {
@@ -1064,7 +992,7 @@ export default function BuzaidAiAssistant() {
               pendingActions:
                 collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
-              errorKind: isTimeoutAbort ? "timeout" : "interrupted",
+              errorKind: "interrupted",
               retryPrompt: prompt,
             },
           ]);
@@ -1086,7 +1014,6 @@ export default function BuzaidAiAssistant() {
           ]);
         }
       } finally {
-        window.clearTimeout(totalTimeoutTimer);
         if (reader) {
           void reader.cancel().catch(() => {});
         }
@@ -1149,14 +1076,11 @@ export default function BuzaidAiAssistant() {
       if (confirmInFlightRef.current || confirmingActionId || !action.token) return;
       confirmInFlightRef.current = true;
       setConfirmingActionId(action.id);
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), CONFIRM_REQUEST_TIMEOUT_MS);
       try {
         const response = await fetch("/api/ai/confirm-action", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: action.token }),
-          signal: controller.signal,
         });
         const data = (await response.json().catch(() => null)) as {
           ok?: boolean;
@@ -1180,20 +1104,16 @@ export default function BuzaidAiAssistant() {
           token: "",
         });
       } catch (error) {
-        const isTimeout = (error as { name?: string })?.name === "AbortError";
         updateActionState(messageId, action.id, {
           status: "failed",
-          resultMessage: isTimeout
-            ? "Saving took too long. Please check your records before retrying."
-            : getFriendlyErrorMessage(
-                error,
-                "We couldn't save that change right now. Please try again.",
-                "BuzaidAiConfirm",
-              ),
+          resultMessage: getFriendlyErrorMessage(
+            error,
+            "We couldn't save that change right now. Please try again.",
+            "BuzaidAiConfirm",
+          ),
           token: "",
         });
       } finally {
-        window.clearTimeout(timer);
         confirmInFlightRef.current = false;
         if (isMountedRef.current) {
           setConfirmingActionId(null);

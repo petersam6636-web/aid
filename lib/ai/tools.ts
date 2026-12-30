@@ -919,8 +919,6 @@ async function fetchQueuesAndServices(
   };
 }
 
-const DEFAULT_TOOL_TIMEOUT_MS = 12_000;
-
 export async function executeBuzaidTool(
   toolName: string,
   rawArgs: unknown,
@@ -937,7 +935,7 @@ export async function executeBuzaidTool(
   const timeoutMs =
     typeof options?.timeoutMs === "number" && options.timeoutMs > 0
       ? options.timeoutMs
-      : DEFAULT_TOOL_TIMEOUT_MS;
+      : 0;
   const reqTag = options?.requestId ?? "n/a";
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -950,7 +948,7 @@ export async function executeBuzaidTool(
     cache,
     options,
   );
-  // Guard against unhandled rejections if timeout/abort wins the race
+  // Guard against unhandled rejections if abort/timeout wins the race
   corePromise.catch(() => {});
 
   const controlPromise = new Promise<ToolExecutionResult>((resolve) => {
@@ -969,21 +967,23 @@ export async function executeBuzaidTool(
     };
     options?.signal?.addEventListener("abort", onAbort, { once: true });
 
-    timer = setTimeout(() => {
-      console.warn("[BuzaidAI] Tool timeout", {
-        requestId: reqTag,
-        tool: toolName,
-        timeoutMs,
-      });
-      resolve({
-        status: "error",
-        output: {
-          error:
-            "Checking those business records took too long right now. Please try again in a moment.",
-          timedOut: true,
-        },
-      });
-    }, timeoutMs);
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        console.warn("[BuzaidAI] Tool timeout", {
+          requestId: reqTag,
+          tool: toolName,
+          timeoutMs,
+        });
+        resolve({
+          status: "error",
+          output: {
+            error:
+              "Checking those business records took too long right now. Please try again in a moment.",
+            timedOut: true,
+          },
+        });
+      }, timeoutMs);
+    }
   });
 
   try {
