@@ -12,7 +12,8 @@ import {
   buildSystemInstruction,
   getDefaultGeminiModel,
   getFriendlyGeminiError,
-  getGeminiClient,
+  hasGeminiConfig,
+  runWithGerminiFailover,
 } from "@/lib/ai/gemini-server";
 import {
   createToolRequestCache,
@@ -89,12 +90,11 @@ export async function POST(request: Request) {
     ? record.responseStyle
     : "balanced";
 
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!hasGeminiConfig()) {
     return NextResponse.json(
       {
         error:
-          "BuzAid ai is not connected yet because GERMINI_API_KEY is missing on the server. Add GERMINI_API_KEY in your deployment environment variables or Settings > Secrets.",
+          "BuzAid ai is not connected yet because no GERMINI_API_KEY is configured on the server. Add GERMINI_API_KEY (and optional backups GERMINI_API_KEY2–GERMINI_API_KEY7) in your deployment environment variables or Settings > Secrets.",
       },
       { status: 503 },
     );
@@ -165,21 +165,27 @@ export async function POST(request: Request) {
         const requestCache = createToolRequestCache();
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-          const interaction = await ai.interactions.create({
-            model,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            input: conversationSteps as any,
-            system_instruction: systemInstruction,
-            tools: activeTools,
-            generation_config: {
-              thinking_level:
-                model === "gemini-3.5-flash-lite"
-                  ? "minimal"
-                  : needsDeeperReasoning
-                    ? "medium"
-                    : "low",
-            },
-            store: false,
+          // Only wrap the stateless model call so tool/DB side effects never run twice during key failover.
+          const { value: interaction } = await runWithGerminiFailover({
+            feature: "business_chat",
+            timeoutMs: 25_000,
+            operation: (client) =>
+              client.interactions.create({
+                model,
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                input: conversationSteps as any,
+                system_instruction: systemInstruction,
+                tools: activeTools,
+                generation_config: {
+                  thinking_level:
+                    model === "gemini-3.5-flash-lite"
+                      ? "minimal"
+                      : needsDeeperReasoning
+                        ? "medium"
+                        : "low",
+                },
+                store: false,
+              }),
           });
 
           const steps = (interaction.steps ?? []) as Array<

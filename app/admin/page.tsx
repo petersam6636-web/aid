@@ -29,6 +29,7 @@ import PlatformGrowthAnalytics, {
   type AnalyticsProject,
   type AnalyticsQueueRow,
 } from "@/components/admin/PlatformGrowthAnalytics";
+import GerminiPoolMonitor from "@/components/admin/GerminiPoolMonitor";
 
 type AccountRow = {
   id: string;
@@ -887,6 +888,11 @@ export default function AdminPage() {
           analyticsWarning={analyticsWarning}
           loading={loading}
         />
+
+        {/* GERMINI 7-Key Pool Health (Admin only — never exposes secret key values) */}
+        <div className="mt-6">
+          <GerminiPoolMonitor />
+        </div>
 
         {/* Main 2-column workspace */}
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:items-start">

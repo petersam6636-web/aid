@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { getGeminiClient, hasGeminiConfig } from "@/lib/ai/gemini-server";
+import {
+  hasGeminiConfig,
+  runWithGerminiFailover,
+} from "@/lib/ai/gemini-server";
+import {
+  GerminiPoolError,
+  type GerminiErrorCategory,
+} from "@/lib/ai/germini-manager";
 import {
   DEFAULT_SEARCH_LIMIT,
   MAX_SEARCH_LIMIT,
@@ -40,18 +47,7 @@ type CachedAiExtraction = {
   summary: string;
 };
 
-type CircuitState = {
-  consecutiveFailures: number;
-  cooldownUntil: number;
-  reason: SearchFallbackReason | null;
-};
-
 const intentCache = new Map<string, CachedAiExtraction>();
-const circuit: CircuitState = {
-  consecutiveFailures: 0,
-  cooldownUntil: 0,
-  reason: null,
-};
 
 function getSearchModelName(): string {
   const configured = process.env.AI_SEARCH_MODEL?.trim();
@@ -126,121 +122,30 @@ function applyAiExtraction(
   };
 }
 
-function parseRetryAfterMs(error: unknown): number | null {
-  if (typeof error !== "object" || error === null) return null;
-  const record = error as Record<string, unknown>;
-  const headers =
-    (record.headers as Record<string, unknown> | undefined) ??
-    ((record.response as Record<string, unknown> | undefined)?.headers as
-      | Record<string, unknown>
-      | undefined);
-  if (!headers) return null;
-
-  let raw: unknown = headers["retry-after"] ?? headers["Retry-After"];
-  if (
-    !raw &&
-    typeof (headers as { get?: (k: string) => unknown }).get === "function"
-  ) {
-    raw = (headers as { get: (k: string) => unknown }).get("retry-after");
-  }
-  if (typeof raw !== "string" && typeof raw !== "number") return null;
-
-  const asSeconds = Number(raw);
-  if (Number.isFinite(asSeconds) && asSeconds > 0) {
-    return Math.min(10 * 60_000, Math.max(15_000, Math.round(asSeconds * 1000)));
-  }
-  if (typeof raw === "string") {
-    const parsedDate = Date.parse(raw);
-    if (Number.isFinite(parsedDate)) {
-      const diff = parsedDate - Date.now();
-      if (diff > 0) {
-        return Math.min(10 * 60_000, Math.max(15_000, diff));
-      }
-    }
-  }
-  return null;
+function mapPoolCategoryToFallbackReason(
+  category: GerminiErrorCategory,
+): SearchFallbackReason {
+  if (category === "rate_limit") return "rate_limit";
+  if (category === "quota") return "quota";
+  if (category === "timeout") return "timeout";
+  if (category === "auth_key" || category === "not_configured") return "config";
+  if (category === "invalid_request") return "invalid_response";
+  return "unavailable";
 }
 
-function classifyGeminiFailure(error: unknown): {
-  reason: SearchFallbackReason;
-  cooldownMs: number;
-  message: string;
-} {
-  const retryAfterMs = parseRetryAfterMs(error);
-  const raw =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
-  const upper = raw.toUpperCase();
-
-  if (
-    upper.includes("API_KEY_INVALID") ||
-    upper.includes("PERMISSION_DENIED") ||
-    upper.includes("GERMINI_API_KEY") ||
-    upper.includes("NOT CONFIGURED") ||
-    upper.includes("401") ||
-    upper.includes("403")
-  ) {
-    return { reason: "config", cooldownMs: 5 * 60_000, message: FALLBACK_NOTICE };
+function classifySearchFallback(error: unknown): SearchFallbackReason {
+  if (error instanceof GerminiPoolError) {
+    return mapPoolCategoryToFallbackReason(error.category);
   }
-  if (upper.includes("QUOTA") || upper.includes("BILLING") || upper.includes("CREDITS")) {
-    return {
-      reason: "quota",
-      cooldownMs: retryAfterMs ?? 5 * 60_000,
-      message: FALLBACK_NOTICE,
-    };
+  const msg = error instanceof Error ? error.message.toUpperCase() : "";
+  if (msg.includes("JSON") || msg.includes("EMPTY RESPONSE")) {
+    return "invalid_response";
   }
-  if (
-    upper.includes("RESOURCE_EXHAUSTED") ||
-    upper.includes("429") ||
-    upper.includes("RATE LIMIT")
-  ) {
-    return {
-      reason: "rate_limit",
-      cooldownMs: retryAfterMs ?? 60_000,
-      message: FALLBACK_NOTICE,
-    };
-  }
-  if (upper.includes("TIMEOUT") || upper.includes("ABORT") || upper.includes("TIMED OUT")) {
-    return { reason: "timeout", cooldownMs: 25_000, message: FALLBACK_NOTICE };
-  }
-  if (
-    upper.includes("JSON") ||
-    upper.includes("INVALID RESPONSE") ||
-    upper.includes("EMPTY RESPONSE")
-  ) {
-    return { reason: "invalid_response", cooldownMs: 0, message: FALLBACK_NOTICE };
-  }
-  if (
-    upper.includes("FETCH") ||
-    upper.includes("NETWORK") ||
-    upper.includes("ENOTFOUND") ||
-    upper.includes("ECONN")
-  ) {
-    return { reason: "network", cooldownMs: 20_000, message: FALLBACK_NOTICE };
-  }
-  return { reason: "unavailable", cooldownMs: 30_000, message: FALLBACK_NOTICE };
+  if (msg.includes("TIMEOUT") || msg.includes("ABORT")) return "timeout";
+  return "unavailable";
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`AI_SEARCH_TIMEOUT after ${timeoutMs}ms`));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-async function extractIntentWithGemini(
+async function extractIntentWithGerminiPool(
   query: string,
   catalogCategories: string[],
 ): Promise<CachedAiExtraction> {
@@ -251,32 +156,33 @@ async function extractIntentWithGemini(
 
   const prompt = `Query: "${query}"\nCatalog categories: ${categoryList}\nExtract up to 8 relevant lowercase service keywords, up to 3 matching categories, proximity intent (wantsNearby), short-queue intent (wantsFastQueue), and a friendly summary under 12 words.`;
 
-  const ai = getGeminiClient();
-  const interaction = await withTimeout(
-    ai.interactions.create({
-      model: getSearchModelName(),
-      input: prompt,
-      system_instruction: systemInstruction,
-      generation_config: { thinking_level: "low" },
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            keywords: { type: "array", items: { type: "string" } },
-            categories: { type: "array", items: { type: "string" } },
-            wantsNearby: { type: "boolean" },
-            wantsFastQueue: { type: "boolean" },
-            summary: { type: "string" },
+  const { value: interaction } = await runWithGerminiFailover({
+    feature: "ai_search",
+    timeoutMs: AI_TIMEOUT_MS,
+    operation: (client) =>
+      client.interactions.create({
+        model: getSearchModelName(),
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: "low" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              keywords: { type: "array", items: { type: "string" } },
+              categories: { type: "array", items: { type: "string" } },
+              wantsNearby: { type: "boolean" },
+              wantsFastQueue: { type: "boolean" },
+              summary: { type: "string" },
+            },
+            required: ["keywords", "categories", "wantsNearby", "wantsFastQueue", "summary"],
           },
-          required: ["keywords", "categories", "wantsNearby", "wantsFastQueue", "summary"],
         },
-      },
-    }),
-    AI_TIMEOUT_MS,
-  );
+      }),
+  });
 
   const rawText = interaction.output_text?.trim();
   if (!rawText) {
@@ -353,7 +259,7 @@ export async function POST(request: Request) {
   const aiAvailable = hasGeminiConfig();
   const supabase = await createClient();
 
-  // Fast path if a caller sends aiEnabled:false here — zero Gemini work, direct SQL Fast Search
+  // Fast path if aiEnabled is false — zero GERMINI work, direct SQL Fast Search
   if (!rawQuery || !aiEnabled) {
     const dbStart = performance.now();
     try {
@@ -419,20 +325,13 @@ export async function POST(request: Request) {
   let categories: string[] = [];
   let catalogWasCached = false;
 
-  const canTryAi =
-    !skipAiExpansion &&
-    offset === 0 &&
-    !isSimpleShortQuery(rawQuery) &&
-    aiAvailable &&
-    Date.now() >= circuit.cooldownUntil;
-
+  const canTryAi = !skipAiExpansion && offset === 0 && aiAvailable;
   const cachedExtraction =
     !skipAiExpansion && offset === 0 ? getCachedExtraction(rawQuery) : null;
 
   const dbStart = performance.now();
 
   if (cachedExtraction) {
-    // Instant intent hit — only load catalog!
     try {
       const loaded = await loadCatalogCached(supabase);
       candidates = loaded.candidates;
@@ -449,13 +348,12 @@ export async function POST(request: Request) {
       );
     }
   } else if (canTryAi && baseIntent.isNaturalLanguage) {
-    // Run database catalog fetch AND Gemini intent extraction IN PARALLEL
-    // (cuts total AI Search latency by the entire database roundtrip!)
+    // Run DB catalog retrieval AND centralized 7-key GERMINI intent extraction IN PARALLEL
     const knownCategories = await loadCategoriesCached(supabase).catch(() => []);
     const aiStart = performance.now();
     const [catalogResult, aiResult] = await Promise.allSettled([
       loadCatalogCached(supabase),
-      extractIntentWithGemini(rawQuery, knownCategories),
+      extractIntentWithGerminiPool(rawQuery, knownCategories),
     ]);
     aiMs = performance.now() - aiStart;
 
@@ -473,9 +371,6 @@ export async function POST(request: Request) {
 
     if (aiResult.status === "fulfilled") {
       const extracted = aiResult.value;
-      circuit.consecutiveFailures = 0;
-      circuit.cooldownUntil = 0;
-      circuit.reason = null;
       setCachedExtraction(rawQuery, {
         keywords: extracted.keywords,
         categories: extracted.categories,
@@ -486,23 +381,11 @@ export async function POST(request: Request) {
       activeIntent = applyAiExtraction(baseIntent, extracted);
       aiUsed = true;
     } else {
-      const failure = classifyGeminiFailure(aiResult.reason);
-      circuit.consecutiveFailures += 1;
-      if (
-        failure.reason === "rate_limit" ||
-        failure.reason === "quota" ||
-        failure.reason === "config" ||
-        circuit.consecutiveFailures >= 3
-      ) {
-        circuit.cooldownUntil = Date.now() + Math.max(failure.cooldownMs, 25_000);
-        circuit.reason = failure.reason;
-      }
       aiFallback = true;
-      aiFallbackReason = failure.reason;
-      aiError = failure.message;
+      aiFallbackReason = classifySearchFallback(aiResult.reason);
+      aiError = FALLBACK_NOTICE;
     }
   } else {
-    // Load catalog first so direct business/service matches skip Gemini completely
     try {
       const loaded = await loadCatalogCached(supabase);
       candidates = loaded.candidates;
@@ -531,19 +414,11 @@ export async function POST(request: Request) {
         aiFallback = true;
         aiFallbackReason = "config";
         aiError = FALLBACK_NOTICE;
-      } else if (Date.now() < circuit.cooldownUntil) {
-        aiFallback = true;
-        aiFallbackReason = circuit.reason ?? "rate_limit";
-        aiSkippedReason = "cooldown";
-        aiError = FALLBACK_NOTICE;
       } else {
         const aiStart = performance.now();
         try {
-          const extracted = await extractIntentWithGemini(rawQuery, categories);
+          const extracted = await extractIntentWithGerminiPool(rawQuery, categories);
           aiMs = performance.now() - aiStart;
-          circuit.consecutiveFailures = 0;
-          circuit.cooldownUntil = 0;
-          circuit.reason = null;
           setCachedExtraction(rawQuery, {
             keywords: extracted.keywords,
             categories: extracted.categories,
@@ -555,39 +430,20 @@ export async function POST(request: Request) {
           aiUsed = true;
         } catch (error) {
           aiMs = performance.now() - aiStart;
-          const failure = classifyGeminiFailure(error);
-          circuit.consecutiveFailures += 1;
-          if (
-            failure.reason === "rate_limit" ||
-            failure.reason === "quota" ||
-            failure.reason === "config" ||
-            circuit.consecutiveFailures >= 3
-          ) {
-            circuit.cooldownUntil = Date.now() + Math.max(failure.cooldownMs, 25_000);
-            circuit.reason = failure.reason;
-          }
           aiFallback = true;
-          aiFallbackReason = failure.reason;
-          aiError = failure.message;
+          aiFallbackReason = classifySearchFallback(error);
+          aiError = FALLBACK_NOTICE;
         }
       }
     } else if (!aiAvailable) {
       aiFallback = true;
       aiFallbackReason = "config";
       aiError = FALLBACK_NOTICE;
-    } else if (Date.now() < circuit.cooldownUntil) {
-      aiFallback = true;
-      aiFallbackReason = circuit.reason ?? "rate_limit";
-      aiSkippedReason = "cooldown";
-      aiError = FALLBACK_NOTICE;
     } else {
       const aiStart = performance.now();
       try {
-        const extracted = await extractIntentWithGemini(rawQuery, categories);
+        const extracted = await extractIntentWithGerminiPool(rawQuery, categories);
         aiMs = performance.now() - aiStart;
-        circuit.consecutiveFailures = 0;
-        circuit.cooldownUntil = 0;
-        circuit.reason = null;
         setCachedExtraction(rawQuery, {
           keywords: extracted.keywords,
           categories: extracted.categories,
@@ -599,20 +455,9 @@ export async function POST(request: Request) {
         aiUsed = true;
       } catch (error) {
         aiMs = performance.now() - aiStart;
-        const failure = classifyGeminiFailure(error);
-        circuit.consecutiveFailures += 1;
-        if (
-          failure.reason === "rate_limit" ||
-          failure.reason === "quota" ||
-          failure.reason === "config" ||
-          circuit.consecutiveFailures >= 3
-        ) {
-          circuit.cooldownUntil = Date.now() + Math.max(failure.cooldownMs, 25_000);
-          circuit.reason = failure.reason;
-        }
         aiFallback = true;
-        aiFallbackReason = failure.reason;
-        aiError = failure.message;
+        aiFallbackReason = classifySearchFallback(error);
+        aiError = FALLBACK_NOTICE;
       }
     }
   }

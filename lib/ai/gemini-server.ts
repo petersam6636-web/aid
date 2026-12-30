@@ -1,35 +1,48 @@
 import "server-only";
 
-import { GoogleGenAI } from "@google/genai";
+import type { GoogleGenAI } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ProjectRow } from "@/types";
+import {
+  classifyGerminiError,
+  getGerminiManager,
+  GerminiPoolError,
+  type GerminiFeature,
+  type GerminiFailoverMeta,
+} from "@/lib/ai/germini-manager";
 
 export type MessagePriority = "high" | "normal" | "low";
 
 const AI_MODEL = "gemini-helium";
 
-let cachedClient: GoogleGenAI | null = null;
-let cachedApiKey: string | null = null;
-
 export function hasGeminiConfig(): boolean {
-  return Boolean(process.env.GERMINI_API_KEY?.trim());
+  return getGerminiManager().hasConfiguredKeys();
+}
+
+export function getConfiguredGerminiKeyCount(): number {
+  return getGerminiManager().getConfiguredKeyCount();
 }
 
 export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GERMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const client = getGerminiManager().getPreferredClient();
+  if (!client) {
     throw new Error(
       "BuzAid AI is not configured yet. Add GERMINI_API_KEY on the server to enable AI analysis.",
     );
   }
-  if (!cachedClient || cachedApiKey !== apiKey) {
-    cachedClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-    });
-    cachedApiKey = apiKey;
-  }
-  return cachedClient;
+  return client;
+}
+
+export async function runWithGerminiFailover<T>(options: {
+  feature: GerminiFeature;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  operation: (
+    client: GoogleGenAI,
+    context: { keyId: string; attempt: number },
+  ) => Promise<T>;
+}): Promise<{ value: T; meta: GerminiFailoverMeta }> {
+  return getGerminiManager().runWithFailover(options);
 }
 
 export function getGeminiModelName(): string {
@@ -49,39 +62,11 @@ export function mapGeminiError(error: unknown): {
   status: number;
   message: string;
 } {
-  const raw =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
-  const upper = raw.toUpperCase();
-
-  if (upper.includes("API_KEY_INVALID") || upper.includes("PERMISSION_DENIED") || upper.includes("403")) {
-    return {
-      status: 503,
-      message:
-        "BuzAid AI could not authenticate. Check your GERMINI_API_KEY in Settings > Secrets.",
-    };
+  if (error instanceof GerminiPoolError) {
+    return { status: error.httpStatus, message: error.userMessage };
   }
-  if (upper.includes("RESOURCE_EXHAUSTED") || upper.includes("429")) {
-    return {
-      status: 429,
-      message:
-        "BuzAid AI reached its usage limit right now. Please try again in a moment.",
-    };
-  }
-  if (upper.includes("GERMINI_API_KEY") || upper.includes("GEMINI_API_KEY") || upper.includes("NOT CONFIGURED")) {
-    return {
-      status: 503,
-      message:
-        "BuzAid AI is not configured yet. Add GERMINI_API_KEY in Settings > Secrets.",
-    };
-  }
-  return {
-    status: 502,
-    message: "BuzAid AI could not complete the analysis right now. Please try again.",
-  };
+  const classified = classifyGerminiError(error);
+  return { status: classified.httpStatus, message: classified.userMessage };
 }
 
 export function previewMessageText(
@@ -277,4 +262,3 @@ export function buildSystemInstruction(params: {
     .filter(Boolean)
     .join("\n");
 }
-

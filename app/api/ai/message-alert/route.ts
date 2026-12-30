@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { requireBusinessOwner } from "@/lib/ai/auth";
 import {
   formatBusinessContext,
-  getGeminiClient,
   getGeminiModelName,
   hasGeminiConfig,
   isBlankOrSystemOnlyMessage,
   mapGeminiError,
   normalizePriority,
   previewMessageText,
+  runWithGerminiFailover,
   type MessagePriority,
 } from "@/lib/ai/gemini-server";
 import { getServerCustomerMessageMonitoring } from "@/lib/ai/settings-server";
@@ -230,28 +230,32 @@ ${transcript}
 Evaluate the latest customer message: "${targetMessage.content?.trim() || "[Attachment]"}"`;
 
   try {
-    const ai = getGeminiClient();
-    const interaction = await ai.interactions.create({
-      model: getGeminiModelName(),
-      input: prompt,
-      system_instruction: systemInstruction,
-      generation_config: { thinking_level: "low" },
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            priority: { type: "string", enum: ["high", "normal", "low"] },
-            needsReply: { type: "boolean" },
-            category: { type: "string" },
-            reason: { type: "string" },
-            suggestedReply: { type: "string" },
+    const { value: interaction } = await runWithGerminiFailover({
+      feature: "message_alert",
+      timeoutMs: 12_000,
+      operation: (client) =>
+        client.interactions.create({
+          model: getGeminiModelName(),
+          input: prompt,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: "low" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                priority: { type: "string", enum: ["high", "normal", "low"] },
+                needsReply: { type: "boolean" },
+                category: { type: "string" },
+                reason: { type: "string" },
+                suggestedReply: { type: "string" },
+              },
+              required: ["priority", "needsReply", "category", "reason"],
+            },
           },
-          required: ["priority", "needsReply", "category", "reason"],
-        },
-      },
+        }),
     });
 
     const rawText = interaction.output_text?.trim();
