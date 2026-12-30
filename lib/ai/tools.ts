@@ -8,6 +8,7 @@ import {
   analyzeServicePerformance,
   compareLedgerPeriods,
   computeDebtBalance,
+  computeRecentLedgerComparison,
   formatGhs,
   groupDebtsByDimension,
   groupLedgerByDimension,
@@ -52,15 +53,20 @@ export const BUZAID_AI_TOOLS = [
           enum: [
             "today",
             "yesterday",
+            "tomorrow",
             "this_week",
             "last_week",
+            "this_weekend",
+            "last_weekend",
             "this_month",
             "last_month",
+            "this_year",
+            "last_year",
             "last_7_days",
             "last_30_days",
             "all_time",
           ],
-          description: "Preset period (GMT/UTC+0).",
+          description: "Preset period (Africa/Accra GMT/UTC+0).",
         },
         start_date: {
           type: "string",
@@ -93,8 +99,11 @@ export const BUZAID_AI_TOOLS = [
           type: "string",
           enum: [
             "today",
+            "yesterday",
             "this_week",
+            "this_weekend",
             "this_month",
+            "this_year",
             "last_7_days",
             "last_30_days",
           ],
@@ -105,7 +114,9 @@ export const BUZAID_AI_TOOLS = [
           enum: [
             "yesterday",
             "last_week",
+            "last_weekend",
             "last_month",
+            "last_year",
             "last_7_days",
             "last_30_days",
           ],
@@ -130,8 +141,12 @@ export const BUZAID_AI_TOOLS = [
             "yesterday",
             "this_week",
             "last_week",
+            "this_weekend",
+            "last_weekend",
             "this_month",
             "last_month",
+            "this_year",
+            "last_year",
             "last_7_days",
             "last_30_days",
             "all_time",
@@ -221,10 +236,15 @@ export const BUZAID_AI_TOOLS = [
           enum: [
             "today",
             "yesterday",
+            "tomorrow",
             "this_week",
             "last_week",
+            "this_weekend",
+            "last_weekend",
             "this_month",
             "last_month",
+            "this_year",
+            "last_year",
             "last_7_days",
             "last_30_days",
             "all_time",
@@ -293,8 +313,12 @@ export const BUZAID_AI_TOOLS = [
             "yesterday",
             "this_week",
             "last_week",
+            "this_weekend",
+            "last_weekend",
             "this_month",
             "last_month",
+            "this_year",
+            "last_year",
             "last_7_days",
             "last_30_days",
           ],
@@ -330,13 +354,17 @@ export const BUZAID_AI_TOOLS = [
             "yesterday",
             "this_week",
             "last_week",
+            "this_weekend",
+            "last_weekend",
             "this_month",
             "last_month",
+            "this_year",
+            "last_year",
             "last_7_days",
             "last_30_days",
             "all_time",
           ],
-          description: "Primary period in Ghana time (GMT/UTC+0). Defaults to this_month for insights/busiest/services.",
+          description: "Primary period (Africa/Accra GMT/UTC+0). Defaults to this_month.",
         },
         start_date: {
           type: "string",
@@ -643,8 +671,16 @@ function chunkArray<T>(items: readonly T[], chunkSize = IN_QUERY_CHUNK_SIZE): T[
   return chunks;
 }
 
+type CachedLedgerRange = {
+  startIso: string | null;
+  endIso: string | null;
+  entryType: string | null;
+  promise: Promise<LedgerFetchResult>;
+};
+
 export type ToolRequestCache = {
   ledger: Map<string, Promise<LedgerFetchResult>>;
+  ledgerRanges: CachedLedgerRange[];
   debts: Promise<DebtRowSummary[]> | null;
   payments: Promise<{ rows: DebtPaymentRowSummary[]; unavailable: boolean }> | null;
   queues: Promise<{ rows: QueueRowSummary[]; truncated: boolean }> | null;
@@ -657,6 +693,7 @@ export type ToolRequestCache = {
 export function createToolRequestCache(): ToolRequestCache {
   return {
     ledger: new Map(),
+    ledgerRanges: [],
     debts: null,
     payments: null,
     queues: null,
@@ -778,21 +815,35 @@ async function fetchLedgerRows(
   options?: { startIso?: string | null; endIso?: string | null; entryType?: string | null },
   cache?: ToolRequestCache,
 ): Promise<LedgerFetchResult> {
-  const startKey = options?.startIso ?? "";
-  const endKey = options?.endIso ?? "";
-  const cacheKey = `${options?.entryType ?? "*"}|${startKey}|${endKey}`;
+  const reqStart = options?.startIso ?? null;
+  const reqEnd = options?.endIso ?? null;
+  const reqType = options?.entryType ?? null;
+  const cacheKey = `${reqType ?? "*"}|${reqStart ?? ""}|${reqEnd ?? ""}`;
   if (cache) {
     const existing = cache.ledger.get(cacheKey);
     if (existing) return existing;
 
-    // Reuse an already-fetched unfiltered ledger query for the exact same date range
-    if (options?.entryType) {
-      const unfiltered = cache.ledger.get(`*|${startKey}|${endKey}`);
-      if (unfiltered) {
-        return unfiltered.then((res) => ({
-          rows: res.rows.filter((row) => row.type === options.entryType),
-          truncated: res.truncated,
-        }));
+    // Reuse any wider already-cached non-truncated query covering [reqStart, reqEnd]
+    const covering = cache.ledgerRanges.find((entry) => {
+      if (entry.entryType !== null && entry.entryType !== reqType) return false;
+      const startCovers =
+        entry.startIso === null || (reqStart !== null && entry.startIso <= reqStart);
+      const endCovers =
+        entry.endIso === null || (reqEnd !== null && entry.endIso >= reqEnd);
+      return startCovers && endCovers;
+    });
+    if (covering) {
+      const coveredResult = await covering.promise;
+      if (!coveredResult.truncated) {
+        return {
+          rows: coveredResult.rows.filter((row) => {
+            if (reqType && row.type !== reqType) return false;
+            if (reqStart && row.created_at < reqStart) return false;
+            if (reqEnd && row.created_at > reqEnd) return false;
+            return true;
+          }),
+          truncated: false,
+        };
       }
     }
   }
@@ -805,17 +856,17 @@ async function fetchLedgerRows(
       .order("created_at", { ascending: false })
       .limit(MAX_LEDGER_ROWS);
 
-    if (options?.entryType) {
+    if (reqType) {
       query = query.eq(
         "type",
-        options.entryType as "sale" | "income" | "expense" | "debt" | "capital",
+        reqType as "sale" | "income" | "expense" | "debt" | "capital",
       );
     }
-    if (options?.startIso) {
-      query = query.gte("created_at", options.startIso);
+    if (reqStart) {
+      query = query.gte("created_at", reqStart);
     }
-    if (options?.endIso) {
-      query = query.lte("created_at", options.endIso);
+    if (reqEnd) {
+      query = query.lte("created_at", reqEnd);
     }
 
     const { data, error } = await query;
@@ -828,6 +879,12 @@ async function fetchLedgerRows(
 
   if (cache) {
     cache.ledger.set(cacheKey, promise);
+    cache.ledgerRanges.push({
+      startIso: reqStart,
+      endIso: reqEnd,
+      entryType: reqType,
+      promise,
+    });
   }
   return promise;
 }
@@ -1106,16 +1163,38 @@ async function executeBuzaidToolCore(
   try {
     switch (toolName) {
       case "get_sales_summary": {
+        const now = new Date();
+        const startDateArg = asString(args.start_date);
+        const endDateArg = asString(args.end_date);
+        const periodArg = asString(args.period) ?? "today";
         const range = resolveDateRange({
-          period: asString(args.period) ?? "today",
-          startDate: asString(args.start_date),
-          endDate: asString(args.end_date),
+          period: periodArg,
+          startDate: startDateArg,
+          endDate: endDateArg,
+          now,
         });
+        const includeRecentComparison =
+          !startDateArg &&
+          !endDateArg &&
+          (range.period === "today" ||
+            range.period === "yesterday" ||
+            range.period === "this_week");
+        let fetchStartIso = range.startIso;
+        let fetchEndIso = range.endIso;
+        if (includeRecentComparison) {
+          const yRange = resolveDateRange({ period: "yesterday", now });
+          const wRange = resolveDateRange({ period: "this_week", now });
+          const mRange = resolveDateRange({ period: "this_month", now });
+          const candidates = [range.startIso, yRange.startIso, wRange.startIso, mRange.startIso]
+            .filter((v): v is string => Boolean(v));
+          fetchStartIso = candidates.sort()[0] ?? range.startIso;
+          fetchEndIso = resolveDateRange({ period: "today", now }).endIso;
+        }
         const { rows, truncated } = await fetchLedgerRows(
           ctx,
           {
-            startIso: range.startIso,
-            endIso: range.endIso,
+            startIso: fetchStartIso,
+            endIso: fetchEndIso,
           },
           cache,
         );
@@ -1125,7 +1204,13 @@ async function executeBuzaidToolCore(
         });
         return {
           status: "ok",
-          output: { ...summary, datasetTruncated: truncated },
+          output: {
+            ...summary,
+            ...(includeRecentComparison
+              ? { recentComparison: computeRecentLedgerComparison(rows, now) }
+              : {}),
+            datasetTruncated: truncated,
+          },
         };
       }
 
@@ -1290,6 +1375,7 @@ async function executeBuzaidToolCore(
       }
 
       case "get_queue_activity": {
+        const now = new Date();
         const customerName = asString(args.customer_name);
         const phoneNumber = asString(args.phone_number);
         const serviceName = asString(args.service_name);
@@ -1297,6 +1383,7 @@ async function executeBuzaidToolCore(
           period:
             asString(args.period) ??
             (customerName || phoneNumber ? "all_time" : "today"),
+          now,
         });
         const { queues, services, queuesTruncated } =
           await fetchQueuesAndServices(
@@ -1313,6 +1400,7 @@ async function executeBuzaidToolCore(
               customerName,
               phoneNumber,
               serviceName,
+              now,
             }),
             datasetTruncated: queuesTruncated,
           },

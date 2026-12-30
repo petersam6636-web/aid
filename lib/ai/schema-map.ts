@@ -290,12 +290,17 @@ export type ConversationContextHint = {
 };
 
 const PERIOD_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: "tomorrow", regex: /\btomorrow\b/i },
   { label: "yesterday", regex: /\byesterday\b/i },
   { label: "today", regex: /\btoday\b|\bthis morning\b|\bright now\b/i },
+  { label: "last weekend", regex: /\blast weekend\b|\bover the weekend\b/i },
+  { label: "this weekend", regex: /\bthis weekend\b|\bweekend\b/i },
   { label: "last week", regex: /\blast week\b|\bprevious week\b/i },
   { label: "this week", regex: /\bthis week\b/i },
   { label: "last month", regex: /\blast month\b|\bprevious month\b/i },
   { label: "this month", regex: /\bthis month\b/i },
+  { label: "last year", regex: /\blast year\b|\bprevious year\b/i },
+  { label: "this year", regex: /\bthis year\b/i },
   { label: "last 7 days", regex: /\blast\s*7\s*days\b|\bpast week\b/i },
   { label: "last 30 days", regex: /\blast\s*30\s*days\b|\bpast month\b/i },
   { label: "all time", regex: /\ball time\b|\bever\b|\bsince start\b/i },
@@ -303,11 +308,12 @@ const PERIOD_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
 
 const TOPIC_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: "sales comparison", regex: /\bcompar|versus|\bvs\b|\bmore than\b|\bless than\b/i },
-  { label: "sales/revenue", regex: /\bsales?\b|\bmoney\b|\bmade\b|\brevenue\b|\bincome\b|\bearned\b/i },
+  { label: "sales/revenue", regex: /\bsales?\b|\bsold\b|\bmoney\b|\bmade\b|\brevenue\b|\bincome\b|\bearned\b/i },
   { label: "expenses", regex: /\bexpense|\bspent\b|\bcost/i },
-  { label: "debts/repayments", regex: /\bdebt|\bowe|\bowing\b|\brepay|\bcredit\b/i },
-  { label: "queues/customers", regex: /\bqueue|\bwaiting\b|\bserved\b|\bbusiest\b|\bcustomer/i },
+  { label: "debts/repayments", regex: /\bdebt|\bowe|\bowing\b|\brepay|\bcredit\b|\bpaid\b/i },
+  { label: "queues/customers", regex: /\bqueue|\bwaiting\b|\bserved\b|\bcancel|\bjoined\b|\bcame in\b|\bregistered\b|\bbusiest\b|\bcustomer|\bpeople\b/i },
   { label: "services", regex: /\bservice|\bpopular\b|\bbest\b|\btop\b/i },
+  { label: "business report", regex: /\breport\b|\bactivity\b|\bsummary\b|\boverview\b/i },
 ];
 
 /**
@@ -320,25 +326,34 @@ export function extractConversationContext(
   let lastPeriodHint: string | null = null;
   let lastTopicHint: string | null = null;
 
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const text = history[i].content;
-    if (!lastPeriodHint) {
-      for (const pattern of PERIOD_PATTERNS) {
-        if (pattern.regex.test(text)) {
-          lastPeriodHint = pattern.label;
-          break;
+  const scan = (targetRole: "user" | "assistant") => {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].role !== targetRole) continue;
+      const text = history[i].content;
+      if (!lastPeriodHint) {
+        for (const pattern of PERIOD_PATTERNS) {
+          if (pattern.regex.test(text)) {
+            lastPeriodHint = pattern.label;
+            break;
+          }
         }
       }
-    }
-    if (!lastTopicHint) {
-      for (const pattern of TOPIC_PATTERNS) {
-        if (pattern.regex.test(text)) {
-          lastTopicHint = pattern.label;
-          break;
+      if (!lastTopicHint) {
+        for (const pattern of TOPIC_PATTERNS) {
+          if (pattern.regex.test(text)) {
+            lastTopicHint = pattern.label;
+            break;
+          }
         }
       }
+      if (lastPeriodHint && lastTopicHint) break;
     }
-    if (lastPeriodHint && lastTopicHint) break;
+  };
+
+  // Prefer explicit user turns over generic assistant paraphrases (e.g. "Here is your weekend summary").
+  scan("user");
+  if (!lastPeriodHint || !lastTopicHint) {
+    scan("assistant");
   }
 
   return { lastPeriodHint, lastTopicHint };

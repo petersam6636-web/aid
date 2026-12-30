@@ -40,3 +40,13 @@ test("isComplexAnalyticalQuestion separates simple lookups from analytical reaso
   assert.equal(isComplexAnalyticalQuestion("Am I making more money than last week?"), true);
   assert.ok(buildSchemaAwarenessPromptBlock().includes("Revenue = sales + other income"));
 });
+
+test("extractConversationContext recognizes weekend and informal manager phrasing", () => {
+  const hint = extractConversationContext([
+    { role: "user", content: "What happened over the weekend?" },
+    { role: "assistant", content: "Here is your weekend summary." },
+    { role: "user", content: "How many people came in?" },
+  ]);
+  assert.equal(hint.lastPeriodHint, "last weekend");
+  assert.equal(hint.lastTopicHint, "queues/customers");
+});

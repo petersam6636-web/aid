@@ -11,10 +11,15 @@ import type {
 export const AI_DATE_PERIODS = [
   "today",
   "yesterday",
+  "tomorrow",
   "this_week",
   "last_week",
+  "this_weekend",
+  "last_weekend",
   "this_month",
   "last_month",
+  "this_year",
+  "last_year",
   "last_7_days",
   "last_30_days",
   "all_time",
@@ -148,6 +153,17 @@ export function resolveDateRange({
         endIso: endOfUtcDayIso(yKey),
       };
     }
+    case "tomorrow": {
+      const tKey = addUtcDays(todayKey, 1);
+      return {
+        period: "tomorrow",
+        label: `Tomorrow (${tKey})`,
+        startDateKey: tKey,
+        endDateKey: tKey,
+        startIso: startOfUtcDayIso(tKey),
+        endIso: endOfUtcDayIso(tKey),
+      };
+    }
     case "this_week": {
       const mondayKey = addUtcDays(todayKey, -daysSinceMonday);
       return {
@@ -172,6 +188,32 @@ export function resolveDateRange({
         endIso: endOfUtcDayIso(prevSunday),
       };
     }
+    case "this_weekend": {
+      const thisMonday = addUtcDays(todayKey, -daysSinceMonday);
+      const satKey = addUtcDays(thisMonday, 5);
+      const sunKey = addUtcDays(thisMonday, 6);
+      return {
+        period: "this_weekend",
+        label: `This weekend (${satKey} to ${sunKey})`,
+        startDateKey: satKey,
+        endDateKey: sunKey,
+        startIso: startOfUtcDayIso(satKey),
+        endIso: endOfUtcDayIso(sunKey),
+      };
+    }
+    case "last_weekend": {
+      const thisMonday = addUtcDays(todayKey, -daysSinceMonday);
+      const prevSat = addUtcDays(thisMonday, -2);
+      const prevSun = addUtcDays(thisMonday, -1);
+      return {
+        period: "last_weekend",
+        label: `Last weekend (${prevSat} to ${prevSun})`,
+        startDateKey: prevSat,
+        endDateKey: prevSun,
+        startIso: startOfUtcDayIso(prevSat),
+        endIso: endOfUtcDayIso(prevSun),
+      };
+    }
     case "this_month": {
       const startKey = `${ty}-${pad2(tm)}-01`;
       return {
@@ -192,6 +234,29 @@ export function resolveDateRange({
         endDateKey,
         startIso: startOfUtcDayIso(startDateKey),
         endIso: endOfUtcDayIso(endDateKey),
+      };
+    }
+    case "this_year": {
+      const startKey = `${ty}-01-01`;
+      return {
+        period: "this_year",
+        label: `This year (${startKey} to ${todayKey})`,
+        startDateKey: startKey,
+        endDateKey: todayKey,
+        startIso: startOfUtcDayIso(startKey),
+        endIso: endOfUtcDayIso(todayKey),
+      };
+    }
+    case "last_year": {
+      const startKey = `${ty - 1}-01-01`;
+      const endKey = `${ty - 1}-12-31`;
+      return {
+        period: "last_year",
+        label: `Last year (${startKey} to ${endKey})`,
+        startDateKey: startKey,
+        endDateKey: endKey,
+        startIso: startOfUtcDayIso(startKey),
+        endIso: endOfUtcDayIso(endKey),
       };
     }
     case "last_7_days": {
@@ -398,6 +463,35 @@ export function compareLedgerPeriods(
   };
 }
 
+export function computeRecentLedgerComparison(
+  records: Pick<
+    BusinessLedgerRow,
+    "id" | "type" | "amount" | "description" | "service_mode" | "created_at"
+  >[],
+  now = new Date(),
+) {
+  const buildRow = (period: "today" | "yesterday" | "this_week" | "this_month") => {
+    const r = resolveDateRange({ period, now });
+    const s = summarizeLedger(records, r);
+    return {
+      period: r.label,
+      totalSales: s.totalSales,
+      salesCount: s.salesCount,
+      totalIncome: s.totalIncome,
+      totalExpenses: s.totalExpenses,
+      revenue: s.revenue,
+      netCash: s.netCash,
+    };
+  };
+
+  return {
+    today: buildRow("today"),
+    yesterday: buildRow("yesterday"),
+    thisWeek: buildRow("this_week"),
+    thisMonth: buildRow("this_month"),
+  };
+}
+
 export type DebtRowForAi = Pick<
   BusinessDebtsRow,
   | "id"
@@ -537,6 +631,8 @@ export function summarizeQueues(
     customerName?: string | null;
     phoneNumber?: string | null;
     serviceName?: string | null;
+    includeRecentComparison?: boolean;
+    now?: Date;
   },
 ) {
   const limit = Math.min(Math.max(options?.limit ?? 20, 1), 30);
@@ -566,6 +662,25 @@ export function summarizeQueues(
     const svcName = (serviceById.get(q.service_id) ?? "").toLowerCase();
     return svcName.includes(serviceFilter);
   };
+
+  const countForRange = (targetRange: DateRange) => ({
+    period: targetRange.label,
+    joinedCount: queues.filter(
+      (q) => isTimestampInRange(q.created_at, targetRange) && matchesService(q),
+    ).length,
+    servedCount: queues.filter(
+      (q) =>
+        q.served &&
+        isTimestampInRange(q.served_at ?? q.created_at, targetRange) &&
+        matchesService(q),
+    ).length,
+    cancelledCount: queues.filter(
+      (q) =>
+        q.cancelled &&
+        isTimestampInRange(q.cancelled_at ?? q.created_at, targetRange) &&
+        matchesService(q),
+    ).length,
+  });
 
   const joinedInRange = queues.filter(
     (q) => isTimestampInRange(q.created_at, range) && matchesService(q),
@@ -621,6 +736,18 @@ export function summarizeQueues(
         )
     : [];
 
+  const nowDate = options?.now ?? new Date();
+  const shouldIncludeComparison =
+    options?.includeRecentComparison ?? !hasCustomerFilter;
+  const recentComparison = shouldIncludeComparison
+    ? {
+        today: countForRange(resolveDateRange({ period: "today", now: nowDate })),
+        yesterday: countForRange(resolveDateRange({ period: "yesterday", now: nowDate })),
+        thisWeek: countForRange(resolveDateRange({ period: "this_week", now: nowDate })),
+        thisMonth: countForRange(resolveDateRange({ period: "this_month", now: nowDate })),
+      }
+    : undefined;
+
   return {
     period: range.label,
     ...(serviceFilter ? { serviceFilter: options?.serviceName?.trim() } : {}),
@@ -641,6 +768,7 @@ export function summarizeQueues(
       servedCount: servedInRange.length,
       cancelledCount: cancelledInRange.length,
     },
+    ...(recentComparison ? { recentComparison } : {}),
     topServicesInPeriod: [...serviceDemand.values()]
       .sort((a, b) => b.count - a.count)
       .slice(0, 5),

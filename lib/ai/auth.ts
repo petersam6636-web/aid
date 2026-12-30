@@ -28,7 +28,7 @@ type CachedAuthProfile = {
   expiresAt: number;
 };
 
-const AUTH_PROFILE_CACHE_TTL_MS = 15_000;
+const AUTH_PROFILE_CACHE_TTL_MS = 30_000;
 const AUTH_PROFILE_CACHE_MAX_ENTRIES = 250;
 
 const globalForAiAuth = globalThis as typeof globalThis & {

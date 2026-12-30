@@ -47,10 +47,40 @@ import {
  * - Never touches KEY 3 (GERMINI_API_KEY3), which is reserved exclusively for AI Search.
  */
 
+export const maxDuration = 120;
+
+function readTimeoutEnv(
+  envName: string,
+  fallbackMs: number,
+  minMs: number,
+  maxMs: number,
+): number {
+  const raw = process.env[envName];
+  if (!raw) return fallbackMs;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMs;
+  return Math.min(Math.max(parsed, minMs), maxMs);
+}
+
 const MAX_TOOL_ROUNDS = 6;
-const ROUND_TIMEOUT_MS = 28_000;
-const TOOL_TIMEOUT_MS = 12_000;
-const REQUEST_DEADLINE_MS = 55_000;
+const ROUND_TIMEOUT_MS = readTimeoutEnv(
+  "BUZAID_AI_ROUND_TIMEOUT_MS",
+  60_000,
+  15_000,
+  120_000,
+);
+const TOOL_TIMEOUT_MS = readTimeoutEnv(
+  "BUZAID_AI_TOOL_TIMEOUT_MS",
+  30_000,
+  5_000,
+  60_000,
+);
+const REQUEST_DEADLINE_MS = readTimeoutEnv(
+  "BUZAID_AI_REQUEST_DEADLINE_MS",
+  120_000,
+  30_000,
+  240_000,
+);
 const HEARTBEAT_INTERVAL_MS = 8_000;
 const TEXT_ENCODER = new TextEncoder();
 
@@ -727,6 +757,9 @@ export async function POST(request: Request) {
           toolCount: toolsUsed.length,
           ttftMs,
           totalMs: Math.max(0, Date.now() - requestStart),
+          roundTimeoutMs: ROUND_TIMEOUT_MS,
+          toolTimeoutMs: TOOL_TIMEOUT_MS,
+          deadlineMs: REQUEST_DEADLINE_MS,
           streamed: streamedAnyText,
           ...(sharedQuotaSuspected ? { sharedQuotaSuspected: true } : {}),
         });

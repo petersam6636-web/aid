@@ -6,6 +6,7 @@ import {
   analyzeServicePerformance,
   compareLedgerPeriods,
   computeDebtBalance,
+  computeRecentLedgerComparison,
   formatGhs,
   formatWorkingHours,
   groupDebtsByDimension,
@@ -452,6 +453,93 @@ test("summarizeQueues supports customerName, phoneNumber, and serviceName lookup
   assert.equal(byService.liveQueue.overallBusinessActive, 2);
   assert.equal(byService.activeCustomers?.[0].name, "Ama Osei");
   assert.equal(byService.activeCustomers?.[0].position, 2);
+});
+
+test("resolveDateRange handles tomorrow, weekends, and years accurately in Africa/Accra GMT", () => {
+  // FIXED_NOW is Tuesday 2026-12-29T12:00:00Z
+  const tomorrow = resolveDateRange({ period: "tomorrow", now: FIXED_NOW });
+  assert.equal(tomorrow.startDateKey, "2026-12-30");
+  assert.equal(tomorrow.endDateKey, "2026-12-30");
+
+  const thisWeekend = resolveDateRange({ period: "this_weekend", now: FIXED_NOW });
+  assert.equal(thisWeekend.startDateKey, "2027-01-02");
+  assert.equal(thisWeekend.endDateKey, "2027-01-03");
+
+  const lastWeekend = resolveDateRange({ period: "last_weekend", now: FIXED_NOW });
+  assert.equal(lastWeekend.startDateKey, "2026-12-26");
+  assert.equal(lastWeekend.endDateKey, "2026-12-27");
+
+  const thisYear = resolveDateRange({ period: "this_year", now: FIXED_NOW });
+  assert.equal(thisYear.startDateKey, "2026-01-01");
+  assert.equal(thisYear.endDateKey, "2026-12-29");
+
+  const lastYear = resolveDateRange({ period: "last_year", now: FIXED_NOW });
+  assert.equal(lastYear.startDateKey, "2025-01-01");
+  assert.equal(lastYear.endDateKey, "2025-12-31");
+});
+
+test("computeRecentLedgerComparison and summarizeQueues recentComparison isolate yesterday from today", () => {
+  const ledger = [
+    { id: "1", type: "sale" as const, amount: 100, description: "Today sale", service_mode: null, created_at: "2026-12-29T00:05:00.000Z" },
+    { id: "2", type: "sale" as const, amount: 200, description: "Yesterday late sale", service_mode: null, created_at: "2026-12-28T23:55:00.000Z" },
+    { id: "3", type: "sale" as const, amount: 300, description: "Earlier this month", service_mode: null, created_at: "2026-12-10T12:00:00.000Z" },
+  ];
+  const ledgerCmp = computeRecentLedgerComparison(ledger, FIXED_NOW);
+  assert.equal(ledgerCmp.today.totalSales, 100);
+  assert.equal(ledgerCmp.yesterday.totalSales, 200);
+  assert.equal(ledgerCmp.thisWeek.totalSales, 300);
+  assert.equal(ledgerCmp.thisMonth.totalSales, 600);
+
+  const services = [{ id: "s1", service_name: "Haircut" }];
+  const queues = [
+    {
+      id: "q1",
+      name: "A",
+      phone_number: null,
+      service_id: "s1",
+      served: true,
+      served_at: "2026-12-29T01:00:00.000Z",
+      created_at: "2026-12-29T00:10:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phone" as const,
+    },
+    {
+      id: "q2",
+      name: "B",
+      phone_number: null,
+      service_id: "s1",
+      served: false,
+      served_at: null,
+      created_at: "2026-12-28T23:50:00.000Z",
+      cancelled: true,
+      cancelled_at: "2026-12-28T23:55:00.000Z",
+      called_at: null,
+      userMode: "phone" as const,
+    },
+    {
+      id: "q3",
+      name: "C",
+      phone_number: null,
+      service_id: "s1",
+      served: false,
+      served_at: null,
+      created_at: "2026-12-15T10:00:00.000Z",
+      cancelled: false,
+      cancelled_at: null,
+      called_at: null,
+      userMode: "phoneless" as const,
+    },
+  ];
+  const today = resolveDateRange({ period: "today", now: FIXED_NOW });
+  const qSummary = summarizeQueues(queues, services, today, { now: FIXED_NOW });
+  assert.equal(qSummary.recentComparison?.today.joinedCount, 1);
+  assert.equal(qSummary.recentComparison?.today.servedCount, 1);
+  assert.equal(qSummary.recentComparison?.yesterday.joinedCount, 1);
+  assert.equal(qSummary.recentComparison?.yesterday.cancelledCount, 1);
+  assert.equal(qSummary.recentComparison?.thisWeek.joinedCount, 2);
+  assert.equal(qSummary.recentComparison?.thisMonth.joinedCount, 3);
 });
 
 
