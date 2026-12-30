@@ -25,6 +25,7 @@ import {
   Search,
   Paperclip,
   Send,
+  Sparkles,
   Trash2,
   X,
   Store,
@@ -49,6 +50,15 @@ import {
   subscribeToChatPreferences,
   type ChatPreferences,
 } from "@/lib/chat/preferences";
+import {
+  consumePendingReplyDraft,
+  getAIMonitoringSettings,
+  subscribeToAIMonitoringSettings,
+} from "@/lib/ai/settings";
+import {
+  defaultAIMonitoringSettings,
+  type AIMonitoringSettings,
+} from "@/lib/ai/types";
 import { triggerPushNotification } from "@/lib/notifications";
 import type {
   ChatMessage,
@@ -448,6 +458,12 @@ export default function ChatPage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [chatPreferences, setChatPreferences] =
     useState<ChatPreferences>(() => getChatPreferences());
+  const [aiSettings, setAiSettings] = useState<AIMonitoringSettings>(
+    defaultAIMonitoringSettings,
+  );
+  const [aiDraftActive, setAiDraftActive] = useState(false);
+  const [aiDraftLoading, setAiDraftLoading] = useState(false);
+  const [aiDraftError, setAiDraftError] = useState<string | null>(null);
   const [openMessageActionsId, setOpenMessageActionsId] = useState<string | null>(null);
   const [deleteMessageError, setDeleteMessageError] = useState<string | null>(null);
   const [announcementMenuOpen, setAnnouncementMenuOpen] = useState(false);
@@ -571,6 +587,13 @@ export default function ChatPage() {
     syncPreferences();
     return subscribeToChatPreferences(syncPreferences);
   }, []);
+
+  useEffect(() => {
+    if (isCustomerInbox || !currentUserId) return;
+    const syncAI = () => setAiSettings(getAIMonitoringSettings(currentUserId));
+    syncAI();
+    return subscribeToAIMonitoringSettings(syncAI);
+  }, [currentUserId, isCustomerInbox]);
 
   useEffect(() => {
     selectedConversationIdRef.current = conversationId;
@@ -1501,6 +1524,17 @@ export default function ChatPage() {
 
       setMessages(messagesToShow);
       setSelectedMemberUserId(member.user_id);
+      setAiDraftError(null);
+      if (!isCustomerInbox) {
+        const pendingDraft = consumePendingReplyDraft(result.conversation_id);
+        if (pendingDraft && getAIMonitoringSettings(loginUserId).replySuggestions) {
+          setMessageDraft(pendingDraft);
+          setAiDraftActive(true);
+          window.setTimeout(() => messageInputRef.current?.focus(), 60);
+        } else {
+          setAiDraftActive(false);
+        }
+      }
       const lastMessage = messagesToShow
         .filter((message) => message[messageVisibilityColumn] !== true)
         .at(-1);
@@ -1666,6 +1700,8 @@ export default function ChatPage() {
     };
     emitTyping(false);
     setMessageDraft("");
+    setAiDraftActive(false);
+    setAiDraftError(null);
     setSelectedFiles([]);
     setSendingMessage(true);
     setSendError(null);
@@ -1764,6 +1800,60 @@ export default function ChatPage() {
         setSendingMessage(false);
       }
     });
+  };
+
+  const handleSuggestReply = async () => {
+    if (
+      isCustomerInbox ||
+      !conversationId ||
+      conversationId === "announcement" ||
+      aiDraftLoading ||
+      !aiSettings.enabled ||
+      !aiSettings.replySuggestions
+    ) {
+      return;
+    }
+
+    setAiDraftLoading(true);
+    setAiDraftError(null);
+    try {
+      const response = await fetch("/api/ai/analyze-message", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversationId,
+          generateDraft: true,
+          forceDraft: true,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Could not prepare a reply suggestion right now.",
+        );
+      }
+      const draft =
+        typeof data?.suggestedReply === "string"
+          ? data.suggestedReply.trim()
+          : "";
+      if (!draft) {
+        setAiDraftError("No reply suggestion is needed for this conversation.");
+        return;
+      }
+      setMessageDraft(draft);
+      setAiDraftActive(true);
+      window.setTimeout(() => messageInputRef.current?.focus(), 40);
+    } catch (error) {
+      setAiDraftError(
+        error instanceof Error
+          ? error.message
+          : "Could not prepare a reply suggestion right now.",
+      );
+    } finally {
+      setAiDraftLoading(false);
+    }
   };
 
   const handleSendAnnouncement = () => {
@@ -2771,6 +2861,33 @@ export default function ChatPage() {
                       {fileError}
                     </p>
                   )}
+                  {!isCustomerInbox && aiDraftError && (
+                    <p
+                      role="alert"
+                      className="mb-2 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200"
+                    >
+                      {aiDraftError}
+                    </p>
+                  )}
+                  {!isCustomerInbox && aiDraftActive && (
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Sparkles size={13} aria-hidden="true" />
+                        Suggested AI draft — review or edit before sending
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMessageDraft("");
+                          setAiDraftActive(false);
+                          messageInputRef.current?.focus();
+                        }}
+                        className="font-semibold hover:underline"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
                   {selectedFiles.length > 0 && (
                     <div className="mb-2 flex flex-wrap gap-2">
                       {selectedFiles.map((file, index) => (
@@ -2823,6 +2940,33 @@ export default function ChatPage() {
                     >
                       <Paperclip size={19} />
                     </button>
+                    {!isCustomerInbox &&
+                      aiSettings.enabled &&
+                      aiSettings.replySuggestions && (
+                        <button
+                          type="button"
+                          aria-label="Suggest reply with BuzAid AI"
+                          title="Suggest a reply draft (review before sending)"
+                          disabled={
+                            chatLoading ||
+                            !conversationId ||
+                            sendingMessage ||
+                            aiDraftLoading
+                          }
+                          onClick={() => void handleSuggestReply()}
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-blue-600 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-[#172A46]"
+                        >
+                          {aiDraftLoading ? (
+                            <LoaderCircle
+                              size={18}
+                              className="animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Sparkles size={18} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
                     <input
                       ref={messageInputRef}
                       type="text"

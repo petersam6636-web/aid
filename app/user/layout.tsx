@@ -3,9 +3,34 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { UserWorkspaceProvider } from "@/components/UserWorkspaceProvider";
 import UserWorkspaceChrome from "@/components/UserWorkspaceChrome";
-import LoadingState from "@/components/ui/LoadingState";
+import BuzaidAIMonitor from "@/components/ai/BuzaidAIMonitor";
 import { createClient } from "@/lib/supabase/server";
-import { getMetadataText, getSafeProfileImageUrl } from "@/lib/profile/validation";
+
+function getMetadataText(
+  metadata: Record<string, unknown>,
+  keys: string[]
+): string | null {
+  for (const key of keys) {
+    const value = metadata[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return null;
+}
+
+function getSafeImageUrl(value: string | null): string | null {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
 
 export default function UserLayout({
   children,
@@ -15,12 +40,12 @@ export default function UserLayout({
   return (
     <Suspense
       fallback={
-        <LoadingState
-          variant="fullscreen"
-          label="Loading your workspace"
-          description="Setting up your business dashboard…"
-          className="min-h-screen"
-        />
+        <div
+          className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-[#0B1220] dark:text-slate-400"
+          role="status"
+        >
+          Loading your workspace…
+        </div>
       }
     >
       <UserWorkspaceLayout>{children}</UserWorkspaceLayout>
@@ -45,7 +70,7 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
 
   const { data: role, error: roleError } = await supabase
     .from("roles")
-    .select("role, user_name, photo")
+    .select("role")
     .eq("user_id", user.id)
     .maybeSingle();
 
@@ -63,8 +88,7 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
     ?.replace(/[._-]+/g, " ")
     .trim();
   const userName =
-    role.user_name?.trim() ||
-    getMetadataText(metadata, ["full_name", "name", "display_name"]) ||
+    getMetadataText(metadata, ["full_name", "name", "display_name"]) ??
     (emailName
       ? `${emailName.charAt(0).toUpperCase()}${emailName.slice(1)}`
       : "User");
@@ -75,17 +99,15 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
       : genderValue === "female" || genderValue === "woman"
         ? "female"
         : null;
-  const profileImage =
-    getSafeProfileImageUrl(role.photo) ??
-    getSafeProfileImageUrl(
-      getMetadataText(metadata, [
-        "avatar_url",
-        "picture",
-        "photo_url",
-        "profile_image",
-        "image_url",
-      ]),
-    );
+  const profileImage = getSafeImageUrl(
+    getMetadataText(metadata, [
+      "avatar_url",
+      "picture",
+      "photo_url",
+      "profile_image",
+      "image_url",
+    ])
+  );
 
   return (
     <UserWorkspaceProvider key={user.id} userId={user.id}>
@@ -96,6 +118,7 @@ async function UserWorkspaceLayout({ children }: { children: ReactNode }) {
       >
         {children}
       </UserWorkspaceChrome>
+      <BuzaidAIMonitor userId={user.id} />
     </UserWorkspaceProvider>
   );
 }
