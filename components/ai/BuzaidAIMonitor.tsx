@@ -669,6 +669,8 @@ export default function BuzaidAIMonitor({ userId }: { userId: string }) {
   };
 
   const isOnInbox = pathname === "/user/inbox";
+  const isOnAiRoute =
+    pathname === "/user/ai" || pathname.startsWith("/user/ai/");
 
   return (
     <>
@@ -808,18 +810,18 @@ export default function BuzaidAIMonitor({ userId }: { userId: string }) {
         </div>
       )}
 
-      {/* Floating BuzAid AI Assistant Button (hidden on mobile /user/inbox composer area) */}
-      {!isOnInbox && (
+      {/* Secondary Inbox Alerts button — stacked cleanly above the original floating BuzAid ai button */}
+      {!isOnInbox && !isOnAiRoute && (
         <button
           type="button"
           onClick={handleOpenAssistant}
-          aria-label="Open BuzAid AI message assistant"
-          className="fixed bottom-[calc(98px+env(safe-area-inset-bottom))] right-4 z-[90] inline-flex h-12 items-center gap-2 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 lg:bottom-6 lg:right-6"
+          aria-label="Open customer message alerts summary"
+          title="Customer message alerts"
+          className="fixed bottom-[calc(170px+env(safe-area-inset-bottom))] right-[22px] z-40 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-blue-600 shadow-[0_6px_20px_rgba(15,23,42,0.14)] transition hover:scale-105 hover:border-blue-300 hover:bg-blue-50 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30 dark:border-[#253247] dark:bg-[#111C2E] dark:text-blue-400 dark:shadow-[0_6px_20px_rgba(0,0,0,0.45)] lg:bottom-[92px] lg:right-[30px]"
         >
-          <Sparkles size={17} aria-hidden="true" />
-          <span className="hidden sm:inline">BuzAid AI</span>
+          <MessageSquare size={18} aria-hidden="true" />
           {settings.enabled && awaitingCount > 0 && (
-            <span className="flex min-h-5 min-w-5 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-bold text-blue-700 tabular-nums">
+            <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow-sm tabular-nums">
               {awaitingCount > 99 ? "99+" : awaitingCount}
             </span>
           )}

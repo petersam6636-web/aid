@@ -35,7 +35,6 @@ import { useUserWorkspace } from "@/components/UserWorkspaceProvider";
 import LoadingState from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import SafeMarkdown from "@/components/ai/SafeMarkdown";
-import AiSettingsModal from "@/components/ai/AiSettingsModal";
 import {
   ALLOWED_AI_MODELS,
   BUZAID_AI_WELCOME_MESSAGE,
@@ -236,7 +235,6 @@ export default function BuzaidAiAssistant() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const [historyHydratedKey, setHistoryHydratedKey] = useState<string | null>(null);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -772,16 +770,15 @@ export default function BuzaidAiAssistant() {
               <Plus size={15} aria-hidden="true" />
               <span className="hidden sm:inline">New chat</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(true)}
+            <Link
+              href="/user/ai/settings"
               aria-label="AI settings"
               title="AI settings"
               className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-[#253247] dark:bg-[#0B1220] dark:text-slate-300 dark:hover:bg-[#172A46] dark:hover:text-white sm:px-3"
             >
               <Settings size={14} aria-hidden="true" />
               <span className="hidden sm:inline">Settings</span>
-            </button>
+            </Link>
           </div>
         </header>
 
@@ -792,13 +789,12 @@ export default function BuzaidAiAssistant() {
             className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
           >
             <span>BuzAid ai is currently paused in your AI settings.</span>
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(true)}
+            <Link
+              href="/user/ai/settings"
               className="font-semibold underline underline-offset-2"
             >
               Re-enable in Settings
-            </button>
+            </Link>
           </div>
         )}
 
@@ -1044,14 +1040,14 @@ export default function BuzaidAiAssistant() {
               className={
                 isSending
                   ? "buzaid-ai-input-glow transition-all duration-300"
-                  : "rounded-[1.125rem] p-[2px] transition-all duration-300"
+                  : "rounded-[30px] p-[2px] transition-all duration-300"
               }
             >
               <div
-                className={`flex items-end gap-2 rounded-[1rem] p-1.5 pl-3.5 transition ${
+                className={`flex items-end gap-2 rounded-[28px] p-2 pl-4 transition sm:gap-3 ${
                   isSending
-                    ? "bg-white dark:bg-[#0B1220]"
-                    : "border border-slate-200 bg-slate-50/80 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]"
+                    ? "bg-white dark:bg-[#101B2D]"
+                    : "border border-white/80 bg-white/85 shadow-[0_8px_24px_rgba(30,64,175,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl focus-within:ring-2 focus-within:ring-blue-500/40 dark:border-white/10 dark:bg-[#101B2D]/90 dark:shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_1px_rgba(255,255,255,0.08)]"
                 }`}
               >
                 <textarea
@@ -1070,7 +1066,7 @@ export default function BuzaidAiAssistant() {
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
-                  className="chat-scrollbar max-h-[160px] min-h-[40px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 pr-1 text-sm leading-5 text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
+                  className="chat-scrollbar max-h-[160px] min-h-[44px] flex-1 resize-none overflow-y-hidden rounded-full bg-transparent py-2.5 pr-1 text-sm leading-5 text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-400"
                 />
                 <button
                   type="submit"
@@ -1081,16 +1077,16 @@ export default function BuzaidAiAssistant() {
                     aiUnconfigured
                   }
                   aria-label="Send message"
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     isSending
                       ? "buzaid-ai-send-glow cursor-wait"
-                      : "bg-blue-600 shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      : "bg-blue-600 shadow-md shadow-blue-600/20 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   }`}
                 >
                   {isSending ? (
-                    <Loader2 size={17} className="animate-spin" aria-hidden="true" />
+                    <Loader2 size={18} className="animate-spin" aria-hidden="true" />
                   ) : (
-                    <Send size={17} aria-hidden="true" />
+                    <Send size={18} aria-hidden="true" />
                   )}
                 </button>
               </div>
@@ -1101,11 +1097,6 @@ export default function BuzaidAiAssistant() {
           </form>
         </footer>
       </div>
-
-      <AiSettingsModal
-        open={settingsModalOpen}
-        onClose={() => setSettingsModalOpen(false)}
-      />
     </main>
   );
 }
