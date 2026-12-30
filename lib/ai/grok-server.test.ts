@@ -10,6 +10,7 @@ import {
   getGrokMetricsSnapshot,
   hasGrokConfig,
   resolveEffectiveGrokModel,
+  sanitizeXaiApiKey,
   streamGrokChatCompletion,
   type BuzaidRawToolDefinition,
 } from "./grok-server";
@@ -102,8 +103,13 @@ test("extractSafeGrokErrorDetails redacts XAI_API_KEY, xai-* tokens, and Bearer 
   assert.equal(details.redactedMessage.includes(secret), false);
   assert.equal(details.redactedMessage.includes("abc.def.ghi"), false);
   assert.equal(details.combinedUpper.includes(secret.toUpperCase()), false);
+  assert.ok(details.redactedMessage.includes("Incorrect API key provided"));
   assert.ok(details.redactedMessage.includes("[REDACTED_KEY]"));
-  assert.ok(details.redactedMessage.includes("Bearer [REDACTED]"));
+
+  const bearerErr = new Error(`Header Authorization: Bearer abc.def.ghi rejected for ${secret}`);
+  const bearerDetails = extractSafeGrokErrorDetails(bearerErr, [secret]);
+  assert.equal(bearerDetails.redactedMessage.includes("abc.def.ghi"), false);
+  assert.ok(bearerDetails.redactedMessage.includes("Bearer [REDACTED]"));
 });
 
 test("classifyGrokError distinguishes all key error categories accurately", () => {
@@ -116,6 +122,84 @@ test("classifyGrokError distinguishes all key error categories accurately", () =
   assert.equal(classifyGrokError(Object.assign(new Error("stream ended early"), { name: "GrokStreamError" })).category, "stream_error");
   assert.equal(classifyGrokError(new Error("fetch failed ECONNREFUSED")).category, "network");
   assert.equal(classifyGrokError(new TypeError("cannot read property")).category, "app_error");
+});
+
+test("sanitizeXaiApiKey strips accidental quotes, Bearer prefix, assignment, and whitespace", () => {
+  const dirty = '  XAI_API_KEY="Bearer xai-TestCleanKey123456"\r\n';
+  const res = sanitizeXaiApiKey(dirty);
+  assert.equal(res.apiKey, "xai-TestCleanKey123456");
+  assert.equal(res.keyShape.strippedAssignment, true);
+  assert.equal(res.keyShape.strippedQuotes, true);
+  assert.equal(res.keyShape.strippedBearer, true);
+  assert.equal(res.keyShape.startsWithXai, true);
+  assert.equal(res.keyShape.looksLikeGeminiKey, false);
+
+  const geminiAccidental = sanitizeXaiApiKey("AIzaSyAccidentalGeminiKey123456789");
+  assert.equal(geminiAccidental.keyShape.looksLikeGeminiKey, true);
+  assert.equal(geminiAccidental.keyShape.startsWithXai, false);
+});
+
+test("handles real xAI 400 invalid key, 401 no-credentials, 403 no-credits, and 403 forbidden responses", () => {
+  // Real live xAI response shape for bad API key (HTTP 400!)
+  const badKeyErr = Object.assign(new Error("xAI API returned HTTP 400"), {
+    name: "GrokHttpError",
+    status: 400,
+    body: JSON.stringify({
+      code: "invalid-argument",
+      error: "Incorrect API key provided. You can obtain an API key from https://console.x.ai.",
+    }),
+  });
+  const badDetails = extractSafeGrokErrorDetails(badKeyErr);
+  assert.equal(badDetails.httpStatus, 400);
+  assert.equal(badDetails.errorCode, "invalid-argument");
+  assert.ok(badDetails.redactedMessage.includes("Incorrect API key provided"));
+  const badClass = classifyGrokError(badKeyErr);
+  assert.equal(badClass.category, "auth_key");
+  assert.equal(badClass.httpStatus, 400);
+  assert.ok(badClass.userMessage.includes("HTTP 400"));
+
+  // Real live xAI response shape for missing auth header (HTTP 401)
+  const noCredErr = Object.assign(new Error("xAI API returned HTTP 401"), {
+    name: "GrokHttpError",
+    status: 401,
+    body: JSON.stringify({
+      code: "unauthenticated:no-credentials",
+      error: "No credentials presented.",
+    }),
+  });
+  const noCredClass = classifyGrokError(noCredErr);
+  assert.equal(noCredClass.category, "auth_key");
+  assert.equal(noCredClass.httpStatus, 401);
+  assert.ok(noCredClass.userMessage.includes("HTTP 401"));
+
+  // Real xAI 403 for newly created team with no credits
+  const noCreditsErr = Object.assign(new Error("xAI API returned HTTP 403"), {
+    name: "GrokHttpError",
+    status: 403,
+    body: JSON.stringify({
+      code: "permission-denied",
+      error: "Your newly created team doesn't have any credits or licenses yet.",
+    }),
+  });
+  const noCreditsClass = classifyGrokError(noCreditsErr);
+  assert.equal(noCreditsClass.category, "quota");
+  assert.equal(noCreditsClass.httpStatus, 403);
+  assert.ok(noCreditsClass.userMessage.includes("credits"));
+
+  // Real xAI 403 for team/model permission denial
+  const forbiddenErr = Object.assign(new Error("xAI API returned HTTP 403"), {
+    name: "GrokHttpError",
+    status: 403,
+    body: JSON.stringify({
+      code: "permission-denied",
+      error: "Permission denied for requested resource.",
+    }),
+  });
+  const forbiddenClass = classifyGrokError(forbiddenErr);
+  assert.equal(forbiddenClass.category, "auth_key");
+  assert.equal(forbiddenClass.httpStatus, 403);
+  assert.ok(forbiddenClass.userMessage.includes("HTTP 403"));
+  assert.ok(forbiddenClass.userMessage.includes("permissions"));
 });
 
 test("streamGrokChatCompletion handles streaming Hello, fragmented tool calls, 401, 429, empty stream, and missing key", async () => {

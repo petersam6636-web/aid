@@ -132,8 +132,18 @@ export class GrokProviderError extends Error {
   }
 }
 
+type GrokKeyShape = {
+  length: number;
+  startsWithXai: boolean;
+  looksLikeGeminiKey: boolean;
+  strippedQuotes: boolean;
+  strippedBearer: boolean;
+  strippedAssignment: boolean;
+};
+
 type GrokConfig = {
   apiKey: string;
+  keyShape: GrokKeyShape;
   defaultModel: string;
   baseUrl: string;
   timeoutMs: number;
@@ -158,6 +168,15 @@ type GrokRuntimeState = {
   };
 };
 
+const EMPTY_KEY_SHAPE: GrokKeyShape = {
+  length: 0,
+  startsWithXai: false,
+  looksLikeGeminiKey: false,
+  strippedQuotes: false,
+  strippedBearer: false,
+  strippedAssignment: false,
+};
+
 const globalForGrok = globalThis as typeof globalThis & {
   __buzaidGrokState?: GrokRuntimeState;
 };
@@ -168,6 +187,7 @@ function getGrokState(): GrokRuntimeState {
       cachedKeyFingerprint: "",
       config: {
         apiKey: "",
+        keyShape: EMPTY_KEY_SHAPE,
         defaultModel: DEFAULT_GROK_MODEL,
         baseUrl: DEFAULT_XAI_BASE_URL,
         timeoutMs: DEFAULT_CONNECT_TIMEOUT_MS,
@@ -202,10 +222,55 @@ function sanitizeBaseUrl(raw: string | undefined): string {
     if (parsed.protocol !== "https:" && !(allowHttp && parsed.protocol === "http:")) {
       return DEFAULT_XAI_BASE_URL;
     }
-    return candidate.replace(/\/+$/, "");
+    return candidate.replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
   } catch {
     return DEFAULT_XAI_BASE_URL;
   }
+}
+
+export function sanitizeXaiApiKey(raw: string | undefined): {
+  apiKey: string;
+  keyShape: GrokKeyShape;
+} {
+  let cleaned = (raw ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[\r\n]+/g, "")
+    .trim();
+
+  let strippedAssignment = false;
+  let strippedQuotes = false;
+  let strippedBearer = false;
+
+  if (/^XAI_API_KEY\s*=/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^XAI_API_KEY\s*=/i, "").trim();
+    strippedAssignment = true;
+  }
+
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+    strippedQuotes = true;
+  }
+
+  if (/^Bearer\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^Bearer\s+/i, "").trim();
+    strippedBearer = true;
+  }
+
+  return {
+    apiKey: cleaned,
+    keyShape: {
+      length: cleaned.length,
+      startsWithXai: cleaned.startsWith("xai-"),
+      looksLikeGeminiKey: cleaned.startsWith("AIza"),
+      strippedQuotes,
+      strippedBearer,
+      strippedAssignment,
+    },
+  };
 }
 
 function parseTimeoutMs(raw: string | undefined): number {
@@ -235,7 +300,7 @@ function parseReasoningEffort(
  */
 export function resolveGrokConfig(): GrokConfig {
   const state = getGrokState();
-  const apiKey = process.env.XAI_API_KEY?.trim() ?? "";
+  const { apiKey, keyShape } = sanitizeXaiApiKey(process.env.XAI_API_KEY);
   const rawModel = process.env.XAI_MODEL?.trim() ?? "";
   const defaultModel =
     rawModel && rawModel.length <= 100 && /^[A-Za-z0-9._-]+$/.test(rawModel)
@@ -251,6 +316,7 @@ export function resolveGrokConfig(): GrokConfig {
     state.cachedKeyFingerprint = fingerprint;
     state.config = {
       apiKey,
+      keyShape,
       defaultModel,
       baseUrl,
       timeoutMs,
@@ -309,6 +375,7 @@ export function redactGrokSecrets(
   }
   out = out
     .replace(/xai-[0-9A-Za-z_-]{12,}/g, "[REDACTED_KEY]")
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, "[REDACTED_KEY]")
     .replace(/Bearer\s+[A-Za-z0-9._\-~+/=]+/gi, "Bearer [REDACTED]")
     .replace(/x-api-key["']?\s*[:=]\s*["']?[^\s"',}]+/gi, "x-api-key=[REDACTED]")
     .replace(/\s+/g, " ")
@@ -419,10 +486,6 @@ export function extractSafeGrokErrorDetails(
       else if (depth > 0 && !causeCode) causeCode = codeStr;
     }
 
-    if (typeof record.message === "string" && record.message.trim()) {
-      messages.push(record.message.trim());
-    }
-
     const bodyInfo = tryParseErrorJson(record.body);
     if (httpStatus === null && bodyInfo.status !== null) {
       httpStatus = bodyInfo.status;
@@ -431,8 +494,15 @@ export function extractSafeGrokErrorDetails(
       codes.push(bodyInfo.code);
       if (depth === 0 && !primaryCode) primaryCode = bodyInfo.code;
     }
+    // Prefer the real upstream provider message over our generic "HTTP XXX" wrapper
     if (bodyInfo.message) {
       messages.push(bodyInfo.message);
+    } else if (typeof record.body === "string" && record.body.trim() && !record.body.trim().startsWith("<")) {
+      messages.push(record.body.trim().slice(0, 260));
+    }
+
+    if (typeof record.message === "string" && record.message.trim()) {
+      messages.push(record.message.trim());
     }
 
     current = record.cause;
@@ -496,6 +566,10 @@ export function classifyGrokError(
     status === 402 ||
     upper.includes("INSUFFICIENT_CREDITS") ||
     upper.includes("NO CREDITS") ||
+    upper.includes("ANY CREDITS") ||
+    upper.includes("CREDIT BALANCE") ||
+    upper.includes("PURCHASE CREDITS") ||
+    upper.includes("LICENSES") ||
     upper.includes("SPENDING LIMIT") ||
     upper.includes("DAILY LIMIT") ||
     upper.includes("QUOTA") ||
@@ -503,10 +577,10 @@ export function classifyGrokError(
   ) {
     return {
       category: "quota",
-      httpStatus: 429,
+      httpStatus: status ?? 429,
       retryable: false,
       userMessage:
-        "BuzAid ai has reached its usage or credit limit right now. Please check your account billing or try again later.",
+        `BuzAid ai cannot run because the xAI account has no available credits or hit a billing limit${status ? ` (HTTP ${status})` : ""}. Please check billing/credits in the xAI Console.`,
     };
   }
 
@@ -531,17 +605,27 @@ export function classifyGrokError(
     upper.includes("INVALID_API_KEY") ||
     upper.includes("INCORRECT API KEY") ||
     upper.includes("INVALID API KEY") ||
+    upper.includes("NO CREDENTIALS") ||
     upper.includes("UNAUTHORIZED") ||
+    upper.includes("UNAUTHENTICATED") ||
     upper.includes("AUTHENTICATION") ||
     upper.includes("PERMISSION DENIED") ||
     upper.includes("FORBIDDEN")
   ) {
+    const keyShape = resolveGrokConfig().keyShape;
+    const statusLabel = status ? `HTTP ${status}` : "auth error";
+    const keyHint = keyShape.looksLikeGeminiKey
+      ? " It looks like a Gemini key (AIza...) was placed in XAI_API_KEY — please replace it with an xAI key from console.x.ai."
+      : "";
+    const userMessage =
+      status === 403
+        ? `Access to the AI service was denied (${statusLabel}). Please check your xAI team permissions, credits, and model access for XAI_API_KEY.${keyHint}`
+        : `BuzAid ai could not authenticate with XAI_API_KEY (${statusLabel}). Confirm the key is active in console.x.ai and saved without quotes or "Bearer ".${keyHint}`;
     return {
       category: "auth_key",
-      httpStatus: 503,
+      httpStatus: status ?? 503,
       retryable: false,
-      userMessage:
-        "BuzAid ai could not authenticate with the server API key. Please check XAI_API_KEY in your server environment settings.",
+      userMessage,
     };
   }
 
@@ -779,6 +863,7 @@ export async function streamGrokChatCompletion(options: {
 
   if (!response.ok) {
     const errorBody = await response.text().catch(() => "");
+    const contentType = response.headers.get("content-type") ?? "";
     linked.cleanup();
     state.metrics.failedRequests += 1;
     const httpErr = Object.assign(
@@ -792,6 +877,25 @@ export async function streamGrokChatCompletion(options: {
     const details = extractSafeGrokErrorDetails(httpErr, [config.apiKey]);
     const classified = classifyGrokError(httpErr, [config.apiKey]);
     if (classified.category === "rate_limit") state.metrics.rateLimitFailures += 1;
+
+    // Safe server-side diagnostics (never logs API key values or customer data)
+    console.error("[BuzaidAI][xAI] upstream_http_error", {
+      httpStatus: response.status,
+      category: classified.category,
+      errorCode: details.errorCode,
+      contentType,
+      baseUrl: config.baseUrl,
+      endpoint: "/chat/completions",
+      model: options.model,
+      keyLength: config.keyShape.length,
+      startsWithXai: config.keyShape.startsWithXai,
+      looksLikeGeminiKey: config.keyShape.looksLikeGeminiKey,
+      strippedQuotes: config.keyShape.strippedQuotes,
+      strippedBearer: config.keyShape.strippedBearer,
+      strippedAssignment: config.keyShape.strippedAssignment,
+      diagnosticMessage: details.redactedMessage,
+    });
+
     throw new GrokProviderError(classified, details);
   }
 
