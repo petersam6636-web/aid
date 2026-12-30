@@ -56,6 +56,11 @@ import { getFriendlyErrorMessage } from "@/lib/errors";
 
 const SHORTCUT_ICONS = [BarChart3, HandCoins, ListChecks, Sparkles] as const;
 
+const CLIENT_TOTAL_TIMEOUT_MS = 62_000;
+const STREAM_IDLE_TIMEOUT_MS = 25_000;
+const STATUS_REQUEST_TIMEOUT_MS = 10_000;
+const CONFIRM_REQUEST_TIMEOUT_MS = 15_000;
+
 function createId() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -63,12 +68,16 @@ function createId() {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function parseSseBuffer(rawBuffer: string): {
+function parseSseBuffer(
+  rawBuffer: string,
+  flushFinal = false,
+): {
   events: Array<{ event: string; data: string }>;
   remaining: string;
 } {
-  const blocks = rawBuffer.split("\n\n");
-  const remaining = blocks.pop() ?? "";
+  const normalized = rawBuffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const blocks = normalized.split("\n\n");
+  const remaining = flushFinal ? "" : (blocks.pop() ?? "");
   const events: Array<{ event: string; data: string }> = [];
 
   for (const block of blocks) {
@@ -76,6 +85,8 @@ function parseSseBuffer(rawBuffer: string): {
     let eventName = "message";
     const dataLines: string[] = [];
     for (const line of block.split("\n")) {
+      // Ignore SSE comment / keepalive lines (e.g. ": keepalive")
+      if (line.startsWith(":")) continue;
       if (line.startsWith("event:")) {
         eventName = line.slice(6).trim();
       } else if (line.startsWith("data:")) {
@@ -88,6 +99,51 @@ function parseSseBuffer(rawBuffer: string): {
   }
 
   return { events, remaining };
+}
+
+class ChatStreamError extends Error {
+  errorKind: "error" | "timeout" | "interrupted";
+  retryable: boolean;
+
+  constructor(
+    message: string,
+    errorKind: "error" | "timeout" | "interrupted" = "error",
+    retryable = true,
+  ) {
+    super(message);
+    this.name = "ChatStreamError";
+    this.errorKind = errorKind;
+    this.retryable = retryable;
+  }
+}
+
+async function readChunkWithIdleTimeout<T>(
+  reader: ReadableStreamDefaultReader<T>,
+  idleMs: number,
+  onTimeout: () => void,
+): Promise<ReadableStreamReadResult<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      onTimeout();
+      reject(
+        new ChatStreamError(
+          "The AI response stalled before finishing. Please tap Retry to try again.",
+          "timeout",
+          true,
+        ),
+      );
+    }, idleMs);
+  });
+
+  const readPromise = reader.read();
+  readPromise.catch(() => {});
+
+  try {
+    return await Promise.race([readPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function PendingActionCard({
@@ -364,6 +420,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
                     <RotateCcw size={12} aria-hidden="true" />
                     Retry
                   </button>
+                  {msg.errorKind === "timeout" && (
+                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      Timed out
+                    </span>
+                  )}
                 </div>
               ) : null
             ) : (
@@ -424,9 +485,13 @@ export default function BuzaidAiAssistant() {
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const inFlightRef = useRef(false);
+  const abortReasonRef = useRef<
+    "new_chat" | "superseded" | "timeout" | "idle_timeout" | "unmount" | null
+  >(null);
+  const activeRequestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const confirmInFlightRef = useRef(false);
   const messagesRef = useRef<AiChatMessage[]>([]);
-  const lastFailedPromptRef = useRef<string | null>(null);
   const pendingStreamTextRef = useRef("");
   const streamRafRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
@@ -498,10 +563,13 @@ export default function BuzaidAiAssistant() {
   const checkAiStatus = useCallback(async () => {
     setStatusLoading(true);
     setStatusError(null);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), STATUS_REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch("/api/ai/status", {
         method: "GET",
         cache: "no-store",
+        signal: controller.signal,
       });
       const payload = (await response.json()) as AiStatusResponse & {
         error?: string;
@@ -511,28 +579,40 @@ export default function BuzaidAiAssistant() {
           payload.error ?? "Unable to check BuzAid AI availability right now.",
         );
       }
-      setStatus(payload);
+      if (isMountedRef.current) {
+        setStatus(payload);
+      }
     } catch (error) {
+      if (!isMountedRef.current) return;
+      const isTimeout = (error as { name?: string })?.name === "AbortError";
       setStatusError(
-        getFriendlyErrorMessage(
-          error,
-          "Unable to check BuzAid AI availability right now.",
-          "BuzaidAiStatus",
-        ),
+        isTimeout
+          ? "Checking BuzAid AI status took too long. Please tap Retry."
+          : getFriendlyErrorMessage(
+              error,
+              "Unable to check BuzAid AI availability right now.",
+              "BuzaidAiStatus",
+            ),
       );
     } finally {
-      setStatusLoading(false);
+      window.clearTimeout(timer);
+      if (isMountedRef.current) {
+        setStatusLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (project.status !== "ready" || !project.data) return;
     let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), STATUS_REQUEST_TIMEOUT_MS);
     const loadInitialStatus = async () => {
       try {
         const response = await fetch("/api/ai/status", {
           method: "GET",
           cache: "no-store",
+          signal: controller.signal,
         });
         const payload = (await response.json()) as AiStatusResponse & {
           error?: string;
@@ -548,21 +628,27 @@ export default function BuzaidAiAssistant() {
         }
       } catch (error) {
         if (active) {
+          const isTimeout = (error as { name?: string })?.name === "AbortError";
           setStatusError(
-            getFriendlyErrorMessage(
-              error,
-              "Unable to check BuzAid AI availability right now.",
-              "BuzaidAiStatus",
-            ),
+            isTimeout
+              ? "Checking BuzAid AI status took too long. Please tap Retry."
+              : getFriendlyErrorMessage(
+                  error,
+                  "Unable to check BuzAid AI availability right now.",
+                  "BuzaidAiStatus",
+                ),
           );
         }
       } finally {
+        window.clearTimeout(timer);
         if (active) setStatusLoading(false);
       }
     };
     void loadInitialStatus();
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [project.data, project.status]);
 
@@ -599,10 +685,15 @@ export default function BuzaidAiAssistant() {
 
   // Cancel any in-flight stream and RAF flush on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      activeRequestIdRef.current += 1;
+      abortReasonRef.current = "unmount";
       abortRef.current?.abort();
       if (streamRafRef.current !== null) {
         window.cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
       }
     };
   }, []);
@@ -620,9 +711,10 @@ export default function BuzaidAiAssistant() {
   }, []);
 
   const handleNewChat = () => {
+    activeRequestIdRef.current += 1;
+    abortReasonRef.current = "new_chat";
     abortRef.current?.abort();
-    inFlightRef.current = false;
-    lastFailedPromptRef.current = null;
+    abortRef.current = null;
     if (streamRafRef.current !== null) {
       window.cancelAnimationFrame(streamRafRef.current);
       streamRafRef.current = null;
@@ -643,28 +735,68 @@ export default function BuzaidAiAssistant() {
   };
 
   const sendMessage = useCallback(
-    async (rawPrompt: string) => {
+    async (
+      rawPrompt: string,
+      options?: { retryErrorMessageId?: string },
+    ) => {
       const prompt = rawPrompt.trim();
-      if (!prompt || inFlightRef.current || !settings.enabled) return;
+      if (!prompt || !settings.enabled) return;
 
-      inFlightRef.current = true;
-      lastFailedPromptRef.current = null;
+      // Cancel any earlier in-flight request safely so older responses never overwrite newer ones
+      if (abortRef.current) {
+        abortReasonRef.current = "superseded";
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+      if (streamRafRef.current !== null) {
+        window.cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
+      }
+
+      const requestId = ++activeRequestIdRef.current;
+      const isCurrentRequest = () =>
+        isMountedRef.current && activeRequestIdRef.current === requestId;
+
       stickToBottomRef.current = true;
+      abortReasonRef.current = null;
 
-      const userMessage: AiChatMessage = {
-        id: createId(),
-        role: "user",
-        content: prompt,
-        createdAt: new Date().toISOString(),
-      };
+      const retryErrorMessageId = options?.retryErrorMessageId;
+      let priorMessagesSnapshot = messagesRef.current;
 
-      const priorHistory = messagesRef.current
+      if (retryErrorMessageId) {
+        // Retry in place: drop ONLY the failed error bubble and keep the existing user message intact
+        const errorIndex = priorMessagesSnapshot.findIndex(
+          (m) => m.id === retryErrorMessageId,
+        );
+        const filtered = priorMessagesSnapshot.filter(
+          (m) => m.id !== retryErrorMessageId,
+        );
+        // Exclude the matching trailing user message from history because `prompt` is sent as the active turn
+        const historySource =
+          errorIndex > 0 && filtered[errorIndex - 1]?.role === "user"
+            ? filtered.slice(0, errorIndex - 1).concat(filtered.slice(errorIndex))
+            : filtered;
+        priorMessagesSnapshot = historySource;
+        setMessages(filtered);
+        messagesRef.current = filtered;
+      } else {
+        const userMessage: AiChatMessage = {
+          id: createId(),
+          role: "user",
+          content: prompt,
+          createdAt: new Date().toISOString(),
+        };
+        const nextMessages = [...priorMessagesSnapshot, userMessage];
+        setMessages(nextMessages);
+        messagesRef.current = nextMessages;
+        setInput("");
+      }
+
+      const priorHistory = priorMessagesSnapshot
         .filter((m) => !m.error)
         .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }));
 
-      setMessages((current) => [...current, userMessage]);
-      setInput("");
       setIsSending(true);
       setStatusLabel("Thinking through your request…");
       setStreamingContent("");
@@ -675,17 +807,87 @@ export default function BuzaidAiAssistant() {
       const controller = new AbortController();
       abortRef.current = controller;
 
+      const totalTimeoutTimer = window.setTimeout(() => {
+        if (!isCurrentRequest()) return;
+        abortReasonRef.current = "timeout";
+        controller.abort();
+      }, CLIENT_TOTAL_TIMEOUT_MS);
+
       let finalText = "";
       let receivedDone = false;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       const collectedTools: AiExecutedToolMeta[] = [];
       const collectedActions: AiPendingAction[] = [];
 
       const scheduleStreamFlush = () => {
+        if (!isCurrentRequest()) return;
         if (streamRafRef.current !== null) return;
         streamRafRef.current = window.requestAnimationFrame(() => {
           streamRafRef.current = null;
-          setStreamingContent(pendingStreamTextRef.current);
+          if (isCurrentRequest()) {
+            setStreamingContent(pendingStreamTextRef.current);
+          }
         });
+      };
+
+      const processSseEvents = (events: Array<{ event: string; data: string }>) => {
+        for (const evt of events) {
+          if (!isCurrentRequest()) return;
+          let data: Record<string, unknown> = {};
+          try {
+            data = JSON.parse(evt.data) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if (evt.event === "status" && typeof data.label === "string") {
+            setStatusLabel(data.label);
+          } else if (evt.event === "tool" && typeof data.name === "string") {
+            const meta: AiExecutedToolMeta = {
+              name: data.name,
+              label:
+                typeof data.label === "string"
+                  ? data.label
+                  : "Checked business data",
+              status: data.status === "error" ? "error" : "ok",
+            };
+            collectedTools.push(meta);
+            setStreamingTools([...collectedTools]);
+          } else if (
+            evt.event === "pending_action" &&
+            typeof data.id === "string" &&
+            typeof data.token === "string"
+          ) {
+            const action = data as unknown as AiPendingAction;
+            collectedActions.push(action);
+            setStreamingActions([...collectedActions]);
+          } else if (evt.event === "delta" && typeof data.text === "string") {
+            finalText += data.text;
+            pendingStreamTextRef.current = finalText;
+            setStatusLabel("");
+            scheduleStreamFlush();
+          } else if (evt.event === "error") {
+            const kind =
+              data.errorKind === "timeout"
+                ? "timeout"
+                : data.partial
+                  ? "interrupted"
+                  : "error";
+            throw new ChatStreamError(
+              typeof data.message === "string"
+                ? data.message
+                : "BuzAid AI couldn't complete that request right now.",
+              kind,
+              data.retryable !== false,
+            );
+          } else if (evt.event === "done") {
+            receivedDone = true;
+            if (typeof data.content === "string" && data.content.trim()) {
+              finalText = data.content;
+              pendingStreamTextRef.current = finalText;
+            }
+          }
+        }
       };
 
       try {
@@ -702,81 +904,67 @@ export default function BuzaidAiAssistant() {
           signal: controller.signal,
         });
 
+        if (!isCurrentRequest()) return;
+
         const contentType = response.headers.get("content-type") ?? "";
         if (!response.ok || !contentType.includes("text/event-stream")) {
           const payload = (await response.json().catch(() => null)) as {
             error?: string;
+            errorKind?: string;
+            retryable?: boolean;
           } | null;
-          throw new Error(
+          const kind =
+            response.status === 504 || payload?.errorKind === "timeout"
+              ? "timeout"
+              : "error";
+          throw new ChatStreamError(
             payload?.error ??
               "BuzAid AI couldn't answer right now. Please try again in a moment.",
+            kind,
+            payload?.retryable !== false,
           );
         }
 
         if (!response.body) {
-          throw new Error("The response stream was empty. Please try again.");
+          throw new ChatStreamError(
+            "The response stream was empty. Please tap Retry to try again.",
+            "interrupted",
+            true,
+          );
         }
 
-        const reader = response.body.getReader();
+        reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
 
         while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          if (!isCurrentRequest()) break;
+          const { done, value } = await readChunkWithIdleTimeout(
+            reader,
+            STREAM_IDLE_TIMEOUT_MS,
+            () => {
+              if (isCurrentRequest()) {
+                abortReasonRef.current = "idle_timeout";
+                controller.abort();
+              }
+            },
+          );
+          if (!isCurrentRequest()) break;
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              const trailing = parseSseBuffer(buffer, true);
+              processSseEvents(trailing.events);
+            }
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const parsed = parseSseBuffer(buffer);
           buffer = parsed.remaining;
-
-          for (const evt of parsed.events) {
-            let data: Record<string, unknown> = {};
-            try {
-              data = JSON.parse(evt.data) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-
-            if (evt.event === "status" && typeof data.label === "string") {
-              setStatusLabel(data.label);
-            } else if (evt.event === "tool" && typeof data.name === "string") {
-              const meta: AiExecutedToolMeta = {
-                name: data.name,
-                label:
-                  typeof data.label === "string"
-                    ? data.label
-                    : "Checked business data",
-                status: data.status === "error" ? "error" : "ok",
-              };
-              collectedTools.push(meta);
-              setStreamingTools([...collectedTools]);
-            } else if (
-              evt.event === "pending_action" &&
-              typeof data.id === "string" &&
-              typeof data.token === "string"
-            ) {
-              const action = data as unknown as AiPendingAction;
-              collectedActions.push(action);
-              setStreamingActions([...collectedActions]);
-            } else if (evt.event === "delta" && typeof data.text === "string") {
-              finalText += data.text;
-              pendingStreamTextRef.current = finalText;
-              setStatusLabel("");
-              scheduleStreamFlush();
-            } else if (evt.event === "error") {
-              throw new Error(
-                typeof data.message === "string"
-                  ? data.message
-                  : "BuzAid AI couldn't complete that request right now.",
-              );
-            } else if (evt.event === "done") {
-              receivedDone = true;
-              if (typeof data.content === "string" && data.content.trim()) {
-                finalText = data.content;
-                pendingStreamTextRef.current = finalText;
-              }
-            }
-          }
+          processSseEvents(parsed.events);
         }
+
+        if (!isCurrentRequest()) return;
 
         if (streamRafRef.current !== null) {
           window.cancelAnimationFrame(streamRafRef.current);
@@ -784,18 +972,47 @@ export default function BuzaidAiAssistant() {
         }
 
         const cleanedFinal = finalText.trim();
-        const interruptedNote =
-          !receivedDone && cleanedFinal
-            ? "\n\n*(Response stopped early due to a connection interruption. Please retry if you need the full answer.)*"
-            : "";
+
+        // Incomplete stream detection: never silently fabricate a fake "success" reply
+        if (!receivedDone && !cleanedFinal && collectedActions.length === 0) {
+          throw new ChatStreamError(
+            "The AI response ended before finishing. Please tap Retry to try again.",
+            "interrupted",
+            true,
+          );
+        }
+
+        if (!receivedDone && cleanedFinal) {
+          const partialAssistantMessage: AiChatMessage = {
+            id: createId(),
+            role: "assistant",
+            content: `${cleanedFinal}\n\n*(Response stopped early due to a connection interruption. Tap Retry to get the full answer.)*`,
+            createdAt: new Date().toISOString(),
+            toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+            pendingActions:
+              collectedActions.length > 0 ? collectedActions : undefined,
+            error: true,
+            errorKind: "interrupted",
+            retryPrompt: prompt,
+          };
+          setMessages((current) => [...current, partialAssistantMessage]);
+          return;
+        }
+
+        if (!cleanedFinal && collectedActions.length === 0) {
+          throw new ChatStreamError(
+            "I didn't receive a complete answer from the AI service. Please tap Retry to try again.",
+            "error",
+            true,
+          );
+        }
 
         const assistantMessage: AiChatMessage = {
           id: createId(),
           role: "assistant",
           content:
-            (cleanedFinal
-              ? `${cleanedFinal}${interruptedNote}`
-              : "I finished checking your business records. Please ask if you need anything else."),
+            cleanedFinal ||
+            "I have prepared a confirmation card below. Please review the details before confirming.",
           createdAt: new Date().toISOString(),
           toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
           pendingActions:
@@ -803,19 +1020,36 @@ export default function BuzaidAiAssistant() {
         };
         setMessages((current) => [...current, assistantMessage]);
       } catch (error) {
-        if ((error as { name?: string })?.name === "AbortError") {
-          return;
-        }
+        if (!isCurrentRequest()) return;
+
         if (streamRafRef.current !== null) {
           window.cancelAnimationFrame(streamRafRef.current);
           streamRafRef.current = null;
         }
-        const friendly = getFriendlyErrorMessage(
-          error,
-          "BuzAid AI couldn't complete that request right now. Please try again.",
-          "BuzaidAiChat",
-        );
-        lastFailedPromptRef.current = prompt;
+
+        const reason = abortReasonRef.current;
+        if (reason === "unmount" || reason === "new_chat" || reason === "superseded") {
+          return;
+        }
+
+        const isTimeoutAbort = reason === "timeout" || reason === "idle_timeout";
+        const errorKind: "error" | "timeout" | "interrupted" = isTimeoutAbort
+          ? "timeout"
+          : error instanceof ChatStreamError
+            ? error.errorKind
+            : (error as { name?: string })?.name === "AbortError"
+              ? "timeout"
+              : "error";
+
+        const friendly = isTimeoutAbort
+          ? reason === "idle_timeout"
+            ? "The AI response paused for too long before finishing. Please tap Retry to try again."
+            : "BuzAid AI took too long to respond right now. Please tap Retry to try again."
+          : getFriendlyErrorMessage(
+              error,
+              "BuzAid AI couldn't complete that request right now. Please try again.",
+              "BuzaidAiChat",
+            );
 
         const partialText = finalText.trim();
         if (partialText) {
@@ -824,11 +1058,14 @@ export default function BuzaidAiAssistant() {
             {
               id: createId(),
               role: "assistant",
-              content: `${partialText}\n\n*(Connection interrupted before completion.)*`,
+              content: `${partialText}\n\n*(${friendly})*`,
               createdAt: new Date().toISOString(),
               toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
               pendingActions:
                 collectedActions.length > 0 ? collectedActions : undefined,
+              error: true,
+              errorKind: isTimeoutAbort ? "timeout" : "interrupted",
+              retryPrompt: prompt,
             },
           ]);
         } else {
@@ -839,23 +1076,35 @@ export default function BuzaidAiAssistant() {
               role: "assistant",
               content: friendly,
               createdAt: new Date().toISOString(),
+              toolsUsed: collectedTools.length > 0 ? collectedTools : undefined,
+              pendingActions:
+                collectedActions.length > 0 ? collectedActions : undefined,
               error: true,
+              errorKind,
+              retryPrompt: prompt,
             },
           ]);
         }
       } finally {
-        if (streamRafRef.current !== null) {
-          window.cancelAnimationFrame(streamRafRef.current);
-          streamRafRef.current = null;
+        window.clearTimeout(totalTimeoutTimer);
+        if (reader) {
+          void reader.cancel().catch(() => {});
         }
-        pendingStreamTextRef.current = "";
-        abortRef.current = null;
-        inFlightRef.current = false;
-        setIsSending(false);
-        setStatusLabel("");
-        setStreamingContent("");
-        setStreamingTools([]);
-        setStreamingActions([]);
+        // Only the active request may clean up shared UI loading state
+        if (isCurrentRequest()) {
+          if (streamRafRef.current !== null) {
+            window.cancelAnimationFrame(streamRafRef.current);
+            streamRafRef.current = null;
+          }
+          pendingStreamTextRef.current = "";
+          abortRef.current = null;
+          abortReasonRef.current = null;
+          setIsSending(false);
+          setStatusLabel("");
+          setStreamingContent("");
+          setStreamingTools([]);
+          setStreamingActions([]);
+        }
       }
     },
     [
@@ -897,13 +1146,17 @@ export default function BuzaidAiAssistant() {
 
   const handleConfirmAction = useCallback(
     async (messageId: string, action: AiPendingAction) => {
-      if (confirmingActionId || !action.token) return;
+      if (confirmInFlightRef.current || confirmingActionId || !action.token) return;
+      confirmInFlightRef.current = true;
       setConfirmingActionId(action.id);
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), CONFIRM_REQUEST_TIMEOUT_MS);
       try {
         const response = await fetch("/api/ai/confirm-action", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: action.token }),
+          signal: controller.signal,
         });
         const data = (await response.json().catch(() => null)) as {
           ok?: boolean;
@@ -927,17 +1180,24 @@ export default function BuzaidAiAssistant() {
           token: "",
         });
       } catch (error) {
+        const isTimeout = (error as { name?: string })?.name === "AbortError";
         updateActionState(messageId, action.id, {
           status: "failed",
-          resultMessage: getFriendlyErrorMessage(
-            error,
-            "We couldn't save that change right now. Please try again.",
-            "BuzaidAiConfirm",
-          ),
+          resultMessage: isTimeout
+            ? "Saving took too long. Please check your records before retrying."
+            : getFriendlyErrorMessage(
+                error,
+                "We couldn't save that change right now. Please try again.",
+                "BuzaidAiConfirm",
+              ),
           token: "",
         });
       } finally {
-        setConfirmingActionId(null);
+        window.clearTimeout(timer);
+        confirmInFlightRef.current = false;
+        if (isMountedRef.current) {
+          setConfirmingActionId(null);
+        }
       }
     },
     [confirmingActionId, updateActionState],
@@ -964,15 +1224,21 @@ export default function BuzaidAiAssistant() {
     [router],
   );
 
-  const handleRetryLastFailed = useCallback(() => {
-    const failedPrompt = lastFailedPromptRef.current;
-    if (!failedPrompt || inFlightRef.current) return;
-    setMessages((current) => {
-      const last = current[current.length - 1];
-      return last?.error ? current.slice(0, -1) : current;
-    });
-    void sendMessage(failedPrompt);
-  }, [sendMessage]);
+  const handleRetryMessage = useCallback(
+    (errorMessage: AiChatMessage) => {
+      const idx = messagesRef.current.findIndex((m) => m.id === errorMessage.id);
+      const inferredPrompt =
+        errorMessage.retryPrompt ||
+        (idx > 0 && messagesRef.current[idx - 1]?.role === "user"
+          ? messagesRef.current[idx - 1].content
+          : "");
+      if (!inferredPrompt) return;
+      void sendMessage(inferredPrompt, {
+        retryErrorMessageId: errorMessage.id,
+      });
+    },
+    [sendMessage],
+  );
 
   if (project.status === "idle" || project.status === "loading") {
     return (
@@ -1190,7 +1456,7 @@ export default function BuzaidAiAssistant() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-5">
-              {messages.map((msg, index) => (
+              {messages.map((msg) => (
                 <ChatMessageRow
                   key={msg.id}
                   msg={msg}
@@ -1200,12 +1466,8 @@ export default function BuzaidAiAssistant() {
                   onConfirmAction={handleConfirmAction}
                   onCancelAction={handleCancelAction}
                   onEditReplyInInbox={handleEditReplyInInbox}
-                  onRetry={handleRetryLastFailed}
-                  canRetry={Boolean(
-                    msg.error &&
-                      index === messages.length - 1 &&
-                      !isSending,
-                  )}
+                  onRetry={() => handleRetryMessage(msg)}
+                  canRetry={Boolean(msg.error)}
                 />
               ))}
 
@@ -1295,13 +1557,13 @@ export default function BuzaidAiAssistant() {
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={handleKeyDown}
-                  disabled={isSending || !settings.enabled}
+                  disabled={!settings.enabled}
                   maxLength={2000}
                   placeholder={
                     !settings.enabled
                       ? "BuzAid ai is paused — enable it in Settings"
                       : isSending
-                        ? "BuzAid ai is working on your request…"
+                        ? "Still thinking… or type a new message to replace it"
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
@@ -1311,18 +1573,17 @@ export default function BuzaidAiAssistant() {
                   type="submit"
                   disabled={
                     !input.trim() ||
-                    isSending ||
                     !settings.enabled ||
                     aiUnconfigured
                   }
                   aria-label="Send message"
                   className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                    isSending
+                    isSending && !input.trim()
                       ? "buzaid-ai-send-glow cursor-wait"
                       : "bg-blue-600 shadow-md shadow-blue-600/20 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   }`}
                 >
-                  {isSending ? (
+                  {isSending && !input.trim() ? (
                     <Loader2 size={18} className="animate-spin" aria-hidden="true" />
                   ) : (
                     <Send size={18} aria-hidden="true" />

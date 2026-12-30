@@ -7,6 +7,8 @@ import {
   classifyGerminiError,
   getGerminiManager,
   GerminiPoolError,
+  type GerminiAttemptEvent,
+  type GerminiErrorCategory,
   type GerminiFeature,
   type GerminiFailoverMeta,
 } from "@/lib/ai/germini-manager";
@@ -36,11 +38,14 @@ export function getGeminiClient(): GoogleGenAI {
 export async function runWithGerminiFailover<T>(options: {
   feature: GerminiFeature;
   timeoutMs?: number;
+  deadlineAtMs?: number;
   maxAttempts?: number;
+  signal?: AbortSignal;
   canFailover?: () => boolean;
+  onAttemptEvent?: (event: GerminiAttemptEvent) => void;
   operation: (
     client: GoogleGenAI,
-    context: { keyId: string; attempt: number },
+    context: { keyId: string; attempt: number; signal: AbortSignal },
   ) => Promise<T>;
 }): Promise<{ value: T; meta: GerminiFailoverMeta }> {
   return getGerminiManager().runWithFailover(options);
@@ -62,12 +67,28 @@ export function normalizePriority(value: unknown): MessagePriority {
 export function mapGeminiError(error: unknown): {
   status: number;
   message: string;
+  category: GerminiErrorCategory;
+  retryable: boolean;
 } {
   if (error instanceof GerminiPoolError) {
-    return { status: error.httpStatus, message: error.userMessage };
+    return {
+      status: error.httpStatus,
+      message: error.userMessage,
+      category: error.category,
+      retryable:
+        error.category !== "invalid_request" &&
+        error.category !== "not_configured",
+    };
   }
   const classified = classifyGerminiError(error);
-  return { status: classified.httpStatus, message: classified.userMessage };
+  return {
+    status: classified.httpStatus,
+    message: classified.userMessage,
+    category: classified.category,
+    retryable:
+      classified.category !== "invalid_request" &&
+      classified.category !== "not_configured",
+  };
 }
 
 export function previewMessageText(
@@ -207,6 +228,8 @@ export function getDefaultGeminiModel(): string {
 export function getFriendlyGeminiError(error: unknown): {
   status: number;
   message: string;
+  category: GerminiErrorCategory;
+  retryable: boolean;
 } {
   return mapGeminiError(error);
 }

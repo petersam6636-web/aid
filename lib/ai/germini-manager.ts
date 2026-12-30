@@ -59,6 +59,15 @@ export type GerminiFailoverMeta = {
   latencyMs: number;
 };
 
+export type GerminiAttemptEvent = {
+  keyId: GerminiKeyId;
+  attempt: number;
+  outcome: "start" | "success" | "failure" | "failover" | "timeout" | "aborted";
+  category?: GerminiErrorCategory;
+  latencyMs?: number;
+  cooldownMs?: number;
+};
+
 export type GerminiKeyHealthSnapshot = {
   id: GerminiKeyId;
   configured: boolean;
@@ -382,20 +391,62 @@ export function classifyGerminiError(
   };
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T> {
-  if (!timeoutMs || timeoutMs <= 0) return promise;
+function createAbortError(message: string): Error {
+  const err = new Error(message);
+  err.name = "AbortError";
+  return err;
+}
+
+async function runWithAttemptControl<T>(options: {
+  timeoutMs?: number;
+  externalSignal?: AbortSignal;
+  operation: (signal: AbortSignal) => Promise<T>;
+}): Promise<T> {
+  const { timeoutMs, externalSignal, operation } = options;
+  if (externalSignal?.aborted) {
+    throw createAbortError("GERMINI_REQUEST_ABORTED");
+  }
+
+  const attemptController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    attemptController.abort(externalSignal?.reason ?? createAbortError("GERMINI_REQUEST_ABORTED"));
+  };
+
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  const abortPromise = new Promise<never>((_, reject) => {
+    const handleAbort = () => {
+      if (timedOut) {
+        reject(new Error(`GERMINI_TIMEOUT after ${timeoutMs}ms`));
+      } else {
+        reject(createAbortError("GERMINI_REQUEST_ABORTED"));
+      }
+    };
+    if (attemptController.signal.aborted) {
+      handleAbort();
+      return;
+    }
+    attemptController.signal.addEventListener("abort", handleAbort, { once: true });
+  });
+
+  if (timeoutMs && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`GERMINI_TIMEOUT after ${timeoutMs}ms`));
+    }, timeoutMs);
+  }
+
   try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`GERMINI_TIMEOUT after ${timeoutMs}ms`));
-        }, timeoutMs);
-      }),
-    ]);
+    const opPromise = Promise.resolve().then(() => operation(attemptController.signal));
+    // Prevent unhandled rejection if the losing promise rejects after timeout/abort wins the race
+    opPromise.catch(() => {});
+    return await Promise.race([opPromise, abortPromise]);
   } finally {
     if (timer) clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -652,11 +703,14 @@ export class GerminiKeyManager {
   public async runWithFailover<T>(options: {
     feature: GerminiFeature;
     timeoutMs?: number;
+    deadlineAtMs?: number;
     maxAttempts?: number;
+    signal?: AbortSignal;
     canFailover?: () => boolean;
+    onAttemptEvent?: (event: GerminiAttemptEvent) => void;
     operation: (
       client: GoogleGenAI,
-      context: { keyId: GerminiKeyId; attempt: number },
+      context: { keyId: GerminiKeyId; attempt: number; signal: AbortSignal },
     ) => Promise<T>;
   }): Promise<{ value: T; meta: GerminiFailoverMeta }> {
     this.syncKeysFromEnv();
@@ -674,6 +728,20 @@ export class GerminiKeyManager {
       );
     }
 
+    if (options.signal?.aborted) {
+      this.metrics.failedRequests += 1;
+      throw new GerminiPoolError(
+        {
+          category: "timeout",
+          shouldRotateKey: false,
+          cooldownMs: 0,
+          httpStatus: 499,
+          userMessage: "This request was cancelled before completing. Please try again.",
+        },
+        0,
+      );
+    }
+
     const maxAttempts = Math.min(
       configuredCount,
       Math.max(1, options.maxAttempts ?? configuredCount),
@@ -684,6 +752,41 @@ export class GerminiKeyManager {
     const requestStartedAt = this.nowFn();
 
     while (attemptCount < maxAttempts) {
+      if (options.signal?.aborted) {
+        this.metrics.failedRequests += 1;
+        throw new GerminiPoolError(
+          {
+            category: "timeout",
+            shouldRotateKey: false,
+            cooldownMs: 0,
+            httpStatus: 499,
+            userMessage: "This request was cancelled before completing. Please try again.",
+          },
+          attemptCount,
+        );
+      }
+
+      const nowBeforeAttempt = this.nowFn();
+      let effectiveTimeoutMs = options.timeoutMs;
+      if (typeof options.deadlineAtMs === "number") {
+        const remainingMs = options.deadlineAtMs - nowBeforeAttempt;
+        if (remainingMs <= 500) {
+          lastClassified = lastClassified ?? {
+            category: "timeout",
+            shouldRotateKey: false,
+            cooldownMs: 0,
+            httpStatus: 504,
+            userMessage:
+              "BuzAid AI took too long to respond right now. Please try again in a moment.",
+          };
+          break;
+        }
+        effectiveTimeoutMs =
+          typeof effectiveTimeoutMs === "number" && effectiveTimeoutMs > 0
+            ? Math.min(effectiveTimeoutMs, remainingMs)
+            : remainingMs;
+      }
+
       const slotIndex = this.pickNextEligibleSlot(tried);
       if (slotIndex === -1) {
         break;
@@ -699,13 +802,24 @@ export class GerminiKeyManager {
 
       const callStart = this.nowFn();
       slot.inFlight += 1;
+      options.onAttemptEvent?.({
+        keyId: slot.id,
+        attempt: attemptNumber,
+        outcome: "start",
+      });
 
       try {
         const client = this.getOrCreateClient(slot);
-        const value = await withTimeout(
-          options.operation(client, { keyId: slot.id, attempt: attemptNumber }),
-          options.timeoutMs,
-        );
+        const value = await runWithAttemptControl({
+          timeoutMs: effectiveTimeoutMs,
+          externalSignal: options.signal,
+          operation: (attemptSignal) =>
+            options.operation(client, {
+              keyId: slot.id,
+              attempt: attemptNumber,
+              signal: attemptSignal,
+            }),
+        });
         const completedAt = this.nowFn();
         const latencyMs = Math.max(0, completedAt - callStart);
 
@@ -728,6 +842,12 @@ export class GerminiKeyManager {
         }
 
         this.recomputeReadinessPointers();
+        options.onAttemptEvent?.({
+          keyId: slot.id,
+          attempt: attemptNumber,
+          outcome: "success",
+          latencyMs,
+        });
         return {
           value,
           meta: {
@@ -739,6 +859,33 @@ export class GerminiKeyManager {
         };
       } catch (error) {
         const nowMs = this.nowFn();
+        const latencyMs = Math.max(0, nowMs - callStart);
+        const errObj = error as { name?: string; message?: string; __afterFirstToken?: boolean } | null;
+
+        // Caller/client cancelled this request — do NOT penalize the API key or rotate!
+        if (
+          options.signal?.aborted ||
+          errObj?.message === "GERMINI_REQUEST_ABORTED"
+        ) {
+          options.onAttemptEvent?.({
+            keyId: slot.id,
+            attempt: attemptNumber,
+            outcome: "aborted",
+            latencyMs,
+          });
+          this.metrics.failedRequests += 1;
+          throw new GerminiPoolError(
+            {
+              category: "timeout",
+              shouldRotateKey: false,
+              cooldownMs: 0,
+              httpStatus: 499,
+              userMessage: "This request was cancelled before completing. Please try again.",
+            },
+            attemptNumber,
+          );
+        }
+
         const classified = classifyGerminiError(error, nowMs);
         lastClassified = classified;
 
@@ -755,20 +902,47 @@ export class GerminiKeyManager {
           this.metrics.quotaAndRateLimitFailures += 1;
         }
 
-        const allowFailover = options.canFailover ? options.canFailover() : true;
-        if (allowFailover && classified.shouldRotateKey && classified.cooldownMs > 0) {
-          slot.cooldownUntil = nowMs + classified.cooldownMs;
-          // Immediately promote the pre-selected backup for subsequent concurrent requests
-          this.recomputeReadinessPointers();
-          continue;
-        }
+        const afterFirstToken = Boolean(errObj?.__afterFirstToken);
+        const allowFailover =
+          !afterFirstToken && (options.canFailover ? options.canFailover() : true);
+        const hasBudgetLeft =
+          typeof options.deadlineAtMs !== "number" ||
+          options.deadlineAtMs - nowMs > 2_000;
 
         if (classified.shouldRotateKey && classified.cooldownMs > 0) {
           slot.cooldownUntil = nowMs + classified.cooldownMs;
+          // Immediately promote the pre-selected backup for subsequent concurrent requests
           this.recomputeReadinessPointers();
         }
 
-        // Non-rotatable error or streaming already emitted tokens to the client
+        if (
+          allowFailover &&
+          hasBudgetLeft &&
+          classified.shouldRotateKey &&
+          classified.cooldownMs > 0 &&
+          attemptCount < maxAttempts &&
+          this.pickNextEligibleSlot(tried) !== -1
+        ) {
+          options.onAttemptEvent?.({
+            keyId: slot.id,
+            attempt: attemptNumber,
+            outcome: classified.category === "timeout" ? "timeout" : "failover",
+            category: classified.category,
+            latencyMs,
+            cooldownMs: classified.cooldownMs,
+          });
+          continue;
+        }
+
+        options.onAttemptEvent?.({
+          keyId: slot.id,
+          attempt: attemptNumber,
+          outcome: classified.category === "timeout" ? "timeout" : "failure",
+          category: classified.category,
+          latencyMs,
+        });
+
+        // Non-rotatable error, exhausted budget, or streaming already emitted tokens to the client
         this.metrics.failedRequests += 1;
         throw new GerminiPoolError(classified, attemptNumber);
       } finally {

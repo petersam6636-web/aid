@@ -151,10 +151,26 @@ async function getFirebaseServiceWorkerRegistration(): Promise<
 }
 
 async function registerAndWaitForServiceWorker(): Promise<ServiceWorkerRegistration> {
-  const registration = await navigator.serviceWorker.register(
-    "/firebase-messaging-sw.js",
-    { scope: "/" },
-  );
+  const params = new URLSearchParams();
+  const entries: Record<string, string | undefined> = {
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  };
+  for (const [key, value] of Object.entries(entries)) {
+    if (value?.trim()) params.set(key, value.trim());
+  }
+  const query = params.toString();
+  const swUrl = query
+    ? `/firebase-messaging-sw.js?${query}`
+    : "/firebase-messaging-sw.js";
+
+  const registration = await navigator.serviceWorker.register(swUrl, {
+    scope: "/",
+  });
 
   if (registration.active) {
     return registration;

@@ -919,7 +919,90 @@ async function fetchQueuesAndServices(
   };
 }
 
+const DEFAULT_TOOL_TIMEOUT_MS = 12_000;
+
 export async function executeBuzaidTool(
+  toolName: string,
+  rawArgs: unknown,
+  ctx: AuthorizedBusinessContext,
+  cache?: ToolRequestCache,
+  options?: {
+    customerMessageMonitoring?: boolean;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    requestId?: string;
+  },
+): Promise<ToolExecutionResult> {
+  const startedAt = Date.now();
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TOOL_TIMEOUT_MS;
+  const reqTag = options?.requestId ?? "n/a";
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+
+  const corePromise = executeBuzaidToolCore(
+    toolName,
+    rawArgs,
+    ctx,
+    cache,
+    options,
+  );
+  // Guard against unhandled rejections if timeout/abort wins the race
+  corePromise.catch(() => {});
+
+  const controlPromise = new Promise<ToolExecutionResult>((resolve) => {
+    if (options?.signal?.aborted) {
+      resolve({
+        status: "error",
+        output: { error: "Request was cancelled before checking business records." },
+      });
+      return;
+    }
+    onAbort = () => {
+      resolve({
+        status: "error",
+        output: { error: "Request was cancelled before checking business records." },
+      });
+    };
+    options?.signal?.addEventListener("abort", onAbort, { once: true });
+
+    timer = setTimeout(() => {
+      console.warn("[BuzaidAI] Tool timeout", {
+        requestId: reqTag,
+        tool: toolName,
+        timeoutMs,
+      });
+      resolve({
+        status: "error",
+        output: {
+          error:
+            "Checking those business records took too long right now. Please try again in a moment.",
+          timedOut: true,
+        },
+      });
+    }, timeoutMs);
+  });
+
+  try {
+    const result = await Promise.race([corePromise, controlPromise]);
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    console.info("[BuzaidAI] Tool finished", {
+      requestId: reqTag,
+      tool: toolName,
+      status: result.status,
+      durationMs,
+    });
+    return result;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) options?.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function executeBuzaidToolCore(
   toolName: string,
   rawArgs: unknown,
   ctx: AuthorizedBusinessContext,
@@ -1998,7 +2081,18 @@ export async function executeBuzaidTool(
         };
     }
   } catch (error) {
-    console.error(`[BuzaidAI] Tool "${toolName}" execution failed:`, error);
+    const errRecord =
+      error && typeof error === "object"
+        ? (error as { code?: unknown; name?: unknown })
+        : {};
+    console.error("[BuzaidAI] Tool execution failed", {
+      tool: toolName,
+      errorName: typeof errRecord.name === "string" ? errRecord.name : "Error",
+      errorCode:
+        typeof errRecord.code === "string" || typeof errRecord.code === "number"
+          ? String(errRecord.code)
+          : undefined,
+    });
     return {
       status: "error",
       output: {

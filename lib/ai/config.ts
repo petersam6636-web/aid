@@ -123,6 +123,8 @@ export type AiChatMessage = {
   toolsUsed?: AiExecutedToolMeta[];
   pendingActions?: AiPendingAction[];
   error?: boolean;
+  errorKind?: "error" | "timeout" | "interrupted";
+  retryPrompt?: string;
 };
 
 export type AiStatusResponse = {
