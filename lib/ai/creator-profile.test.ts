@@ -26,6 +26,7 @@ test("creator identity detector matches all 7 verification questions and varied 
     "Who is responsible for BuzAid?",
     "Tell me about the person behind BuzAid.",
     "What is Easeway?",
+    "What is HouseHub?",
   ];
 
   for (const question of questions) {
@@ -70,6 +71,8 @@ test("buildCreatorKnowledgePromptBlock contains all confirmed facts and zero tec
   assert.ok(block.includes("Yamoransa, Ghana"));
   assert.ok(block.includes("BuzAid"));
   assert.ok(block.includes("Easeway"));
+  assert.ok(block.includes("HouseHub"));
+  assert.ok(block.includes("many more projects"));
   assert.ok(block.includes("report cards"));
   assert.ok(block.includes("NEVER disclose"));
 

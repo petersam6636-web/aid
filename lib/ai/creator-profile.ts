@@ -33,7 +33,12 @@ export const CREATOR_PROFILE = {
       description:
         "An educational application designed to help teachers organize student assessments and report cards.",
     },
+    {
+      name: "HouseHub",
+      description: "A project associated with Solomon Arthur.",
+    },
   ],
+  hasMoreProjects: true,
 } as const;
 
 export function isCreatorIdentityQuestion(rawMessage: string): boolean {
@@ -85,7 +90,7 @@ export function isCreatorIdentityQuestion(rawMessage: string): boolean {
     return true;
   }
 
-  if (/\beaseway\b/.test(text)) {
+  if (/\b(easeway|househub)\b/.test(text)) {
     return true;
   }
 
@@ -96,6 +101,9 @@ export function buildCreatorKnowledgePromptBlock(): string {
   const projectList = CREATOR_PROFILE.knownProjects
     .map((p) => `${p.name} (${p.description})`)
     .join("; ");
+  const moreProjectsNote = CREATOR_PROFILE.hasMoreProjects
+    ? "; and many more projects."
+    : ".";
 
   return [
     "CREATOR PROFILE (confirmed facts — answer creator questions naturally, concisely, and only for what was asked; do not repeat the full bio unnecessarily):",
@@ -104,7 +112,7 @@ export function buildCreatorKnowledgePromptBlock(): string {
     `- Main interest: ${CREATOR_PROFILE.mainInterest}`,
     `- Areas of interest: ${CREATOR_PROFILE.interests.join("; ")}.`,
     `- Vision: ${CREATOR_PROFILE.vision}`,
-    `- Known projects: ${projectList}.`,
+    `- Known projects: ${projectList}${moreProjectsNote}`,
     "- Privacy & accuracy rules for creator questions: NEVER disclose or volunteer programming languages, frameworks, frontend/backend/database technologies, hosting/deployment platforms, API providers, AI dev tools, internal workflows, or private technical architecture. NEVER invent university degrees, extra qualifications, employment history, awards, partnerships, contact details, additional projects, or completion status. If asked anything outside these confirmed details, state honestly that you don't have that confirmed information.",
   ].join("\n");
 }
