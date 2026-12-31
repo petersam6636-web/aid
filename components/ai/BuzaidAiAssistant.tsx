@@ -381,7 +381,7 @@ export default function BuzaidAiAssistant() {
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const minHeight = 96;
+    const minHeight = 80;
     const maxHeight = 280;
     el.style.height = "auto";
     const nextHeight = Math.min(el.scrollHeight, maxHeight);
@@ -1057,7 +1057,7 @@ export default function BuzaidAiAssistant() {
               >
                 <textarea
                   ref={textareaRef}
-                  rows={3}
+                  rows={2}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={handleKeyDown}
@@ -1071,7 +1071,7 @@ export default function BuzaidAiAssistant() {
                         : "Ask about sales, debts, queues, services, or record a sale…"
                   }
                   aria-label="Message BuzAid ai"
-                  className="chat-scrollbar max-h-[280px] min-h-[96px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 pr-1 text-sm leading-5 text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
+                  className="chat-scrollbar max-h-[280px] min-h-[80px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 pr-1 text-sm leading-5 text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70 dark:text-white dark:placeholder:text-slate-500"
                 />
                 <button
                   type="submit"
