@@ -1589,18 +1589,20 @@ export default function BuzaidAiAssistant() {
   if (project.status === "error" || !project.data) {
     return (
       <main className="flex min-h-dvh flex-col bg-slate-50 dark:bg-[#0B1220]">
-        <header className="flex shrink-0 items-center gap-2.5 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
-          <button
-            type="button"
-            onClick={handleBack}
-            aria-label="Go back"
-            className="shrink-0 rounded-full p-2 text-slate-600 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-[#253247]"
-          >
-            <ArrowLeft size={21} aria-hidden="true" />
-          </button>
-          <span className="text-sm font-bold text-slate-900 dark:text-white">
-            BuzAid ai
-          </span>
+        <header className="shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-6">
+          <div className="mx-auto flex w-full max-w-6xl items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleBack}
+              aria-label="Go back"
+              className="shrink-0 rounded-full p-2 text-slate-600 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-[#253247]"
+            >
+              <ArrowLeft size={21} aria-hidden="true" />
+            </button>
+            <span className="text-sm font-bold text-slate-900 dark:text-white">
+              BuzAid ai
+            </span>
+          </div>
         </header>
         <div className="flex flex-1 items-center justify-center p-4">
           <ErrorState
@@ -1623,10 +1625,11 @@ export default function BuzaidAiAssistant() {
   const aiUnconfigured = !statusLoading && status !== null && !status.configured;
 
   return (
-    <main className="flex h-dvh w-full flex-col bg-slate-50 dark:bg-[#0B1220] lg:items-center lg:justify-center lg:p-4">
-      <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white dark:bg-[#111C2E] lg:max-w-5xl lg:rounded-3xl lg:border lg:border-slate-200/80 lg:shadow-sm lg:dark:border-[#253247]">
+    <main className="flex h-dvh w-full flex-col bg-white dark:bg-[#111C2E]">
+      <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white dark:bg-[#111C2E]">
         {/* Top Bar */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-5">
+        <header className="shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#253247] dark:bg-[#080F1C] sm:px-6">
+          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -1676,56 +1679,63 @@ export default function BuzaidAiAssistant() {
               <span className="hidden sm:inline">Settings</span>
             </Link>
           </div>
+          </div>
         </header>
 
         {/* Status Alerts */}
         {!settings.enabled && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
+            className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-6"
           >
-            <span>BuzAid ai is currently paused in your AI settings.</span>
-            <Link
-              href="/user/ai/settings"
-              className="font-semibold underline underline-offset-2"
-            >
-              Re-enable in Settings
-            </Link>
+            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+              <span>BuzAid ai is currently paused in your AI settings.</span>
+              <Link
+                href="/user/ai/settings"
+                className="font-semibold underline underline-offset-2"
+              >
+                Re-enable in Settings
+              </Link>
+            </div>
           </div>
         )}
 
         {aiUnconfigured && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:px-6"
+            className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:px-6"
           >
-            <span>
-              BuzAid AI is temporarily unavailable right now. Please check back in a moment.
-            </span>
-            <button
-              type="button"
-              onClick={() => void checkAiStatus()}
-              className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              Recheck
-            </button>
+            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+              <span>
+                BuzAid AI is temporarily unavailable right now. Please check back in a moment.
+              </span>
+              <button
+                type="button"
+                onClick={() => void checkAiStatus()}
+                className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Recheck
+              </button>
+            </div>
           </div>
         )}
 
         {statusError && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200 sm:px-6"
+            className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200 sm:px-6"
           >
-            <span>{statusError}</span>
-            <button
-              type="button"
-              onClick={() => void checkAiStatus()}
-              className="shrink-0 font-semibold underline"
-            >
-              Retry
-            </button>
+            <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2">
+              <span>{statusError}</span>
+              <button
+                type="button"
+                onClick={() => void checkAiStatus()}
+                className="shrink-0 font-semibold underline"
+              >
+                Retry
+              </button>
+            </div>
           </div>
         )}
 
@@ -1736,7 +1746,7 @@ export default function BuzaidAiAssistant() {
           className="chat-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
         >
           {messages.length === 0 && !isSending ? (
-            <div className="mx-auto flex max-w-2xl flex-col items-center py-6 text-center sm:py-10">
+            <div className="mx-auto flex w-full max-w-4xl flex-col items-center py-6 text-center sm:py-10">
               <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl shadow-md shadow-blue-600/20 ring-1 ring-blue-500/25 dark:ring-blue-400/25">
                 <BuzaidAiLogo size={56} priority className="h-14 w-14" />
               </div>
@@ -1775,7 +1785,7 @@ export default function BuzaidAiAssistant() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl space-y-5">
+            <div className="mx-auto w-full max-w-6xl space-y-5">
               {messages.map((msg) => (
                 <ChatMessageRow
                   key={msg.id}
@@ -1859,8 +1869,8 @@ export default function BuzaidAiAssistant() {
         </div>
 
         {/* Composer — AI Studio inspired prompt bar */}
-        <footer className="shrink-0 bg-gradient-to-t from-white via-white to-white/95 px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-2 dark:from-[#111C2E] dark:via-[#111C2E] dark:to-[#111C2E]/95 sm:px-5 lg:pb-4">
-          <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
+        <footer className="shrink-0 bg-gradient-to-t from-white via-white to-white/95 px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-2 dark:from-[#111C2E] dark:via-[#111C2E] dark:to-[#111C2E]/95 sm:px-6 lg:pb-5">
+          <form onSubmit={handleSubmit} className="mx-auto w-full max-w-4xl">
             <div
               className={
                 isSending

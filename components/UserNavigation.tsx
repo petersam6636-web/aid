@@ -7,6 +7,7 @@ import {
   ListChecks,
   MessageCircle,
   Settings,
+  Sparkles,
   TrendingUp,
   Wrench,
 } from "lucide-react";
@@ -18,6 +19,11 @@ const navigationItems = [
   { name: "Services", href: "/user/service", icon: Wrench },
   { name: "Inbox", href: "/user/inbox", icon: MessageCircle },
   { name: "Settings", href: "/user/settings", icon: Settings },
+];
+
+const desktopNavigationItems = [
+  ...navigationItems,
+  { name: "BuzAid ai", href: "/user/ai", icon: Sparkles },
 ];
 
 function isRouteOrChild(pathname: string, route: string) {
@@ -41,6 +47,12 @@ export default function UserNavigation() {
   const activeIndex = Math.max(
     0,
     navigationItems.findIndex((item) =>
+      isRouteOrChild(activePathname, item.href)
+    )
+  );
+  const desktopActiveIndex = Math.max(
+    0,
+    desktopNavigationItems.findIndex((item) =>
       isRouteOrChild(activePathname, item.href)
     )
   );
@@ -112,11 +124,11 @@ export default function UserNavigation() {
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 h-12 rounded-xl bg-blue-700 shadow-lg shadow-blue-950/25 transition-transform duration-[30ms] ease-out motion-reduce:transition-none"
-            style={{ transform: `translateY(${activeIndex * 48}px)` }}
+            style={{ transform: `translateY(${desktopActiveIndex * 48}px)` }}
           />
-          {navigationItems.map((item, index) => {
+          {desktopNavigationItems.map((item, index) => {
             const Icon = item.icon;
-            const isActive = index === activeIndex;
+            const isActive = index === desktopActiveIndex;
 
             return (
               <Link
