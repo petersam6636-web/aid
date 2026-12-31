@@ -1038,20 +1038,20 @@ export default function BuzaidAiAssistant() {
         </div>
 
         {/* Composer */}
-        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5 lg:pb-3">
+        <footer className="shrink-0 border-t border-slate-100 bg-white px-3 pb-[calc(14px+env(safe-area-inset-bottom))] pt-3.5 dark:border-[#253247] dark:bg-[#111C2E] sm:px-5 lg:pb-3.5">
           <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
             <div
               className={
                 isSending
                   ? "buzaid-ai-input-glow transition-all duration-300"
-                  : "rounded-[1.125rem] p-[2px] transition-all duration-300"
+                  : "rounded-[26px] p-[2px] transition-all duration-300"
               }
             >
               <div
-                className={`flex items-end gap-2 rounded-[1rem] p-1.5 pl-3.5 transition ${
+                className={`flex items-end gap-2 rounded-[24px] py-1.5 pl-4 pr-1.5 transition ${
                   isSending
                     ? "bg-white dark:bg-[#0B1220]"
-                    : "border border-slate-200 bg-slate-50/80 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]"
+                    : "border border-slate-200 bg-slate-50/80 shadow-sm focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-[#253247] dark:bg-[#0B1220] dark:focus-within:border-blue-500 dark:focus-within:bg-[#0B1220]"
                 }`}
               >
                 <textarea
@@ -1081,7 +1081,7 @@ export default function BuzaidAiAssistant() {
                     aiUnconfigured
                   }
                   aria-label="Send message"
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     isSending
                       ? "buzaid-ai-send-glow cursor-wait"
                       : "bg-blue-600 shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1095,9 +1095,6 @@ export default function BuzaidAiAssistant() {
                 </button>
               </div>
             </div>
-            <p className="mt-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
-              Answers use your live BuzAid business records. Changes always require your confirmation before saving.
-            </p>
           </form>
         </footer>
       </div>
