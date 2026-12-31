@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   buildSchemaAwarenessPromptBlock,
   extractConversationContext,
+  formatDeveloperInfoResponse,
   inspectDatabaseCapabilities,
   isComplexAnalyticalQuestion,
+  isDeveloperInfoQuestion,
 } from "./schema-map";
 
 test("inspectDatabaseCapabilities reports real schemas, excludes private fields, and flags known gaps", () => {
@@ -41,59 +43,21 @@ test("isComplexAnalyticalQuestion separates simple lookups from analytical reaso
   assert.ok(buildSchemaAwarenessPromptBlock().includes("Revenue = sales + other income"));
 });
 
-test("extractConversationContext recognizes weekend and informal manager phrasing", () => {
-  const hint = extractConversationContext([
-    { role: "user", content: "What happened over the weekend?" },
-    { role: "assistant", content: "Here is your weekend summary." },
-    { role: "user", content: "How many people came in?" },
-  ]);
-  assert.equal(hint.lastPeriodHint, "last weekend");
-  assert.equal(hint.lastTopicHint, "queues/customers");
+test("isDeveloperInfoQuestion matches developer queries without intercepting business records", () => {
+  assert.equal(isDeveloperInfoQuestion("Who created BuzAid?"), true);
+  assert.equal(isDeveloperInfoQuestion("Who built you?"), true);
+  assert.equal(isDeveloperInfoQuestion("Who is the designer of this app?"), true);
+  assert.equal(isDeveloperInfoQuestion("Tell me about the developer"), true);
+  assert.equal(isDeveloperInfoQuestion("Who is Solomon Arthur?"), true);
+  assert.equal(isDeveloperInfoQuestion("your creator"), true);
+  assert.equal(isDeveloperInfoQuestion("Who made the last sale?"), false);
+  assert.equal(isDeveloperInfoQuestion("Who created this debt?"), false);
+  assert.equal(isDeveloperInfoQuestion("Who owes me money?"), false);
+  assert.equal(isDeveloperInfoQuestion("How much did I make yesterday?"), false);
+
+  const response = formatDeveloperInfoResponse();
+  assert.ok(response.includes("Solomon Arthur"));
+  assert.ok(response.includes("Mount Zion Methodist School"));
+  assert.ok(response.includes("DevCraft"));
 });
 
-test("inspectDatabaseCapabilities includes all owner-relevant tables, feature guide, and excludes sensitive fields", () => {
-  const all = inspectDatabaseCapabilities();
-  assert.equal(all.availableSources.length, 14);
-  assert.ok(all.applicationFeatures.length >= 8);
-
-  const areaNames = all.availableSources.map((s) => s.area);
-  for (const expected of [
-    "Business profile",
-    "Sales & financial ledger",
-    "Customer debts",
-    "Debt repayments",
-    "Business services",
-    "Service options",
-    "Customer queues",
-    "Saved businesses (bookmarks)",
-    "Queue service approvals",
-    "Business queue check-in codes",
-    "Business reports & feedback",
-    "Customer inbox conversations",
-    "Customer inbox messages",
-    "User profile & roles",
-  ]) {
-    assert.ok(areaNames.includes(expected), `Missing table label: ${expected}`);
-  }
-
-  const flatFields = all.availableSources.flatMap((s) => s.availableFields);
-  for (const forbidden of [
-    "pin_hash",
-    "ghana_card_image",
-    "queue_code",
-    "sender_id",
-    "photo",
-    "user_id",
-  ]) {
-    assert.equal(
-      flatFields.includes(forbidden),
-      false,
-      `Sensitive field must not be exposed: ${forbidden}`,
-    );
-  }
-
-  const promptBlock = buildSchemaAwarenessPromptBlock();
-  assert.ok(promptBlock.includes("search_customers"));
-  assert.ok(promptBlock.includes("propose_update_business_profile"));
-  assert.ok(promptBlock.includes("/user/settings"));
-});

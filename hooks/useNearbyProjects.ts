@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import {
+  isValidCoordinates,
+  resolveDistanceMeters,
+  sortByDistance,
+} from "@/lib/geo";
 import type {
   Json,
   NearbyProject,
@@ -167,20 +172,23 @@ function getErrorMessage(error: unknown): string {
   return "Businesses could not be loaded. Please try again.";
 }
 
-function validCoordinates(
-  latitude: number | null,
-  longitude: number | null,
-): boolean {
-  return (
-    latitude !== null &&
-    longitude !== null &&
-    Number.isFinite(latitude) &&
-    Number.isFinite(longitude) &&
-    latitude >= -90 &&
-    latitude <= 90 &&
-    longitude >= -180 &&
-    longitude <= 180
+function applyProjectDistance(
+  project: NearbyProject,
+  userLatitude: number | null,
+  userLongitude: number | null,
+): NearbyProject {
+  const distanceMeters = resolveDistanceMeters(
+    userLatitude,
+    userLongitude,
+    project.latitude,
+    project.longitude,
+    project.distance_meters,
   );
+  return {
+    ...project,
+    distance_meters: distanceMeters,
+    distance_km: distanceMeters !== null ? distanceMeters / 1000 : null,
+  };
 }
 
 export function useNearbyProjects({
@@ -206,7 +214,7 @@ export function useNearbyProjects({
   const loadingMoreRef = useRef(false);
 
   const coordinatesProvided = latitude !== null || longitude !== null;
-  const coordinatesValid = validCoordinates(latitude, longitude);
+  const coordinatesValid = isValidCoordinates(latitude, longitude);
   const locationReady = enabled && coordinatesValid;
 
   const fetchFallbackPage = useCallback(
@@ -325,6 +333,14 @@ export function useNearbyProjects({
           { waiting: 0, served: 0 },
         );
 
+        const distanceMeters = resolveDistanceMeters(
+          locationReady ? latitude : null,
+          locationReady ? longitude : null,
+          project.latitude,
+          project.longitude,
+          null,
+        );
+
         return {
           id: project.id,
           user_id: project.user_id,
@@ -342,8 +358,8 @@ export function useNearbyProjects({
           suburb: project.suburb,
           created_at: project.created_at,
           updated_at: project.updated_at,
-          distance_meters: null,
-          distance_km: null,
+          distance_meters: distanceMeters,
+          distance_km: distanceMeters !== null ? distanceMeters / 1000 : null,
           people_in_queue: stats.waiting,
           people_served: stats.served,
           people_saved: 0,
@@ -357,7 +373,7 @@ export function useNearbyProjects({
         queueWarning,
       };
     },
-    [supabase],
+    [latitude, locationReady, longitude, supabase],
   );
 
   const requestPage = useCallback(
@@ -397,18 +413,28 @@ export function useNearbyProjects({
         ]);
         nearbyPageError = nearbyPage.error;
 
-        const projectsById = new Map(
-          nearbyPage.projects.map((project) => [project.id, project]),
-        );
+        const projectsById = new Map<string, NearbyProject>();
+        nearbyPage.projects.forEach((project) => {
+          projectsById.set(
+            project.id,
+            applyProjectDistance(project, latitude, longitude),
+          );
+        });
         directoryPage.projects.forEach((project) => {
           if (!projectsById.has(project.id)) {
-            projectsById.set(project.id, project);
+            projectsById.set(
+              project.id,
+              applyProjectDistance(project, latitude, longitude),
+            );
           }
         });
 
         page = {
           ...directoryPage,
-          projects: [...projectsById.values()],
+          projects: sortByDistance(
+            [...projectsById.values()],
+            (project) => project.distance_meters,
+          ),
         };
       } else {
         page = await fetchFallbackPage(offset);
@@ -495,10 +521,17 @@ export function useNearbyProjects({
             existingIds.add(project.id);
             return true;
           });
-          return [...previous, ...newProjects];
+          const merged = [...previous, ...newProjects];
+          return locationReady
+            ? sortByDistance(merged, (project) => project.distance_meters)
+            : merged;
         });
       } else {
-        setProjects(page.projects);
+        setProjects(
+          locationReady
+            ? sortByDistance(page.projects, (project) => project.distance_meters)
+            : page.projects,
+        );
       }
 
       const next = offset + page.count;

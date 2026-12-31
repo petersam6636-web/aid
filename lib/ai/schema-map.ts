@@ -527,3 +527,74 @@ export function isComplexAnalyticalQuestion(message: string): boolean {
     text,
   );
 }
+
+/**
+ * Matches genuine questions about who developed, built, created, or designed BuzAid / BuzAid ai.
+ * Intentionally avoids matching business-record questions like "who made the last sale?" or "who created this debt?".
+ */
+export function isDeveloperInfoQuestion(message: string): boolean {
+  const text = message.trim().toLowerCase();
+  if (!text || text.length > 220) return false;
+
+  // Guard against business-record questions
+  if (
+    /\b(debt|sale|sales|ledger|expense|payment|invoice|order|queue|ticket|service|customer|client|owe|owing|paid|balance)\b/.test(
+      text,
+    )
+  ) {
+    return false;
+  }
+
+  // Direct references to the developer or DevCraft
+  if (/\b(solomon\s+arthur|devcraft|about\s+(the\s+)?developer|developer\s+(info|details|profile))\b/.test(text)) {
+    return true;
+  }
+
+  // Asking about creator / designer / developer / builder of BuzAid or the AI
+  if (
+    /\b(who|whose|tell me about|info about|details about|show)\b.*\b(develop(?:er|ed)?|creat(?:or|ed|e)|design(?:er|ed)?|build|built|builder|author|programmer|coder|founder|owner|behind|made|make)\b/.test(
+      text,
+    ) &&
+    /\b(you|u|ur|your|this|app|platform|system|website|buzaid|ai|assistant|bot|it|software)\b/.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+
+  // Short noun phrases like "your creator", "buzaid developer", "ai designer"
+  if (
+    /^(your|ur|the|buzaid(\s+ai)?|app|this\s+app)\s+(developer|creator|designer|builder|author|founder|maker)\??$/.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Instant, verified developer profile sourced directly from AboutDeveloperModal.tsx.
+ * Contains no invented qualifications or extra claims.
+ */
+export function formatDeveloperInfoResponse(): string {
+  return [
+    "### About the Developer",
+    "",
+    "| Detail | Information |",
+    "| :--- | :--- |",
+    "| **Developer** | **Solomon Arthur** |",
+    "| **Role** | Software Developer |",
+    "| **Studio** | DevCraft |",
+    "| **School** | Mount Zion Methodist School |",
+    "",
+    "**Other apps by DevCraft**",
+    "- **HouseHubb** — househubb.vercel.app",
+    "- **EaseWay** — easeway-chi.vercel.app",
+    "- **ServeNext** — servenext-site.vercel.app",
+    "",
+    "You can also view this anytime under **Settings → About**.",
+  ].join("\n");
+}
+

@@ -17,6 +17,12 @@ import {
   X,
 } from "lucide-react";
 import { useNearbyProjects } from "@/hooks/useNearbyProjects";
+import {
+  formatDistance,
+  isValidCoordinates,
+  resolveDistanceMeters,
+  sortByDistance,
+} from "@/lib/geo";
 import { useApp } from "@/lib/useApp";
 import type { Database, NearbyProject } from "@/types";
 
@@ -53,12 +59,6 @@ type NearbyProjectsProps = {
 
 const LOCATION_PREFERENCE_KEY = "buzaid-location-preference";
 
-function formatDistance(distanceMeters: number): string {
-  return distanceMeters < 1000
-    ? `${Math.round(distanceMeters)} m away`
-    : `${(distanceMeters / 1000).toFixed(1)} km away`;
-}
-
 function getLogoUrl(
   supabase: SupabaseClient<Database>,
   logoPath: string,
@@ -70,6 +70,7 @@ function getLogoUrl(
 function toProjectListing(
   project: NearbyProject,
   supabase: SupabaseClient<Database>,
+  userCoordinates: Coordinates | null,
 ): ProjectListing {
   return {
     id: project.id,
@@ -82,7 +83,13 @@ function toProjectListing(
     location:
       [project.suburb, project.village, project.town, project.city]
         .find((place) => place?.trim())?.trim() || "Location not provided",
-    distanceMeters: project.distance_meters,
+    distanceMeters: resolveDistanceMeters(
+      userCoordinates?.latitude ?? null,
+      userCoordinates?.longitude ?? null,
+      project.latitude,
+      project.longitude,
+      project.distance_meters,
+    ),
     latitude: project.latitude,
     longitude: project.longitude,
     peopleInQueue: project.people_in_queue,
@@ -175,7 +182,9 @@ function ProjectCard({
             <Store size={30} aria-hidden="true" />
           </span>
         )}
-        {project.distanceMeters !== null && (
+        {project.distanceMeters !== null &&
+          Number.isFinite(project.distanceMeters) &&
+          project.distanceMeters >= 0 && (
           <span className="absolute bottom-2 left-2 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm dark:bg-slate-950/90 dark:text-slate-100">
             {formatDistance(project.distanceMeters)}
           </span>
@@ -358,29 +367,15 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
-  const router = useRouter();
   const { userId } = useApp();
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
+  const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
   const [showLocationDialog, setShowLocationDialog] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
-  const searchNavigatingRef = useRef(false);
-  const openSmartSearch = (typedQuery = "") => {
-    if (searchNavigatingRef.current) return;
-    searchNavigatingRef.current = true;
-    const params = new URLSearchParams();
-    const cleaned = typedQuery.trim();
-    if (cleaned) params.set("q", cleaned);
-    if (category && category !== "All categories") {
-      params.set("category", category);
-    }
-    router.push(params.toString() ? `/search?${params.toString()}` : "/search");
-    window.setTimeout(() => {
-      searchNavigatingRef.current = false;
-    }, 600);
-  };
+  const searchAreaRef = useRef<HTMLDivElement | null>(null);
   const {
     projects: nearbyProjectData,
     loading,
@@ -396,10 +391,27 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     longitude: coordinates?.longitude ?? null,
     userId,
   });
-  const projects = useMemo(
-    () => nearbyProjectData.map((project) => toProjectListing(project, supabase)),
-    [nearbyProjectData, supabase],
-  );
+  const projects = useMemo(() => {
+    const mapped = nearbyProjectData.map((project) =>
+      toProjectListing(project, supabase, coordinates),
+    );
+    if (
+      coordinates &&
+      isValidCoordinates(coordinates.latitude, coordinates.longitude)
+    ) {
+      return sortByDistance(mapped, (project) => project.distanceMeters);
+    }
+    return mapped;
+  }, [coordinates, nearbyProjectData, supabase]);
+
+  const scrollToSearchArea = useCallback(() => {
+    const target = searchAreaRef.current;
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    if (rect.top > 120 || rect.top < 56) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
 
   const requestLocation = useCallback(() => {
     setLocationError("");
@@ -453,8 +465,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   };
 
   const filteredProjects = useMemo(
-    () => projects.filter((project) => matchesFilters(project, "", category)),
-    [projects, category],
+    () => projects.filter((project) => matchesFilters(project, search, category)),
+    [projects, search, category],
   );
   const categories = useMemo(
     () => [
@@ -495,61 +507,53 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   return (
     <section
       id="nearby-projects"
-      className="mx-auto w-full max-w-6xl px-4 pb-32 pt-3 sm:px-6 sm:pt-4 lg:px-8"
+      className="mx-auto w-full max-w-6xl px-4 pb-32 pt-5 sm:px-6 sm:pt-8 lg:px-8"
     >
-      <div className="mx-auto max-w-2xl">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
-          <form
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const inputEl = event.currentTarget.elements.namedItem(
-                "home-search",
-              ) as HTMLInputElement | null;
-              openSmartSearch(inputEl?.value ?? "");
-            }}
-            className="group flex h-[52px] w-full min-w-0 shrink-0 items-center gap-2.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 shadow-sm transition hover:border-blue-300 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:shadow-none dark:hover:border-blue-500/50 dark:focus-within:border-[#2563EB] sm:flex-1"
-          >
+ 
+      <div
+        id="search-area"
+        ref={searchAreaRef}
+        className="mt-6 scroll-mt-20 sm:scroll-mt-24"
+      >
+        <div className="mx-auto flex max-w-xl flex-col gap-3 sm:flex-row">
+          <label className="relative block min-w-0 flex-1">
             <Search
               size={18}
               aria-hidden="true"
-              className="shrink-0 text-[#64748B] transition group-focus-within:text-[#2563EB] dark:text-[#94A3B8] dark:group-focus-within:text-blue-400"
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
             />
             <input
-              name="home-search"
               type="search"
-              inputMode="search"
-              enterKeyHint="search"
-              autoComplete="off"
-              onClick={(event) => openSmartSearch(event.currentTarget.value)}
-              onChange={(event) => openSmartSearch(event.target.value)}
-              placeholder="Search businesses or describe what you need..."
-              aria-label="Search businesses, services, or describe what you need"
-              className="h-full min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] outline-none placeholder:text-[#64748B] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
+              value={search}
+              onClick={scrollToSearchArea}
+              onFocus={scrollToSearchArea}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search businesses, services or locations"
+              aria-label="Search businesses, services or locations"
+              className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
             />
-          </form>
-
-          {categories.length > 1 && (
-            <label className="relative block h-[52px] w-full shrink-0 sm:w-44">
-              <span className="sr-only">Filter by business category</span>
-              <select
-                value={category}
-                onChange={(event) => setCategory(event.target.value)}
-                className="h-[52px] w-full appearance-none rounded-2xl border border-[#E2E8F0] bg-white px-4 pr-10 text-sm font-medium text-[#0F172A] shadow-sm outline-none transition hover:border-blue-300 focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/12 dark:border-[#253247] dark:bg-[#111C2E] dark:text-[#F8FAFC] dark:shadow-none dark:hover:border-blue-500/50"
-              >
-                {categories.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={17}
-                aria-hidden="true"
-                className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#64748B] dark:text-[#94A3B8]"
-              />
-            </label>
-          )}
+          </label>
+        {categories.length > 1 && (
+          <label className="relative block w-full sm:w-44 sm:shrink-0">
+            <span className="sr-only">Filter by business category</span>
+            <select
+              value={category}
+              onChange={(event) => setCategory(event.target.value)}
+              className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-11 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-200"
+            >
+              {categories.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={17}
+              aria-hidden="true"
+              className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+          </label>
+        )}
         </div>
       </div>
 
@@ -609,7 +613,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               : "Check back soon or try a different search."}
           </p>
         </div>
-      ) : category !== "All categories" ? (
+      ) : search || category !== "All categories" ? (
         <ProjectCarousel
           title="Search results"
           description={`${filteredProjects.length} loaded businesses match your filters`}
@@ -639,7 +643,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </>
       )}
 
-      {category !== "All categories" &&
+      {(search || category !== "All categories") &&
         filteredProjects.length === 0 &&
         !loading &&
         !loadError && (

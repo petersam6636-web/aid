@@ -1,10 +1,16 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { getFriendlyErrorMessage } from "@/lib/errors";
+import {
+  addressSignature,
+  hasAddressContent,
+  shouldClearStaleGpsCoords,
+  type GeoAddressInput,
+} from "@/lib/geo";
 import {
   deleteCloudinaryAssets,
   uploadToCloudinary,
@@ -42,6 +48,7 @@ import type {
 
 import {
   createInitialProjectData,
+  geocodeOpenStreetMapAddress,
   getBrowserLocation,
   getLocationError,
   getOpenStreetMapAddress,
@@ -97,6 +104,145 @@ export default function ProjectDetailsForm({
   const [locationMessage, setLocationMessage] =
     useState("");
 
+  // Track GPS-detected address vs. user-edited address so coordinates always
+  // match the country/city/town/village/suburb selected for the business.
+  const detectedAddressRef = useRef<GeoAddressInput | null>(null);
+  const geocodedSignatureRef = useRef<string | null>(null);
+  const manualDetailFieldsRef = useRef<Set<DetailsField>>(new Set());
+  const latestAddressRef = useRef<GeoAddressInput>({
+    country: "",
+    city: "",
+    town: "",
+    village: "",
+    suburb: "",
+  });
+  const geocodeAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      geocodeAbortRef.current?.abort();
+    };
+  }, []);
+
+  const getAddressForGeocoding = useCallback(
+    (address: GeoAddressInput): GeoAddressInput => {
+      const detected = detectedAddressRef.current;
+      if (!detected) return address;
+
+      const countryChanged =
+        Boolean(address.country?.trim()) &&
+        address.country?.trim().toLowerCase() !==
+          (detected.country ?? "").trim().toLowerCase();
+      const cityChanged =
+        Boolean(address.city?.trim()) &&
+        address.city?.trim().toLowerCase() !==
+          (detected.city ?? "").trim().toLowerCase();
+
+      if (!countryChanged && !cityChanged) {
+        return address;
+      }
+
+      // If the user changed city/country before reaching the details step,
+      // ignore stale GPS-filled suburb/village/town fields they didn't type.
+      return {
+        country: address.country,
+        city: address.city,
+        town: manualDetailFieldsRef.current.has("town") ? address.town : "",
+        village: manualDetailFieldsRef.current.has("village") ? address.village : "",
+        suburb: manualDetailFieldsRef.current.has("suburb") ? address.suburb : "",
+      };
+    },
+    [],
+  );
+
+  const resolveAddressCoordinates = useCallback(
+    async (rawAddress: GeoAddressInput) => {
+      const targetAddress = getAddressForGeocoding(rawAddress);
+      if (!hasAddressContent(targetAddress)) return null;
+
+      const signature = addressSignature(targetAddress);
+      if (geocodedSignatureRef.current === signature) {
+        return null;
+      }
+
+      geocodeAbortRef.current?.abort();
+      const controller = new AbortController();
+      geocodeAbortRef.current = controller;
+
+      try {
+        const coords = await geocodeOpenStreetMapAddress(
+          targetAddress,
+          controller.signal,
+        );
+        if (controller.signal.aborted || !isMountedRef.current) {
+          return null;
+        }
+        const latestSig = addressSignature(
+          getAddressForGeocoding(latestAddressRef.current),
+        );
+        if (latestSig !== signature) {
+          return null;
+        }
+
+        if (coords) {
+          geocodedSignatureRef.current = signature;
+          setFormData((previous) => ({
+            ...previous,
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          }));
+          return coords;
+        }
+      } catch (error) {
+        if (
+          error instanceof DOMException &&
+          error.name === "AbortError"
+        ) {
+          return null;
+        }
+        console.error("Background address geocoding failed:", error);
+      }
+      return null;
+    },
+    [getAddressForGeocoding],
+  );
+
+  useEffect(() => {
+    latestAddressRef.current = {
+      country: formData.country,
+      city: formData.city,
+      town: formData.town,
+      village: formData.village,
+      suburb: formData.suburb,
+    };
+
+    if (currentStep < 1 || currentStep > 2) return;
+
+    const targetAddress = getAddressForGeocoding(latestAddressRef.current);
+    if (!hasAddressContent(targetAddress)) return;
+
+    const signature = addressSignature(targetAddress);
+    if (geocodedSignatureRef.current === signature) return;
+
+    const timer = setTimeout(() => {
+      void resolveAddressCoordinates(latestAddressRef.current);
+    }, 850);
+
+    return () => clearTimeout(timer);
+  }, [
+    currentStep,
+    formData.city,
+    formData.country,
+    formData.suburb,
+    formData.town,
+    formData.village,
+    getAddressForGeocoding,
+    resolveAddressCoordinates,
+  ]);
+
   // =====================================
   // BASIC INFORMATION
   // =====================================
@@ -133,6 +279,7 @@ export default function ProjectDetailsForm({
     field: DetailsField,
     value: string
   ) => {
+    manualDetailFieldsRef.current.add(field);
     setFormData((previous) => ({
       ...previous,
       [field]: value,
@@ -223,6 +370,17 @@ export default function ProjectDetailsForm({
         const hasAddress = allAddressValues.some(
           (value) => Boolean(value.trim())
         );
+
+        const detectedAddress: GeoAddressInput = {
+          country: result.location.country,
+          city: result.location.city,
+          town: result.details.town,
+          village: result.details.village,
+          suburb: result.details.suburb,
+        };
+        detectedAddressRef.current = detectedAddress;
+        manualDetailFieldsRef.current.clear();
+        geocodedSignatureRef.current = addressSignature(detectedAddress);
 
         setFormData((previous) => ({
           ...previous,
@@ -337,6 +495,16 @@ export default function ProjectDetailsForm({
   const handleNext = () => {
     if (!validateStep()) return;
 
+    if (currentStep === 1 || currentStep === 2) {
+      const targetAddress = getAddressForGeocoding(latestAddressRef.current);
+      if (
+        hasAddressContent(targetAddress) &&
+        geocodedSignatureRef.current !== addressSignature(targetAddress)
+      ) {
+        void resolveAddressCoordinates(latestAddressRef.current);
+      }
+    }
+
     setCurrentStep((previous) =>
       Math.min(previous + 1, 4)
     );
@@ -398,6 +566,54 @@ export default function ProjectDetailsForm({
         throw new Error("Cloudinary did not return a business logo URL.");
       }
 
+      const targetAddress = getAddressForGeocoding({
+        country: formData.country,
+        city: formData.city,
+        town: formData.town,
+        village: formData.village,
+        suburb: formData.suburb,
+      });
+      const currentSignature = addressSignature(targetAddress);
+      let finalLatitude = formData.latitude;
+      let finalLongitude = formData.longitude;
+
+      if (
+        hasAddressContent(targetAddress) &&
+        geocodedSignatureRef.current !== currentSignature
+      ) {
+        geocodeAbortRef.current?.abort();
+        const timeoutController = new AbortController();
+        const timeoutId = setTimeout(() => timeoutController.abort(), 5000);
+        try {
+          const resolvedCoords = await geocodeOpenStreetMapAddress(
+            targetAddress,
+            timeoutController.signal,
+          );
+          if (resolvedCoords) {
+            finalLatitude = resolvedCoords.latitude;
+            finalLongitude = resolvedCoords.longitude;
+            geocodedSignatureRef.current = currentSignature;
+          } else if (
+            shouldClearStaleGpsCoords(detectedAddressRef.current, targetAddress)
+          ) {
+            // Avoid saving home GPS coordinates when the business is in a
+            // different town/city and geocoding returned no match.
+            finalLatitude = null;
+            finalLongitude = null;
+          }
+        } catch (geocodeError) {
+          console.error("Final address geocoding failed:", geocodeError);
+          if (
+            shouldClearStaleGpsCoords(detectedAddressRef.current, targetAddress)
+          ) {
+            finalLatitude = null;
+            finalLongitude = null;
+          }
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+
       const projectData: ProjectDetailsSubmission = {
         user_id: userId,
         business_name: formData.business_name.trim(),
@@ -409,8 +625,8 @@ export default function ProjectDetailsForm({
         town: formData.town.trim() || null,
         village: formData.village.trim() || null,
         suburb: formData.suburb.trim() || null,
-        latitude: formData.latitude,
-        longitude: formData.longitude,
+        latitude: finalLatitude,
+        longitude: finalLongitude,
         working_hours: formData.working_hours,
       };
 

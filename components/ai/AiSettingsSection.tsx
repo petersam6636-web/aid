@@ -137,7 +137,7 @@ export default function AiSettingsSection({
               ) : (
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
                   <AlertCircle size={14} aria-hidden="true" />
-                  Awaiting server environment key
+                  Currently unavailable
                 </p>
               )}
             </div>

@@ -1,4 +1,10 @@
 import { getFriendlyErrorMessage } from "@/lib/errors";
+import {
+  buildAddressQueries,
+  isValidCoordinates,
+  type GeoAddressInput,
+  type GeoCoordinates,
+} from "@/lib/geo";
 import type {
   DetailsField,
   LocationField,
@@ -167,6 +173,11 @@ interface OSMResponse {
   error?: string;
 }
 
+interface OSMSearchHit {
+  lat?: string;
+  lon?: string;
+}
+
 // ======================================
 // ADDRESS RESULT
 // ======================================
@@ -184,7 +195,7 @@ export interface ReverseLocationResult {
 }
 
 // ======================================
-// REVERSE GEOCODING CACHE
+// GEOCODING CACHES & THROTTLING
 // ======================================
 
 const addressCache = new Map<
@@ -192,7 +203,39 @@ const addressCache = new Map<
   ReverseLocationResult
 >();
 
+const forwardGeocodeCache = new Map<
+  string,
+  GeoCoordinates | null
+>();
+
 let lastRequestTime = 0;
+
+async function waitForNominatimSlot(signal?: AbortSignal): Promise<void> {
+  const elapsed = Date.now() - lastRequestTime;
+  const remaining = 1100 - elapsed;
+
+  if (remaining <= 0) return;
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, remaining);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Geocoding aborted", "AbortError"));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
 
 // ======================================
 // OPENSTREETMAP REVERSE GEOCODING
@@ -211,13 +254,7 @@ export async function getOpenStreetMapAddress(
   }
 
   // Avoid rapid repeated requests from this browser.
-  const elapsed = Date.now() - lastRequestTime;
-
-  if (elapsed < 1100) {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 1100 - elapsed);
-    });
-  }
+  await waitForNominatimSlot();
 
   const url = new URL(
     "https://nominatim.openstreetmap.org/reverse"
@@ -293,4 +330,77 @@ export async function getOpenStreetMapAddress(
   addressCache.set(cacheKey, formattedResult);
 
   return formattedResult;
+}
+
+// ======================================
+// OPENSTREETMAP FORWARD GEOCODING
+// ======================================
+
+export async function geocodeOpenStreetMapAddress(
+  address: GeoAddressInput,
+  signal?: AbortSignal,
+): Promise<GeoCoordinates | null> {
+  const queries = buildAddressQueries(address);
+  if (queries.length === 0) {
+    return null;
+  }
+
+  for (const query of queries) {
+    if (signal?.aborted) {
+      return null;
+    }
+
+    const cacheKey = query.toLowerCase();
+    if (forwardGeocodeCache.has(cacheKey)) {
+      const cached = forwardGeocodeCache.get(cacheKey) ?? null;
+      if (cached) {
+        return cached;
+      }
+      continue;
+    }
+
+    await waitForNominatimSlot(signal);
+
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("addressdetails", "0");
+    url.searchParams.set("accept-language", "en");
+    url.searchParams.set("q", query);
+
+    lastRequestTime = Date.now();
+
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      cache: "no-store",
+      referrerPolicy: "strict-origin-when-cross-origin",
+      signal,
+    });
+
+    if (!response.ok) {
+      throw new Error("Could not look up coordinates for this address.");
+    }
+
+    const results: unknown = await response.json();
+    const first =
+      Array.isArray(results) && results.length > 0
+        ? (results[0] as OSMSearchHit)
+        : null;
+
+    const latitude = first?.lat ? Number.parseFloat(first.lat) : Number.NaN;
+    const longitude = first?.lon ? Number.parseFloat(first.lon) : Number.NaN;
+
+    if (isValidCoordinates(latitude, longitude)) {
+      const coords: GeoCoordinates = { latitude, longitude };
+      forwardGeocodeCache.set(cacheKey, coords);
+      return coords;
+    }
+
+    forwardGeocodeCache.set(cacheKey, null);
+  }
+
+  return null;
 }
