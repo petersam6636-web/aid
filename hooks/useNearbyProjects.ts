@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import {
+  enrichProjectsWithDistances,
   isValidCoordinates,
-  resolveDistanceMeters,
   sortByDistance,
 } from "@/lib/geo";
 import type {
@@ -172,25 +179,6 @@ function getErrorMessage(error: unknown): string {
   return "Businesses could not be loaded. Please try again.";
 }
 
-function applyProjectDistance(
-  project: NearbyProject,
-  userLatitude: number | null,
-  userLongitude: number | null,
-): NearbyProject {
-  const distanceMeters = resolveDistanceMeters(
-    userLatitude,
-    userLongitude,
-    project.latitude,
-    project.longitude,
-    project.distance_meters,
-  );
-  return {
-    ...project,
-    distance_meters: distanceMeters,
-    distance_km: distanceMeters !== null ? distanceMeters / 1000 : null,
-  };
-}
-
 export function useNearbyProjects({
   latitude,
   longitude,
@@ -209,13 +197,60 @@ export function useNearbyProjects({
   const [nextOffset, setNextOffset] = useState(0);
 
   const requestVersionRef = useRef(0);
+  const nearbySyncVersionRef = useRef(0);
+  const distanceJobRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextOffsetRef = useRef(0);
   const hasMoreRef = useRef(false);
   const loadingMoreRef = useRef(false);
+  const userIdRef = useRef<string | null>(userId);
+  const latestCoordsRef = useRef<{ latitude: number | null; longitude: number | null }>({
+    latitude,
+    longitude,
+  });
 
   const coordinatesProvided = latitude !== null || longitude !== null;
   const coordinatesValid = isValidCoordinates(latitude, longitude);
   const locationReady = enabled && coordinatesValid;
+
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
+
+  useEffect(() => {
+    latestCoordsRef.current = { latitude, longitude };
+  }, [latitude, longitude]);
+
+  useEffect(() => {
+    return () => {
+      if (distanceJobRef.current !== null) {
+        clearTimeout(distanceJobRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleBackgroundDistancePass = useCallback(
+    (userLat: number, userLng: number) => {
+      if (distanceJobRef.current !== null) {
+        clearTimeout(distanceJobRef.current);
+      }
+      // Run asynchronously after paint so distance math never blocks UI loading
+      // or scrolling interactions.
+      distanceJobRef.current = setTimeout(() => {
+        distanceJobRef.current = null;
+        startTransition(() => {
+          setProjects((previous) => {
+            const { projects: enriched, changed } = enrichProjectsWithDistances(
+              previous,
+              userLat,
+              userLng,
+            );
+            return changed ? enriched : previous;
+          });
+        });
+      }, 0);
+    },
+    [],
+  );
 
   const fetchFallbackPage = useCallback(
     async (offset: number): Promise<FetchedPage> => {
@@ -333,14 +368,6 @@ export function useNearbyProjects({
           { waiting: 0, served: 0 },
         );
 
-        const distanceMeters = resolveDistanceMeters(
-          locationReady ? latitude : null,
-          locationReady ? longitude : null,
-          project.latitude,
-          project.longitude,
-          null,
-        );
-
         return {
           id: project.id,
           user_id: project.user_id,
@@ -358,8 +385,8 @@ export function useNearbyProjects({
           suburb: project.suburb,
           created_at: project.created_at,
           updated_at: project.updated_at,
-          distance_meters: distanceMeters,
-          distance_km: distanceMeters !== null ? distanceMeters / 1000 : null,
+          distance_meters: null,
+          distance_km: null,
           people_in_queue: stats.waiting,
           people_served: stats.served,
           people_saved: 0,
@@ -373,7 +400,174 @@ export function useNearbyProjects({
         queueWarning,
       };
     },
-    [latitude, locationReady, longitude, supabase],
+    [supabase],
+  );
+
+  const reconcileQueueCounts = useCallback(
+    async (projectList: NearbyProject[]): Promise<{
+      projects: NearbyProject[];
+      queueWarning: boolean;
+    }> => {
+      const pageProjectIds = [...new Set(projectList.map((project) => project.id))];
+      if (pageProjectIds.length === 0) {
+        return { projects: projectList, queueWarning: false };
+      }
+
+      const { data: queueRows, error: queueError } = await supabase
+        .from("service_queues")
+        .select("project_id,service_id,user_id,served,cancelled")
+        .in("project_id", pageProjectIds)
+        .eq("cancelled", false)
+        .limit(5000);
+
+      if (queueError) {
+        console.error("Could not reconcile business queue counts:", queueError);
+        return { projects: projectList, queueWarning: true };
+      }
+
+      const statsByService = new Map<
+        string,
+        { waiting: number; served: number }
+      >();
+      ((queueRows ?? []) as QueueRow[]).forEach((queue) => {
+        const stats = statsByService.get(queue.service_id) ?? {
+          waiting: 0,
+          served: 0,
+        };
+        if (queue.served) {
+          stats.served += 1;
+        } else if (queue.user_id !== userIdRef.current) {
+          stats.waiting += 1;
+        }
+        statsByService.set(queue.service_id, stats);
+      });
+
+      const updated = projectList.map((project) => {
+        const services = project.services.map((service) => {
+          const stats = statsByService.get(service.id) ?? {
+            waiting: 0,
+            served: 0,
+          };
+          return {
+            ...service,
+            people_in_queue: stats.waiting,
+            people_served: stats.served,
+          };
+        });
+        return {
+          ...project,
+          services,
+          people_in_queue: services.reduce(
+            (total, service) => total + service.people_in_queue,
+            0,
+          ),
+          people_served: services.reduce(
+            (total, service) => total + service.people_served,
+            0,
+          ),
+        };
+      });
+
+      return { projects: updated, queueWarning: false };
+    },
+    [supabase],
+  );
+
+  const syncNearbyRpcInBackground = useCallback(
+    async (
+      offset: number,
+      userLat: number,
+      userLng: number,
+      syncVersion: number,
+    ): Promise<NearbyProject[] | null> => {
+      try {
+        const { data, error: rpcError } = await supabase.rpc(
+          "get_nearby_projects",
+          {
+            p_latitude: userLat,
+            p_longitude: userLng,
+            p_radius_meters: radiusMeters,
+            p_limit: NEARBY_PROJECTS_PAGE_SIZE,
+            p_offset: offset,
+          },
+        );
+        if (rpcError) throw rpcError;
+        if (syncVersion !== nearbySyncVersionRef.current) return null;
+
+        // 1. Immediately paint the closest businesses returned by the server
+        // without blocking on client-side distance math or queue reconciliation.
+        const rpcProjects = parseNearbyProjects(data);
+        setNearbyWarning(null);
+
+        startTransition(() => {
+          setProjects((previous) => {
+            const byId = new Map(previous.map((project) => [project.id, project]));
+            rpcProjects.forEach((project) => {
+              const existing = byId.get(project.id);
+              byId.set(
+                project.id,
+                existing
+                  ? {
+                      ...existing,
+                      ...project,
+                      distance_meters:
+                        project.distance_meters ?? existing.distance_meters,
+                      distance_km: project.distance_km ?? existing.distance_km,
+                    }
+                  : project,
+              );
+            });
+            return sortByDistance(
+              [...byId.values()],
+              (project) => project.distance_meters,
+            );
+          });
+        });
+
+        // 2. Refine every distance consistently in the background.
+        scheduleBackgroundDistancePass(userLat, userLng);
+
+        // 3. Reconcile exact queue counts in the background when ready.
+        if (rpcProjects.length > 0 && userIdRef.current) {
+          void reconcileQueueCounts(rpcProjects).then((reconciled) => {
+            if (syncVersion !== nearbySyncVersionRef.current) return;
+            if (reconciled.queueWarning) setQueueWarning(true);
+            const reconciledById = new Map(
+              reconciled.projects.map((project) => [project.id, project]),
+            );
+            startTransition(() => {
+              setProjects((previous) =>
+                previous.map((project) => {
+                  const updated = reconciledById.get(project.id);
+                  if (!updated) return project;
+                  return {
+                    ...project,
+                    services: updated.services,
+                    people_in_queue: updated.people_in_queue,
+                    people_served: updated.people_served,
+                  };
+                }),
+              );
+            });
+          });
+        }
+
+        return rpcProjects;
+      } catch (rpcErr) {
+        if (syncVersion !== nearbySyncVersionRef.current) return null;
+        console.error("Could not load nearby business ordering:", rpcErr);
+        setNearbyWarning(getErrorMessage(rpcErr));
+        // Even if the RPC fails, keep client-side distances up to date.
+        scheduleBackgroundDistancePass(userLat, userLng);
+        return null;
+      }
+    },
+    [
+      radiusMeters,
+      reconcileQueueCounts,
+      scheduleBackgroundDistancePass,
+      supabase,
+    ],
   );
 
   const requestPage = useCallback(
@@ -382,174 +576,108 @@ export function useNearbyProjects({
       requestVersion: number,
       append: boolean,
     ): Promise<void> => {
-      let page: FetchedPage;
-      let nearbyPageError: unknown = null;
+      const latest = latestCoordsRef.current;
+      const hasValidCoords = isValidCoordinates(latest.latitude, latest.longitude);
 
-      if (locationReady) {
-        if (latitude === null || longitude === null) {
-          throw new Error("Customer location is unavailable.");
-        }
-        const [directoryPage, nearbyPage] = await Promise.all([
-          fetchFallbackPage(offset),
-          (async () => {
-            try {
-              const { data, error: rpcError } = await supabase.rpc(
-                "get_nearby_projects",
-                {
-                  p_latitude: latitude,
-                  p_longitude: longitude,
-                  p_radius_meters: radiusMeters,
-                  p_limit: NEARBY_PROJECTS_PAGE_SIZE,
-                  p_offset: offset,
-                },
-              );
-              if (rpcError) throw rpcError;
-              return { projects: parseNearbyProjects(data), error: null };
-            } catch (error) {
-              console.error("Could not load nearby business ordering:", error);
-              return { projects: [], error };
+      // When coordinates are already available, fetch the closest businesses
+      // via RPC in parallel with the fallback directory so closest businesses
+      // paint FIRST while distance math & queue updates run in the background.
+      const rpcPromise = hasValidCoords
+        ? syncNearbyRpcInBackground(
+            offset,
+            latest.latitude as number,
+            latest.longitude as number,
+            nearbySyncVersionRef.current,
+          ).then((rpcProjects) => {
+            if (
+              requestVersion === requestVersionRef.current &&
+              rpcProjects &&
+              rpcProjects.length > 0 &&
+              !append
+            ) {
+              // Hide initial skeleton as soon as closest businesses arrive.
+              setLoading(false);
             }
-          })(),
-        ]);
-        nearbyPageError = nearbyPage.error;
+            return rpcProjects;
+          })
+        : Promise.resolve(null);
 
-        const projectsById = new Map<string, NearbyProject>();
-        nearbyPage.projects.forEach((project) => {
-          projectsById.set(
-            project.id,
-            applyProjectDistance(project, latitude, longitude),
-          );
-        });
-        directoryPage.projects.forEach((project) => {
-          if (!projectsById.has(project.id)) {
-            projectsById.set(
-              project.id,
-              applyProjectDistance(project, latitude, longitude),
-            );
-          }
-        });
-
-        page = {
-          ...directoryPage,
-          projects: sortByDistance(
-            [...projectsById.values()],
-            (project) => project.distance_meters,
-          ),
-        };
-      } else {
-        page = await fetchFallbackPage(offset);
-      }
-
-      if (requestVersion !== requestVersionRef.current) return;
-      if (locationReady) {
-        setNearbyWarning(
-          nearbyPageError
-            ? getErrorMessage(nearbyPageError)
-            : null,
-        );
-      }
-
-      const pageProjectIds = [...new Set(page.projects.map((project) => project.id))];
-      let queueWarning = page.queueWarning;
-      if (pageProjectIds.length > 0) {
-        const { data: queueRows, error: queueError } = await supabase
-          .from("service_queues")
-          .select("project_id,service_id,user_id,served,cancelled")
-          .in("project_id", pageProjectIds)
-          .eq("cancelled", false)
-          .limit(5000);
-
-        if (queueError) {
-          console.error("Could not reconcile business queue counts:", queueError);
-          queueWarning = true;
-        } else {
-          const statsByService = new Map<
-            string,
-            { waiting: number; served: number }
-          >();
-          ((queueRows ?? []) as QueueRow[]).forEach((queue) => {
-            const stats = statsByService.get(queue.service_id) ?? {
-              waiting: 0,
-              served: 0,
-            };
-            if (queue.served) {
-              stats.served += 1;
-            } else if (queue.user_id !== userId) {
-              stats.waiting += 1;
-            }
-            statsByService.set(queue.service_id, stats);
-          });
-
-          page = {
-            ...page,
-            projects: page.projects.map((project) => {
-              const services = project.services.map((service) => {
-                const stats = statsByService.get(service.id) ?? {
-                  waiting: 0,
-                  served: 0,
-                };
-                return {
-                  ...service,
-                  people_in_queue: stats.waiting,
-                  people_served: stats.served,
-                };
-              });
-              return {
-                ...project,
-                services,
-                people_in_queue: services.reduce(
-                  (total, service) => total + service.people_in_queue,
-                  0,
-                ),
-                people_served: services.reduce(
-                  (total, service) => total + service.people_served,
-                  0,
-                ),
-              };
-            }),
-          };
-        }
-      }
-
+      const directoryPage = await fetchFallbackPage(offset);
       if (requestVersion !== requestVersionRef.current) return;
 
-      if (append) {
-        setProjects((previous) => {
-          const existingIds = new Set(previous.map((project) => project.id));
-          const newProjects = page.projects.filter((project) => {
-            if (existingIds.has(project.id)) return false;
-            existingIds.add(project.id);
-            return true;
+      setProjects((previous) => {
+        const byId = new Map(previous.map((project) => [project.id, project]));
+        if (append) {
+          directoryPage.projects.forEach((project) => {
+            if (!byId.has(project.id)) {
+              byId.set(project.id, project);
+            }
           });
-          const merged = [...previous, ...newProjects];
-          return locationReady
+          const merged = [...byId.values()];
+          return hasValidCoords
             ? sortByDistance(merged, (project) => project.distance_meters)
             : merged;
+        }
+        // On initial load, preserve any closest RPC results that arrived first.
+        directoryPage.projects.forEach((project) => {
+          if (!byId.has(project.id)) {
+            byId.set(project.id, project);
+          }
         });
-      } else {
-        setProjects(
-          locationReady
-            ? sortByDistance(page.projects, (project) => project.distance_meters)
-            : page.projects,
-        );
-      }
+        const merged = [...byId.values()];
+        return hasValidCoords
+          ? sortByDistance(merged, (project) => project.distance_meters)
+          : merged;
+      });
 
-      const next = offset + page.count;
-      const moreAvailable = page.count === NEARBY_PROJECTS_PAGE_SIZE;
+      const next = offset + directoryPage.count;
+      const moreAvailable = directoryPage.count === NEARBY_PROJECTS_PAGE_SIZE;
       nextOffsetRef.current = next;
       hasMoreRef.current = moreAvailable;
       setNextOffset(next);
       setHasMore(moreAvailable);
-      if (queueWarning) setQueueWarning(true);
+      if (directoryPage.queueWarning) setQueueWarning(true);
+
+      // Run accurate distance calculation independently in the background.
+      if (hasValidCoords) {
+        scheduleBackgroundDistancePass(
+          latest.latitude as number,
+          latest.longitude as number,
+        );
+      }
+
+      // Reconcile exact customer-excluded queue counts in the background.
+      if (directoryPage.projects.length > 0 && userIdRef.current) {
+        void reconcileQueueCounts(directoryPage.projects).then((reconciled) => {
+          if (requestVersion !== requestVersionRef.current) return;
+          if (reconciled.queueWarning) setQueueWarning(true);
+          const reconciledById = new Map(
+            reconciled.projects.map((project) => [project.id, project]),
+          );
+          startTransition(() => {
+            setProjects((previous) =>
+              previous.map((project) => {
+                const updated = reconciledById.get(project.id);
+                if (!updated) return project;
+                return {
+                  ...project,
+                  services: updated.services,
+                  people_in_queue: updated.people_in_queue,
+                  people_served: updated.people_served,
+                };
+              }),
+            );
+          });
+        });
+      }
+
+      await rpcPromise;
     },
     [
       fetchFallbackPage,
-      latitude,
-      locationReady,
-      longitude,
-      radiusMeters,
-      supabase,
-      userId,
+      reconcileQueueCounts,
+      scheduleBackgroundDistancePass,
+      syncNearbyRpcInBackground,
     ],
   );
 
@@ -557,6 +685,11 @@ export function useNearbyProjects({
     nextOffsetRef.current = 0;
     hasMoreRef.current = false;
     loadingMoreRef.current = false;
+    nearbySyncVersionRef.current += 1;
+    if (distanceJobRef.current !== null) {
+      clearTimeout(distanceJobRef.current);
+      distanceJobRef.current = null;
+    }
     setNextOffset(0);
     setProjects([]);
     setHasMore(false);
@@ -566,17 +699,12 @@ export function useNearbyProjects({
     setError(null);
   }, []);
 
+  // Load initial business directory immediately on mount (never gated on GPS).
   useEffect(() => {
     const requestVersion = ++requestVersionRef.current;
     reset();
 
     if (!enabled) {
-      setLoading(false);
-      return;
-    }
-
-    if (coordinatesProvided && !coordinatesValid) {
-      setError("A valid latitude and longitude are required for nearby search.");
       setLoading(false);
       return;
     }
@@ -600,15 +728,32 @@ export function useNearbyProjects({
         requestVersionRef.current += 1;
       }
     };
+  }, [enabled, requestPage, reset]);
+
+  // When coordinates arrive or change later, keep all already-loaded projects
+  // visible and run distance calculation + nearby RPC in the background.
+  useEffect(() => {
+    if (!enabled || !locationReady || latitude === null || longitude === null) {
+      return;
+    }
+
+    const syncVersion = ++nearbySyncVersionRef.current;
+    scheduleBackgroundDistancePass(latitude, longitude);
+    void syncNearbyRpcInBackground(0, latitude, longitude, syncVersion);
+
+    return () => {
+      if (nearbySyncVersionRef.current === syncVersion) {
+        nearbySyncVersionRef.current += 1;
+      }
+    };
   }, [
-    coordinatesProvided,
-    coordinatesValid,
     enabled,
     latitude,
+    locationReady,
     longitude,
     radiusMeters,
-    requestPage,
-    reset,
+    scheduleBackgroundDistancePass,
+    syncNearbyRpcInBackground,
   ]);
 
   const loadMore = useCallback(async () => {
@@ -639,11 +784,8 @@ export function useNearbyProjects({
     const requestVersion = ++requestVersionRef.current;
     reset();
 
-    if (!enabled || (coordinatesProvided && !coordinatesValid)) {
+    if (!enabled) {
       setLoading(false);
-      if (enabled && coordinatesProvided && !coordinatesValid) {
-        setError("A valid latitude and longitude are required for nearby search.");
-      }
       return;
     }
 
@@ -660,13 +802,12 @@ export function useNearbyProjects({
         setLoading(false);
       }
     }
-  }, [
-    coordinatesProvided,
-    coordinatesValid,
-    enabled,
-    requestPage,
-    reset,
-  ]);
+  }, [enabled, requestPage, reset]);
+
+  const effectiveNearbyWarning =
+    enabled && coordinatesProvided && !coordinatesValid
+      ? "A valid latitude and longitude are required for nearby search."
+      : nearbyWarning;
 
   return {
     projects,
@@ -675,7 +816,7 @@ export function useNearbyProjects({
     hasMore,
     error,
     queueWarning,
-    nearbyWarning,
+    nearbyWarning: effectiveNearbyWarning,
     loadMore,
     refresh,
     pageSize: NEARBY_PROJECTS_PAGE_SIZE,

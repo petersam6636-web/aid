@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   addressSignature,
   buildAddressQueries,
+  enrichProjectsWithDistances,
   formatDistance,
   hasAddressContent,
   haversineMeters,
@@ -120,4 +121,25 @@ test("shouldClearStaleGpsCoords detects when user edits to a different town/city
     true,
   );
   assert.equal(shouldClearStaleGpsCoords(null, { city: "Kumasi" }), false);
+});
+
+test("enrichProjectsWithDistances computes, sorts, and skips redundant updates", () => {
+  const initial = [
+    { id: "far", latitude: 5.631, longitude: -0.095, distance_meters: null, distance_km: null },
+    { id: "near", latitude: 5.556, longitude: -0.1815, distance_meters: null, distance_km: null },
+  ];
+
+  const first = enrichProjectsWithDistances(initial, 5.556, -0.1815);
+  assert.equal(first.changed, true);
+  assert.deepEqual(
+    first.projects.map((p) => p.id),
+    ["near", "far"],
+  );
+  assert.equal(first.projects[0].distance_meters, 0);
+  assert.ok((first.projects[1].distance_meters ?? 0) > 10_000);
+
+  // Calling again with same coords reports no change and returns same reference
+  const second = enrichProjectsWithDistances(first.projects, 5.556, -0.1815);
+  assert.equal(second.changed, false);
+  assert.equal(second.projects, first.projects);
 });

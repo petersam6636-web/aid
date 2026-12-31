@@ -232,3 +232,59 @@ export function shouldClearStaleGpsCoords(
 
   return countryChanged || cityChanged || townChanged || villageChanged;
 }
+
+export interface DistanceEnrichable {
+  id: string;
+  latitude: number | null;
+  longitude: number | null;
+  distance_meters: number | null;
+  distance_km: number | null;
+}
+
+/**
+ * Computes consistent distances and closest-first order for a list of projects.
+ * Returns `changed: false` when every distance and item position matches, so
+ * background passes never trigger redundant UI re-renders.
+ */
+export function enrichProjectsWithDistances<T extends DistanceEnrichable>(
+  projects: readonly T[],
+  userLatitude: number | null | undefined,
+  userLongitude: number | null | undefined,
+): { projects: T[]; changed: boolean } {
+  if (projects.length === 0) {
+    return { projects: projects as T[], changed: false };
+  }
+
+  let anyDistanceChanged = false;
+  const withDistances = projects.map((project) => {
+    const nextMeters = resolveDistanceMeters(
+      userLatitude,
+      userLongitude,
+      project.latitude,
+      project.longitude,
+      project.distance_meters,
+    );
+    const nextKm = nextMeters !== null ? nextMeters / 1000 : null;
+    if (nextMeters !== project.distance_meters || nextKm !== project.distance_km) {
+      anyDistanceChanged = true;
+      return {
+        ...project,
+        distance_meters: nextMeters,
+        distance_km: nextKm,
+      };
+    }
+    return project;
+  });
+
+  const sorted = isValidCoordinates(userLatitude, userLongitude)
+    ? sortByDistance(withDistances, (project) => project.distance_meters)
+    : withDistances;
+
+  const orderChanged = sorted.some((project, index) => project.id !== projects[index]?.id);
+
+  if (!anyDistanceChanged && !orderChanged) {
+    return { projects: projects as T[], changed: false };
+  }
+
+  return { projects: sorted, changed: true };
+}

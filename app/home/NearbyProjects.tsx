@@ -17,12 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useNearbyProjects } from "@/hooks/useNearbyProjects";
-import {
-  formatDistance,
-  isValidCoordinates,
-  resolveDistanceMeters,
-  sortByDistance,
-} from "@/lib/geo";
+import { formatDistance } from "@/lib/geo";
 import { useApp } from "@/lib/useApp";
 import type { Database, NearbyProject } from "@/types";
 
@@ -70,7 +65,6 @@ function getLogoUrl(
 function toProjectListing(
   project: NearbyProject,
   supabase: SupabaseClient<Database>,
-  userCoordinates: Coordinates | null,
 ): ProjectListing {
   return {
     id: project.id,
@@ -83,13 +77,7 @@ function toProjectListing(
     location:
       [project.suburb, project.village, project.town, project.city]
         .find((place) => place?.trim())?.trim() || "Location not provided",
-    distanceMeters: resolveDistanceMeters(
-      userCoordinates?.latitude ?? null,
-      userCoordinates?.longitude ?? null,
-      project.latitude,
-      project.longitude,
-      project.distance_meters,
-    ),
+    distanceMeters: project.distance_meters,
     latitude: project.latitude,
     longitude: project.longitude,
     peopleInQueue: project.people_in_queue,
@@ -391,18 +379,13 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     longitude: coordinates?.longitude ?? null,
     userId,
   });
-  const projects = useMemo(() => {
-    const mapped = nearbyProjectData.map((project) =>
-      toProjectListing(project, supabase, coordinates),
-    );
-    if (
-      coordinates &&
-      isValidCoordinates(coordinates.latitude, coordinates.longitude)
-    ) {
-      return sortByDistance(mapped, (project) => project.distanceMeters);
-    }
-    return mapped;
-  }, [coordinates, nearbyProjectData, supabase]);
+  const projects = useMemo(
+    () =>
+      nearbyProjectData.map((project) =>
+        toProjectListing(project, supabase),
+      ),
+    [nearbyProjectData, supabase],
+  );
 
   const scrollToSearchArea = useCallback(() => {
     const target = searchAreaRef.current;
@@ -599,7 +582,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </div>
       )}
 
-      {loading ? (
+      {loading && projects.length === 0 ? (
         <DiscoverySkeleton />
       ) : projects.length === 0 && !loadError ? (
         <div className="mt-10 rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center dark:border-slate-700">
