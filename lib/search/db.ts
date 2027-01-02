@@ -12,8 +12,9 @@ export const DEFAULT_SEARCH_LIMIT = 5;
 export const MAX_SEARCH_LIMIT = 10;
 const MAX_CATALOG_PROJECTS = 120;
 const MAX_FAST_PROJECTS = 60;
-const CATALOG_CACHE_TTL_MS = 20_000;
-const CATEGORY_CACHE_TTL_MS = 60_000;
+const CATALOG_CACHE_TTL_MS = 60_000;
+const CATALOG_STALE_MAX_MS = 5 * 60_000;
+const CATEGORY_CACHE_TTL_MS = 2 * 60_000;
 
 const COMPACT_PROJECT_COLUMNS =
   "id,business_name,business_logo,category,description,country,city,town,village,suburb,latitude,longitude,created_at";
@@ -24,6 +25,7 @@ type CachedCatalog = {
   loadedAt: number;
   candidates: SearchProjectCandidate[];
   categories: string[];
+  isComplete: boolean;
 };
 
 type CachedCategories = {
@@ -33,10 +35,22 @@ type CachedCategories = {
 
 let catalogCache: CachedCatalog | null = null;
 let categoryCache: CachedCategories | null = null;
+let catalogInFlight: Promise<CachedCatalog> | null = null;
 
 export function invalidateSearchCatalogCache(): void {
   catalogCache = null;
   categoryCache = null;
+  catalogInFlight = null;
+}
+
+export function getCachedCategoriesSync(): string[] {
+  if (categoryCache && Date.now() - categoryCache.loadedAt < CATALOG_STALE_MAX_MS) {
+    return categoryCache.categories;
+  }
+  if (catalogCache && Date.now() - catalogCache.loadedAt < CATALOG_STALE_MAX_MS) {
+    return catalogCache.categories;
+  }
+  return [];
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -282,6 +296,52 @@ export async function loadCategoriesCached(
   return categories;
 }
 
+async function refreshCatalogCache(
+  supabase: SupabaseClient<Database>,
+): Promise<CachedCatalog> {
+  if (catalogInFlight) return catalogInFlight;
+
+  const promise = (async () => {
+    const { data: projects, error: projectError } = await supabase
+      .from("project")
+      .select(COMPACT_PROJECT_COLUMNS)
+      .order("created_at", { ascending: false })
+      .limit(MAX_CATALOG_PROJECTS);
+
+    if (projectError) {
+      throw new Error(projectError.message || "Could not load businesses.");
+    }
+
+    const projectRows = (projects ?? []) as RawProjectRow[];
+    const candidates = await hydrateProjectsByRows(supabase, projectRows);
+    const categorySet = new Set<string>();
+    for (const p of projectRows) {
+      if (p.category) categorySet.add(p.category);
+    }
+    const categories = Array.from(categorySet).sort((a, b) => a.localeCompare(b));
+
+    const now = Date.now();
+    const entry: CachedCatalog = {
+      loadedAt: now,
+      candidates,
+      categories,
+      isComplete: projectRows.length < MAX_CATALOG_PROJECTS,
+    };
+    catalogCache = entry;
+    categoryCache = { loadedAt: now, categories };
+    return entry;
+  })();
+
+  catalogInFlight = promise;
+  try {
+    return await promise;
+  } finally {
+    if (catalogInFlight === promise) {
+      catalogInFlight = null;
+    }
+  }
+}
+
 export async function loadCatalogCached(
   supabase: SupabaseClient<Database>,
 ): Promise<{
@@ -289,36 +349,32 @@ export async function loadCatalogCached(
   categories: string[];
   cached: boolean;
 }> {
-  if (catalogCache && Date.now() - catalogCache.loadedAt < CATALOG_CACHE_TTL_MS) {
-    return {
-      candidates: catalogCache.candidates,
-      categories: catalogCache.categories,
-      cached: true,
-    };
+  if (catalogCache) {
+    const age = Date.now() - catalogCache.loadedAt;
+    if (age < CATALOG_CACHE_TTL_MS) {
+      return {
+        candidates: catalogCache.candidates,
+        categories: catalogCache.categories,
+        cached: true,
+      };
+    }
+    if (age < CATALOG_STALE_MAX_MS) {
+      // Stale-while-revalidate: serve instantly and refresh in background
+      void refreshCatalogCache(supabase).catch(() => undefined);
+      return {
+        candidates: catalogCache.candidates,
+        categories: catalogCache.categories,
+        cached: true,
+      };
+    }
   }
 
-  const { data: projects, error: projectError } = await supabase
-    .from("project")
-    .select(COMPACT_PROJECT_COLUMNS)
-    .order("created_at", { ascending: false })
-    .limit(MAX_CATALOG_PROJECTS);
-
-  if (projectError) {
-    throw new Error(projectError.message || "Could not load businesses.");
-  }
-
-  const projectRows = (projects ?? []) as RawProjectRow[];
-  const candidates = await hydrateProjectsByRows(supabase, projectRows);
-  const categorySet = new Set<string>();
-  for (const p of projectRows) {
-    if (p.category) categorySet.add(p.category);
-  }
-  const categories = Array.from(categorySet).sort((a, b) => a.localeCompare(b));
-
-  const now = Date.now();
-  catalogCache = { loadedAt: now, candidates, categories };
-  categoryCache = { loadedAt: now, categories };
-  return { candidates, categories, cached: false };
+  const entry = await refreshCatalogCache(supabase);
+  return {
+    candidates: entry.candidates,
+    categories: entry.categories,
+    cached: false,
+  };
 }
 
 /**
@@ -346,6 +402,15 @@ export async function searchProjectsFastDb(
 
   // Empty browse mode uses the warm compact catalog cache immediately
   if (!cleanedQuery) {
+    const loaded = await loadCatalogCached(supabase);
+    return { ...loaded, strategy: "catalog_cache" };
+  }
+
+  // If the full directory is already warm in memory, avoid extra DB round trips per keystroke
+  if (
+    catalogCache?.isComplete &&
+    Date.now() - catalogCache.loadedAt < CATALOG_STALE_MAX_MS
+  ) {
     const loaded = await loadCatalogCached(supabase);
     return { ...loaded, strategy: "catalog_cache" };
   }

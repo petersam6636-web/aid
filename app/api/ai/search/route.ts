@@ -12,9 +12,9 @@ import {
   DEFAULT_SEARCH_LIMIT,
   MAX_SEARCH_LIMIT,
   clampSearchInt,
+  getCachedCategoriesSync,
   isRecord,
   loadCatalogCached,
-  loadCategoriesCached,
   readSearchCoordinates,
   searchProjectsFastDb,
 } from "@/lib/search/db";
@@ -32,7 +32,7 @@ import {
 const MAX_QUERY_LENGTH = 200;
 const INTENT_CACHE_TTL_MS = 10 * 60_000;
 const INTENT_CACHE_MAX = 300;
-const AI_TIMEOUT_MS = 4_500;
+const AI_TIMEOUT_MS = 2_800;
 const DEFAULT_SEARCH_MODEL = "gemini-3.5-flash-lite";
 
 type CachedAiExtraction = {
@@ -344,8 +344,8 @@ export async function POST(request: Request) {
       );
     }
   } else if (canTryAi && baseIntent.isNaturalLanguage) {
-    // Run DB catalog retrieval AND isolated KEY 3 AI Search intent extraction IN PARALLEL
-    const knownCategories = await loadCategoriesCached(supabase).catch(() => []);
+    // Run DB catalog retrieval AND isolated AI Search intent extraction STRICTLY IN PARALLEL
+    const knownCategories = getCachedCategoriesSync();
     const aiStart = performance.now();
     const [catalogResult, aiResult] = await Promise.allSettled([
       loadCatalogCached(supabase),

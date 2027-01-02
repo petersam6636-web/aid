@@ -12,17 +12,12 @@ import {
   LocateFixed,
   MapPin,
   Search,
-  Sparkles,
   Store,
   Users,
   X,
 } from "lucide-react";
 import { useNearbyProjects } from "@/hooks/useNearbyProjects";
 import { formatDistance } from "@/lib/geo";
-import {
-  AI_SEARCH_PREF_EVENT,
-  readStoredAiSearchPreference,
-} from "@/lib/search/intent";
 import { useApp } from "@/lib/useApp";
 import type { Database, NearbyProject } from "@/types";
 
@@ -351,7 +346,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   const { userId } = useApp();
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [category, setCategory] = useState("All categories");
-  const [aiSearchEnabled, setAiSearchEnabled] = useState(true);
   const [showLocationDialog, setShowLocationDialog] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
@@ -391,26 +385,6 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   useEffect(() => {
     router.prefetch("/search");
   }, [router]);
-
-  useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (active) setAiSearchEnabled(readStoredAiSearchPreference(true));
-    });
-    const onPrefChange = (event: Event) => {
-      const detail = (event as CustomEvent<boolean>).detail;
-      if (typeof detail === "boolean") {
-        setAiSearchEnabled(detail);
-      } else {
-        setAiSearchEnabled(readStoredAiSearchPreference(true));
-      }
-    };
-    window.addEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
-    return () => {
-      active = false;
-      window.removeEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
-    };
-  }, []);
 
   const requestLocation = useCallback(() => {
     setLocationError("");
@@ -519,8 +493,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
             prefetch
             onMouseEnter={() => router.prefetch(searchHref)}
             onFocus={() => router.prefetch(searchHref)}
-            aria-label="Search businesses, services or describe what you need"
-            className="group relative flex h-12 w-full shrink-0 min-w-0 items-center rounded-xl border border-slate-200 bg-white pl-11 pr-2.5 text-sm text-slate-400 outline-none transition hover:border-blue-400 focus-visible:border-blue-500 focus-visible:ring-4 focus-visible:ring-blue-500/10 sm:w-auto sm:flex-1 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-400 dark:hover:border-blue-500/60"
+            aria-label="Search businesses, services or locations"
+            className="group relative flex h-12 w-full shrink-0 min-w-0 items-center rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-400 outline-none transition hover:border-blue-400 focus-visible:border-blue-500 focus-visible:ring-4 focus-visible:ring-blue-500/10 sm:w-auto sm:flex-1 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-400 dark:hover:border-blue-500/60"
           >
             <Search
               size={18}
@@ -528,19 +502,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 transition group-hover:text-blue-600 dark:group-hover:text-blue-400"
             />
             <span className="min-w-0 flex-1 truncate">
-              {aiSearchEnabled
-                ? "Search or describe what you need..."
-                : "Search businesses, services or locations"}
-            </span>
-            <span
-              className={`ml-2 inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition ${
-                aiSearchEnabled
-                  ? "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300"
-                  : "border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-400"
-              }`}
-            >
-              <Sparkles size={12} aria-hidden="true" />
-              <span>AI</span>
+              Search businesses, services or locations
             </span>
           </Link>
         {categories.length > 1 && (

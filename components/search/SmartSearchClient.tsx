@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   memo,
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -25,9 +24,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildSearchCacheKey,
+  mergeUniqueById,
+  shouldAutoSwitchToFast,
+  shouldRunBackgroundAi,
+} from "@/lib/search/client-strategy";
+import {
   AI_SEARCH_PREF_EVENT,
   formatDistanceLabel,
-  parseSearchIntent,
   readStoredAiSearchPreference,
   writeStoredAiSearchPreference,
   type Coordinates,
@@ -43,6 +47,7 @@ const RECENT_SEARCHES_KEY = "buzaid-recent-searches";
 const MAX_RECENT_SEARCHES = 8;
 const CLIENT_CACHE_MAX = 40;
 const CLIENT_CACHE_TTL_MS = 60_000;
+const CLIENT_AI_TIMEOUT_MS = 2_800;
 
 const SUGGESTED_QUERIES = [
   "My phone battery is damaged",
@@ -268,31 +273,25 @@ export default function SmartSearchClient() {
   const [activeIntent, setActiveIntent] = useState<SearchIntent | null>(null);
   const [aiUsed, setAiUsed] = useState(false);
   const [aiFallback, setAiFallback] = useState(false);
+  const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null);
   const [aiSkippedReason, setAiSkippedReason] =
     useState<SearchApiResponse["aiSkippedReason"]>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [aiRefining, setAiRefining] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [loadingStage, setLoadingStage] = useState<
-    "understanding" | "finding"
-  >("finding");
 
   const [, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const aiTimeoutRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
-  const stageTimerRef = useRef<number | null>(null);
   const requestIdRef = useRef(0);
+  const hasResultsRef = useRef(false);
   const skipNextAutoFetchRef = useRef<string | null>(null);
-
-  const deferredQuery = useDeferredValue(query);
-  const isDeferring = deferredQuery !== query;
-
-  const liveIntent = useMemo(
-    () => parseSearchIntent(deferredQuery),
-    [deferredQuery],
-  );
 
   const handleSelectProject = useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>, projectId: string) => {
@@ -399,36 +398,32 @@ export default function SmartSearchClient() {
     };
   }, []);
 
-  // Keep URL synced for refresh / back navigation
+  // Keep URL synced for refresh / back navigation without blocking typing
   useEffect(() => {
     if (!prefHydrated) return;
-    const params = new URLSearchParams();
-    const trimmed = deferredQuery.trim();
-    if (trimmed) params.set("q", trimmed);
-    if (category && category !== "All categories") params.set("category", category);
-    params.set("ai", aiEnabled ? "1" : "0");
-    window.history.replaceState(null, "", `/search?${params.toString()}`);
-  }, [deferredQuery, category, aiEnabled, prefHydrated]);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams();
+      const trimmed = query.trim();
+      if (trimmed) params.set("q", trimmed);
+      if (category && category !== "All categories") params.set("category", category);
+      params.set("ai", aiEnabled ? "1" : "0");
+      window.history.replaceState(null, "", `/search?${params.toString()}`);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [query, category, aiEnabled, prefHydrated]);
 
-  const clearStageTimer = () => {
-    if (stageTimerRef.current !== null) {
-      window.clearTimeout(stageTimerRef.current);
-      stageTimerRef.current = null;
-    }
-  };
+  useEffect(() => {
+    hasResultsRef.current = results.length > 0;
+  }, [results.length]);
 
   const applyResponsePayload = useCallback(
     (payload: SearchApiResponse, offset: number, append: boolean, searchText: string) => {
-      const shouldAutoSwitchToFast =
-        Boolean(payload.aiFallback) &&
-        (payload.aiFallbackReason === "quota" ||
-          payload.aiFallbackReason === "rate_limit" ||
-          payload.aiFallbackReason === "config" ||
-          payload.aiFallbackReason === "unavailable" ||
-          payload.aiFallbackReason === "timeout");
+      const shouldSwitch = shouldAutoSwitchToFast(
+        payload.aiFallback,
+        payload.aiFallbackReason,
+      );
 
-      if (shouldAutoSwitchToFast) {
-        // Prevent a duplicate Fast Search fetch right after flipping aiEnabled off for this session.
+      if (shouldSwitch) {
         skipNextAutoFetchRef.current = `${searchText.trim()}::0::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
       }
 
@@ -442,24 +437,135 @@ export default function SmartSearchClient() {
         setAiUsed(Boolean(payload.aiUsed));
         setAiFallback(Boolean(payload.aiFallback));
         setAiSkippedReason(payload.aiSkippedReason);
-        if (shouldAutoSwitchToFast) {
+        if (shouldSwitch) {
           setAiEnabled(false);
+          setAutoSwitchNotice(
+            payload.aiFallbackReason === "quota" || payload.aiFallbackReason === "rate_limit"
+              ? "AI limit reached — switched to Fast Search"
+              : payload.aiFallbackReason === "timeout"
+                ? "AI took too long — switched to Fast Search"
+                : "Switched to Fast Search",
+          );
+        } else if (payload.aiUsed) {
+          setAutoSwitchNotice(null);
         }
-        setResults((prev) => {
-          if (!append) return payload.items ?? [];
-          const seen = new Set(prev.map((item) => item.id));
-          const merged = [...prev];
-          for (const item of payload.items ?? []) {
-            if (!seen.has(item.id)) {
-              seen.add(item.id);
-              merged.push(item);
-            }
-          }
-          return merged;
-        });
+        setResults((prev) =>
+          append
+            ? mergeUniqueById(prev, payload.items ?? [])
+            : (payload.items ?? []),
+        );
       });
     },
     [category, coordinates],
+  );
+
+  const runBackgroundAiRefinement = useCallback(
+    async ({
+      searchText,
+      requestId,
+      bypassCache,
+    }: {
+      searchText: string;
+      requestId: number;
+      bypassCache: boolean;
+    }) => {
+      const aiCacheKey = buildSearchCacheKey({
+        mode: "ai",
+        query: searchText,
+        category,
+        latitude: coordinates?.latitude,
+        longitude: coordinates?.longitude,
+        offset: 0,
+      });
+
+      if (!bypassCache) {
+        const cachedAi = readClientCache(aiCacheKey);
+        if (cachedAi && requestId === requestIdRef.current) {
+          applyResponsePayload(cachedAi, 0, false, searchText);
+          return;
+        }
+      }
+
+      aiAbortRef.current?.abort();
+      if (aiTimeoutRef.current !== null) {
+        window.clearTimeout(aiTimeoutRef.current);
+        aiTimeoutRef.current = null;
+      }
+      const aiController = new AbortController();
+      aiAbortRef.current = aiController;
+      let timedOut = false;
+      setAiRefining(true);
+
+      aiTimeoutRef.current = window.setTimeout(() => {
+        if (requestId === requestIdRef.current) {
+          timedOut = true;
+          aiController.abort();
+          skipNextAutoFetchRef.current = `${searchText.trim()}::0::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
+          setAiRefining(false);
+          setAiFallback(true);
+          setAiEnabled(false);
+          setAutoSwitchNotice("AI took too long — switched to Fast Search");
+        }
+      }, CLIENT_AI_TIMEOUT_MS);
+
+      try {
+        const res = await fetch("/api/ai/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: aiController.signal,
+          body: JSON.stringify({
+            query: searchText,
+            aiEnabled: true,
+            category,
+            latitude: coordinates?.latitude ?? null,
+            longitude: coordinates?.longitude ?? null,
+            offset: 0,
+            limit: PAGE_SIZE,
+            skipAi: false,
+          }),
+        });
+
+        const payload = (await res.json().catch(() => null)) as
+          | (SearchApiResponse & { error?: string })
+          | null;
+
+        if (timedOut || requestId !== requestIdRef.current) {
+          return;
+        }
+
+        if (res.status === 429) {
+          skipNextAutoFetchRef.current = `${searchText.trim()}::0::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
+          setAiFallback(true);
+          setAiEnabled(false);
+          setAutoSwitchNotice("AI limit reached — switched to Fast Search");
+          return;
+        }
+
+        if (!res.ok || !payload) {
+          return;
+        }
+
+        writeClientCache(aiCacheKey, payload);
+        // Only overwrite the already-visible fast results when AI added value or fast results were empty
+        if (payload.aiUsed || payload.aiFallback || payload.total > 0) {
+          applyResponsePayload(payload, 0, false, searchText);
+        }
+      } catch (error) {
+        if (timedOut || (error as { name?: string })?.name === "AbortError") {
+          return;
+        }
+        // Keep already-displayed instant fast results silently on transient AI errors
+      } finally {
+        if (aiTimeoutRef.current !== null) {
+          window.clearTimeout(aiTimeoutRef.current);
+          aiTimeoutRef.current = null;
+        }
+        if (requestId === requestIdRef.current) {
+          setAiRefining(false);
+        }
+      }
+    },
+    [applyResponsePayload, category, coordinates],
   );
 
   const fetchChunk = useCallback(
@@ -479,26 +585,65 @@ export default function SmartSearchClient() {
       bypassCache?: boolean;
     }) => {
       const effectiveAi = aiOverride ?? aiEnabled;
-      const useAiEndpoint = effectiveAi && Boolean(searchText) && !skipAi;
-      const endpoint = useAiEndpoint ? "/api/ai/search" : "/api/search/fast";
-      const coordKey = coordinates
-        ? `${coordinates.latitude.toFixed(3)},${coordinates.longitude.toFixed(3)}`
-        : "";
-      const cacheKey = `${useAiEndpoint ? "ai" : "fast"}::${searchText.toLocaleLowerCase()}::${category}::${coordKey}::${offset}`;
+      const shouldTryAi = effectiveAi && Boolean(searchText) && !skipAi && offset === 0;
+      const fastCacheKey = buildSearchCacheKey({
+        mode: "fast",
+        query: searchText,
+        category,
+        latitude: coordinates?.latitude,
+        longitude: coordinates?.longitude,
+        offset,
+      });
+      const aiCacheKey = buildSearchCacheKey({
+        mode: "ai",
+        query: searchText,
+        category,
+        latitude: coordinates?.latitude,
+        longitude: coordinates?.longitude,
+        offset,
+      });
 
       if (!append) {
         abortRef.current?.abort();
+        aiAbortRef.current?.abort();
+        setAiRefining(false);
       }
 
-      // Instant 0ms client cache hit for repeated queries, backspacing, and category flips
+      // 0ms client cache hit: prefer cached AI results if AI is ON, otherwise instant fast cache
       if (!bypassCache && !append) {
-        const cachedPayload = readClientCache(cacheKey);
-        if (cachedPayload) {
+        const cachedAi = shouldTryAi ? readClientCache(aiCacheKey) : null;
+        if (cachedAi) {
           requestIdRef.current += 1;
-          clearStageTimer();
           setLoadError(null);
           setLoading(false);
-          applyResponsePayload(cachedPayload, offset, false, searchText);
+          setRefreshing(false);
+          applyResponsePayload(cachedAi, offset, false, searchText);
+          return;
+        }
+
+        const cachedFast = readClientCache(fastCacheKey);
+        if (cachedFast) {
+          const currentRequestId = ++requestIdRef.current;
+          setLoadError(null);
+          setLoading(false);
+          setRefreshing(false);
+          applyResponsePayload(cachedFast, offset, false, searchText);
+
+          if (
+            shouldTryAi &&
+            shouldRunBackgroundAi({
+              aiEnabled: effectiveAi,
+              query: searchText,
+              fastTotal: cachedFast.total,
+              isNaturalLanguage: Boolean(cachedFast.intent?.isNaturalLanguage),
+            })
+          ) {
+            void runBackgroundAiRefinement({
+              searchText,
+              requestId: currentRequestId,
+              bypassCache: false,
+            });
+          }
           return;
         }
       }
@@ -512,35 +657,30 @@ export default function SmartSearchClient() {
       if (append) {
         setLoadingMore(true);
       } else {
-        setLoading(true);
         setLoadError(null);
-        clearStageTimer();
-        if (useAiEndpoint) {
-          setLoadingStage("understanding");
-          stageTimerRef.current = window.setTimeout(() => {
-            if (currentRequestId === requestIdRef.current) {
-              setLoadingStage("finding");
-            }
-          }, 650);
+        // Keep existing results mounted while updating to avoid jarring skeleton flashes
+        if (hasResultsRef.current) {
+          setRefreshing(true);
         } else {
-          setLoadingStage("finding");
+          setLoading(true);
         }
       }
 
       try {
-        const res = await fetch(endpoint, {
+        // Phase 1: ALWAYS run ultra-fast database/cached search first so results paint immediately
+        const res = await fetch("/api/search/fast", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
             query: searchText,
-            aiEnabled: effectiveAi,
+            aiEnabled: false,
             category,
             latitude: coordinates?.latitude ?? null,
             longitude: coordinates?.longitude ?? null,
             offset,
             limit: PAGE_SIZE,
-            skipAi,
+            skipAi: true,
           }),
         });
 
@@ -558,9 +698,26 @@ export default function SmartSearchClient() {
         }
 
         if (!append) {
-          writeClientCache(cacheKey, payload);
+          writeClientCache(fastCacheKey, payload);
         }
         applyResponsePayload(payload, offset, append, searchText);
+
+        // Phase 2: Non-blocking background AI refinement ONLY for natural-language or zero-match queries
+        if (
+          shouldTryAi &&
+          shouldRunBackgroundAi({
+            aiEnabled: effectiveAi,
+            query: searchText,
+            fastTotal: payload.total,
+            isNaturalLanguage: Boolean(payload.intent?.isNaturalLanguage),
+          })
+        ) {
+          void runBackgroundAiRefinement({
+            searchText,
+            requestId: currentRequestId,
+            bypassCache,
+          });
+        }
       } catch (error) {
         if ((error as { name?: string })?.name === "AbortError") {
           return;
@@ -572,18 +729,18 @@ export default function SmartSearchClient() {
         if (append) {
           setLoadingMore(false);
         } else if (currentRequestId === requestIdRef.current) {
-          clearStageTimer();
           setLoading(false);
+          setRefreshing(false);
         }
       }
     },
-    [aiEnabled, applyResponsePayload, category, coordinates],
+    [aiEnabled, applyResponsePayload, category, coordinates, runBackgroundAiRefinement],
   );
 
-  // Trigger debounced chunked search (Fast Search: 120ms, AI Search: 320ms, Empty: 0ms)
+  // Trigger snappy debounced two-phase search (80ms typing debounce, 0ms empty browse)
   useEffect(() => {
     if (!prefHydrated) return;
-    const trimmed = deferredQuery.trim();
+    const trimmed = query.trim();
     const key = `${trimmed}::${aiEnabled ? 1 : 0}::${category}::${coordinates?.latitude ?? ""},${coordinates?.longitude ?? ""}`;
     if (skipNextAutoFetchRef.current === key) {
       skipNextAutoFetchRef.current = null;
@@ -593,7 +750,7 @@ export default function SmartSearchClient() {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
     }
-    const delay = trimmed ? (aiEnabled ? 320 : 120) : 0;
+    const delay = trimmed ? 80 : 0;
     debounceTimerRef.current = window.setTimeout(() => {
       void fetchChunk({ searchText: trimmed, offset: 0, append: false });
     }, delay);
@@ -604,12 +761,15 @@ export default function SmartSearchClient() {
         debounceTimerRef.current = null;
       }
     };
-  }, [deferredQuery, aiEnabled, category, coordinates, prefHydrated, fetchChunk]);
+  }, [query, aiEnabled, category, coordinates, prefHydrated, fetchChunk]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
-      clearStageTimer();
+      aiAbortRef.current?.abort();
+      if (aiTimeoutRef.current !== null) {
+        window.clearTimeout(aiTimeoutRef.current);
+      }
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
@@ -619,12 +779,12 @@ export default function SmartSearchClient() {
   const loadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
     void fetchChunk({
-      searchText: deferredQuery.trim(),
+      searchText: query.trim(),
       offset: nextOffset,
       append: true,
       skipAi: true,
     });
-  }, [deferredQuery, fetchChunk, hasMore, loading, loadingMore, nextOffset]);
+  }, [query, fetchChunk, hasMore, loading, loadingMore, nextOffset]);
 
   // Infinite scroll for 5-project chunks
   useEffect(() => {
@@ -647,13 +807,20 @@ export default function SmartSearchClient() {
     setAiEnabled(resolved);
     writeStoredAiSearchPreference(resolved);
     setAiFallback(false);
+    setAutoSwitchNotice(null);
     inputRef.current?.focus();
   };
 
   const cancelOngoingSearch = () => {
     abortRef.current?.abort();
-    clearStageTimer();
+    aiAbortRef.current?.abort();
+    if (aiTimeoutRef.current !== null) {
+      window.clearTimeout(aiTimeoutRef.current);
+      aiTimeoutRef.current = null;
+    }
     setLoading(false);
+    setRefreshing(false);
+    setAiRefining(false);
   };
 
   const submitSearchNow = (rawValue: string, bypassCache = false) => {
@@ -699,7 +866,8 @@ export default function SmartSearchClient() {
   };
 
   const hasQuery = query.trim().length > 0;
-  const displayIntent = activeIntent ?? (hasQuery ? liveIntent : null);
+  const displayIntent = activeIntent;
+  const isBusy = loading || refreshing || aiRefining;
   const categoryOptions = useMemo(
     () => ["All categories", ...categories],
     [categories],
@@ -906,7 +1074,7 @@ export default function SmartSearchClient() {
         )}
 
         {/* Active search mode & progress bar */}
-        {hasQuery && displayIntent && (
+        {hasQuery && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs dark:border-[#253247] dark:bg-[#111C2E]">
             <div className="flex min-w-0 items-center gap-2">
               <span
@@ -922,27 +1090,30 @@ export default function SmartSearchClient() {
                 {statusBadgeLabel}
               </span>
               <span className="truncate text-[#64748B] dark:text-[#94A3B8]">
-                {loading || isDeferring
-                  ? loadingStage === "understanding"
-                    ? "Understanding what you need..."
-                    : "Finding relevant services..."
-                  : displayIntent.summary}
+                {aiRefining
+                  ? "Refining with AI..."
+                  : loading || refreshing
+                    ? "Updating results..."
+                    : autoSwitchNotice || displayIntent?.summary || `Searching "${query.trim()}"`}
               </span>
             </div>
 
-            {loading ? (
-              <button
-                type="button"
-                onClick={cancelOngoingSearch}
-                className="shrink-0 font-semibold text-[#64748B] transition hover:text-[#DC2626] dark:text-[#94A3B8]"
-              >
-                Cancel
-              </button>
-            ) : (
-              <span className="shrink-0 font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-                {total} {total === 1 ? "result" : "results"}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-2.5">
+              {isBusy && (
+                <button
+                  type="button"
+                  onClick={cancelOngoingSearch}
+                  className="font-semibold text-[#64748B] transition hover:text-[#DC2626] dark:text-[#94A3B8]"
+                >
+                  Cancel
+                </button>
+              )}
+              {!loading && (
+                <span className="font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                  {total} {total === 1 ? "result" : "results"}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -1007,7 +1178,12 @@ export default function SmartSearchClient() {
               ))}
             </div>
           ) : results.length > 0 ? (
-            <div className="space-y-3">
+            <div
+              className={`space-y-3 transition-opacity duration-150 ${
+                refreshing ? "opacity-75" : "opacity-100"
+              }`}
+              aria-busy={refreshing || aiRefining}
+            >
               {results.map((project, index) => (
                 <SearchResultCard
                   key={project.id}
