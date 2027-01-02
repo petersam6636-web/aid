@@ -10,6 +10,7 @@ import {
   cancelPositionAlertTimers,
   notifyQueuePositionsForService,
 } from "@/lib/queue/position-alerts";
+import { sendServiceApprovalPush } from "@/lib/queue/send-approval-push";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -154,7 +155,7 @@ export async function POST(request: Request) {
 
       const { data: queue, error: queueError } = await supabase
         .from("service_queues")
-        .select("id,user_id,project_id,userMode,served,cancelled")
+        .select("id,user_id,project_id,service_id,queue_code,userMode,served,cancelled")
         .eq("id", queueId)
         .maybeSingle();
       if (queueError) throw queueError;
@@ -209,17 +210,29 @@ export async function POST(request: Request) {
             409,
           );
         }
+        await sendServiceApprovalPush({
+          fallbackDb: supabase,
+          queueId: queue.id,
+          projectId: queue.project_id,
+          serviceId: queue.service_id,
+          customerId: queue.user_id,
+          queueCode: queue.queue_code,
+          requestId: reopenedRequest.id,
+          origin,
+        });
         return NextResponse.json({ status: "pending" });
       }
 
-      const { error: insertError } = await supabase
+      const { data: insertedRequest, error: insertError } = await supabase
         .from("queue_service_requests")
         .insert({
           queue_id: queue.id,
           project_id: queue.project_id,
           customer_id: queue.user_id,
           owner_id: user.id,
-        });
+        })
+        .select("id")
+        .maybeSingle();
       if (insertError?.code === "23505") {
         const { data: concurrentRequest, error: concurrentError } = await supabase
           .from("queue_service_requests")
@@ -233,6 +246,19 @@ export async function POST(request: Request) {
         }
       }
       if (insertError) throw insertError;
+
+      if (insertedRequest?.id) {
+        await sendServiceApprovalPush({
+          fallbackDb: supabase,
+          queueId: queue.id,
+          projectId: queue.project_id,
+          serviceId: queue.service_id,
+          customerId: queue.user_id,
+          queueCode: queue.queue_code,
+          requestId: insertedRequest.id,
+          origin,
+        });
+      }
 
       return NextResponse.json({ status: "pending" });
     }

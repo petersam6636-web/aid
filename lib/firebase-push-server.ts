@@ -2,6 +2,7 @@ import "server-only";
 
 import { createSign } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isSafeRelativeDestination } from "@/lib/queue/approval-push-content";
 import type { Database } from "@/types";
 
 export type FcmDeliveryResult = {
@@ -164,6 +165,7 @@ export async function sendFcmPushToSubscriptions({
   messageId,
   tag,
   roleByUser,
+  destinationOverride,
   origin,
 }: {
   supabase: SupabaseClient<Database>;
@@ -174,6 +176,7 @@ export async function sendFcmPushToSubscriptions({
   messageId?: string;
   tag: string;
   roleByUser: Map<string, string>;
+  destinationOverride?: string;
   origin?: string;
 }): Promise<FcmDeliveryResult> {
   const config = getFirebaseServerConfig();
@@ -194,12 +197,15 @@ export async function sendFcmPushToSubscriptions({
       roleByUser.get(subscription.user_id) === "user"
         ? "/user/inbox"
         : "/indox";
-    const destination =
+    const defaultDestination =
       conversationId && conversationId !== "announcement"
         ? `${recipientRoute}?conversationId=${encodeURIComponent(conversationId)}`
         : conversationId === "announcement" && recipientRoute === "/user/inbox"
           ? "/user/inbox?conversationId=announcement"
           : recipientRoute;
+    const destination = isSafeRelativeDestination(destinationOverride)
+      ? destinationOverride
+      : defaultDestination;
     const absoluteLink = resolveHttpsLink(destination, origin);
 
     const webpush: Record<string, unknown> = {
