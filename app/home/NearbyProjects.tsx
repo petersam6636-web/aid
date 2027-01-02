@@ -12,12 +12,17 @@ import {
   LocateFixed,
   MapPin,
   Search,
+  Sparkles,
   Store,
   Users,
   X,
 } from "lucide-react";
 import { useNearbyProjects } from "@/hooks/useNearbyProjects";
 import { formatDistance } from "@/lib/geo";
+import {
+  AI_SEARCH_PREF_EVENT,
+  readStoredAiSearchPreference,
+} from "@/lib/search/intent";
 import { useApp } from "@/lib/useApp";
 import type { Database, NearbyProject } from "@/types";
 
@@ -100,24 +105,11 @@ function toProjectListing(
 
 function matchesFilters(
   project: ProjectListing,
-  search: string,
   selectedCategory: string,
 ): boolean {
-  if (selectedCategory !== "All categories" && project.category !== selectedCategory) {
-    return false;
-  }
-  const normalizedSearch = search.trim().toLocaleLowerCase();
-  if (!normalizedSearch) return true;
-  return [
-    project.businessName,
-    project.category,
-    project.description ?? "",
-    project.location,
-    ...project.services.flatMap((service) => [
-      service.name,
-      ...service.subServices.map((subService) => subService.name),
-    ]),
-  ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
+  return (
+    selectedCategory === "All categories" || project.category === selectedCategory
+  );
 }
 
 function ProjectCard({
@@ -355,15 +347,15 @@ function geolocationMessage(error: GeolocationPositionError): string {
 }
 
 export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
+  const router = useRouter();
   const { userId } = useApp();
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
-  const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
+  const [aiSearchEnabled, setAiSearchEnabled] = useState(true);
   const [showLocationDialog, setShowLocationDialog] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
-  const searchAreaRef = useRef<HTMLDivElement | null>(null);
   const {
     projects: nearbyProjectData,
     loading,
@@ -387,13 +379,37 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
     [nearbyProjectData, supabase],
   );
 
-  const scrollToSearchArea = useCallback(() => {
-    const target = searchAreaRef.current;
-    if (!target) return;
-    const rect = target.getBoundingClientRect();
-    if (rect.top > 120 || rect.top < 56) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+  const searchHref = useMemo(() => {
+    const params = new URLSearchParams();
+    if (category !== "All categories") {
+      params.set("category", category);
     }
+    const qs = params.toString();
+    return qs ? `/search?${qs}` : "/search";
+  }, [category]);
+
+  useEffect(() => {
+    router.prefetch("/search");
+  }, [router]);
+
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setAiSearchEnabled(readStoredAiSearchPreference(true));
+    });
+    const onPrefChange = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") {
+        setAiSearchEnabled(detail);
+      } else {
+        setAiSearchEnabled(readStoredAiSearchPreference(true));
+      }
+    };
+    window.addEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
+    return () => {
+      active = false;
+      window.removeEventListener(AI_SEARCH_PREF_EVENT, onPrefChange);
+    };
   }, []);
 
   const requestLocation = useCallback(() => {
@@ -448,8 +464,8 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
   };
 
   const filteredProjects = useMemo(
-    () => projects.filter((project) => matchesFilters(project, search, category)),
-    [projects, search, category],
+    () => projects.filter((project) => matchesFilters(project, category)),
+    [projects, category],
   );
   const categories = useMemo(
     () => [
@@ -495,27 +511,38 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
  
       <div
         id="search-area"
-        ref={searchAreaRef}
         className="mt-6 scroll-mt-20 sm:scroll-mt-24"
       >
         <div className="mx-auto flex max-w-xl flex-col gap-3 sm:flex-row">
-          <label className="relative block min-w-0 flex-1">
+          <Link
+            href={searchHref}
+            prefetch
+            onMouseEnter={() => router.prefetch(searchHref)}
+            onFocus={() => router.prefetch(searchHref)}
+            aria-label="Search businesses, services or describe what you need"
+            className="group relative flex h-12 w-full shrink-0 min-w-0 items-center rounded-xl border border-slate-200 bg-white pl-11 pr-2.5 text-sm text-slate-400 outline-none transition hover:border-blue-400 focus-visible:border-blue-500 focus-visible:ring-4 focus-visible:ring-blue-500/10 sm:w-auto sm:flex-1 dark:border-slate-700 dark:bg-[#111C2E] dark:text-slate-400 dark:hover:border-blue-500/60"
+          >
             <Search
               size={18}
               aria-hidden="true"
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+              className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 transition group-hover:text-blue-600 dark:group-hover:text-blue-400"
             />
-            <input
-              type="search"
-              value={search}
-              onClick={scrollToSearchArea}
-              onFocus={scrollToSearchArea}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search businesses, services or locations"
-              aria-label="Search businesses, services or locations"
-              className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-[#111C2E] dark:text-white"
-            />
-          </label>
+            <span className="min-w-0 flex-1 truncate">
+              {aiSearchEnabled
+                ? "Search or describe what you need..."
+                : "Search businesses, services or locations"}
+            </span>
+            <span
+              className={`ml-2 inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition ${
+                aiSearchEnabled
+                  ? "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300"
+                  : "border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-[#0B1220] dark:text-slate-400"
+              }`}
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              <span>AI</span>
+            </span>
+          </Link>
         {categories.length > 1 && (
           <label className="relative block w-full sm:w-44 sm:shrink-0">
             <span className="sr-only">Filter by business category</span>
@@ -596,10 +623,10 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
               : "Check back soon or try a different search."}
           </p>
         </div>
-      ) : search || category !== "All categories" ? (
+      ) : category !== "All categories" ? (
         <ProjectCarousel
-          title="Search results"
-          description={`${filteredProjects.length} loaded businesses match your filters`}
+          title="Filtered results"
+          description={`${filteredProjects.length} loaded businesses match your category`}
           projects={filteredProjects}
         />
       ) : (
@@ -626,7 +653,7 @@ export default function NearbyProjects({ supabase }: NearbyProjectsProps) {
         </>
       )}
 
-      {(search || category !== "All categories") &&
+      {category !== "All categories" &&
         filteredProjects.length === 0 &&
         !loading &&
         !loadError && (
